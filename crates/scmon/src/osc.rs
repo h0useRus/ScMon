@@ -80,9 +80,13 @@ pub async fn run(hub: Arc<Hub>, link: Arc<GameLink>) {
                 }
             }
         };
-        tokio::select! {
-            _ = work => {}
-            _ = changed => {}
+        let gave_up = tokio::select! {
+            _ = work => true,
+            _ = changed => false,
+        };
+        if gave_up {
+            // Both sides ended by themselves (port busy, bad target): wait instead of spinning.
+            let _ = tokio::time::timeout(Duration::from_secs(5), settings.changed()).await;
         }
     }
 }
@@ -102,7 +106,12 @@ async fn send(hub: &Hub, osc: &OscSettings) {
         return;
     };
     log::info!("OSC out to {target}");
-    let period = Duration::from_secs_f32(1.0 / osc.rate_hz.clamp(0.5, 60.0));
+    let hz = if osc.rate_hz.is_finite() {
+        osc.rate_hz
+    } else {
+        10.0
+    };
+    let period = Duration::from_secs_f32(1.0 / hz.clamp(0.5, 60.0));
     let mut tick = tokio::time::interval(period);
     loop {
         tick.tick().await;

@@ -56,7 +56,11 @@ type SseResponse = Response;
 
 fn rate(ctx: &Ctx, asked: Option<f32>) -> Duration {
     let max = ctx.hub.settings().api.max_rate_hz.max(0.5);
-    let hz = asked.unwrap_or(5.0).clamp(0.2, max);
+    // `?rate_hz=NaN` parses; a NaN period would panic in `Duration::from_secs_f32`.
+    let hz = asked
+        .filter(|v| v.is_finite())
+        .unwrap_or(5.0)
+        .clamp(0.2, max);
     Duration::from_secs_f32(1.0 / hz)
 }
 

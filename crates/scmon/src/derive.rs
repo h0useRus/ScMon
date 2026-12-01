@@ -55,10 +55,12 @@ fn actor(before: &Snapshot, after: &Snapshot, out: &mut Vec<(EventKind, Option<S
 
 fn vehicle(before: &Snapshot, after: &Snapshot, out: &mut Vec<(EventKind, Option<String>)>) {
     let Some(a) = &after.vehicle else { return };
-    let b = before.vehicle.as_ref().filter(|b| b.fresh());
-    if b.is_some_and(|b| b.at == a.at) {
+    // Only when this frame brought the vehicle section (a stale one stays in the snapshot
+    // after leaving the seat; frames without it change nothing here).
+    if before.vehicle.as_ref().is_some_and(|b| b.at == a.at) {
         return;
     }
+    let b = before.vehicle.as_ref().filter(|b| b.fresh());
     let name_a = map::vehicle(&a.value).map(|v| v.name).unwrap_or_default();
     let name_b = b
         .and_then(|b| map::vehicle(&b.value))
@@ -118,5 +120,41 @@ mod tests {
         s.merge(actor_frame(0.0));
         let ev = changes(&before, &s);
         assert_eq!(ev, vec![(EventKind::Death, None)]);
+    }
+
+    fn vehicle_frame(name: &str) -> pb::TelemetryStreamResponse {
+        pb::TelemetryStreamResponse {
+            vehicle: Some(pb::VehicleFrame {
+                state: Some(pb::VehicleState {
+                    name: name.into(),
+                    class_name: "DRAK_Corsair".into(),
+                    ..Default::default()
+                }),
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn vehicle_changed_once() {
+        let mut s = Snapshot::default();
+        let before = s.clone();
+        s.merge(vehicle_frame("DRAK_Corsair_932094968882"));
+        assert_eq!(
+            changes(&before, &s),
+            vec![(EventKind::VehicleChanged, Some("Corsair".into()))]
+        );
+        // Out of the seat: the vehicle section stops and goes stale, the actor frames go on.
+        let old = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        s.vehicle.as_mut().unwrap().at = old;
+        for _ in 0..3 {
+            let before = s.clone();
+            s.merge(actor_frame(100.0));
+            assert_eq!(changes(&before, &s), vec![]);
+        }
+        // Back in the seat after a while: the ship counts as new again.
+        let before = s.clone();
+        s.merge(vehicle_frame("DRAK_Corsair_932094968882"));
+        assert_eq!(changes(&before, &s).len(), 1);
     }
 }

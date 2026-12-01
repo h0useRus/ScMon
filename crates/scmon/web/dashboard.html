@@ -43,6 +43,9 @@
 <script>
 "use strict";
 const API = "/api/v1";
+// From another computer the page is opened with ?token=; the API calls need it too.
+const TOKEN = new URLSearchParams(location.search).get("token");
+const withToken = url => TOKEN ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN) : url;
 const CARDS = [
   ["player", "Player", d => [["Name", d.name ?? "—"], ["State", d.locomotion], ["Role", d.crew_role], ["Seat", d.seat ?? "—"], ["CrimeStat", d.crime_stat]]],
   ["player/vitals", "Vitals", d => [["Health", pct(d.health?.ratio), d.health?.ratio], ["Oxygen", pct(d.oxygen?.ratio), d.oxygen?.ratio], ["Hunger", pct(d.hunger?.ratio)], ["Thirst", pct(d.thirst?.ratio)], ["Heart rate", num(d.heart_rate_bpm, 0) + " bpm"], ["Body temp", num(d.body_temperature_c?.current, 1) + " °C"]]],
@@ -71,7 +74,7 @@ for (const [res, title] of CARDS) {
   const el = document.createElement("div");
   el.className = "card off";
   el.id = "card-" + res.replace(/\//g, "-");
-  el.innerHTML = `<h3>${title}<a href="${API}/${res}" target="_blank">/${res}</a></h3><div class="kv"><span>No data</span><span></span></div>`;
+  el.innerHTML = `<h3>${title}<a href="${withToken(API + "/" + res)}" target="_blank">/${res}</a></h3><div class="kv"><span>No data</span><span></span></div>`;
   cards.appendChild(el);
 }
 
@@ -100,7 +103,7 @@ function render(res, env) {
 function setStatus(s) {
   const pill = document.getElementById("status");
   pill.className = "pill s-" + s.status;
-  const words = {gray: "Game not running", blue: "No telemetry", green: "Telemetry " + s.frame_rate_hz + " Hz", red: "Error"};
+  const words = {gray: "Game not running", blue: "No telemetry", green: "Telemetry " + Number(s.frame_rate_hz).toFixed(2) + " Hz", red: "Error"};
   document.getElementById("status-text").textContent = words[s.status] ?? s.status;
   pill.title = s.reason ?? "";
   document.getElementById("footer").textContent = `ScMon ${s.version} · up ${s.uptime_s}s · ${s.frames_total} frames`;
@@ -130,7 +133,7 @@ function addEvent(e) {
 
 function connect() {
   const list = ["system/status", "system/client", ...CARDS.map(c => c[0])].join(",");
-  const es = new EventSource(`${API}/stream?resources=${list}&rate_hz=4&changes_only=true&events=true`);
+  const es = new EventSource(withToken(`${API}/stream?resources=${list}&rate_hz=4&changes_only=true&events=true`));
   es.addEventListener("update", m => {
     const u = JSON.parse(m.data);
     if (u.resource === "system/status") setStatus(u.value.data);
@@ -143,7 +146,7 @@ function connect() {
     document.getElementById("status-text").textContent = "ScMon unreachable";
   };
 }
-fetch(`${API}/events?limit=12`).then(r => r.json()).then(list => list.forEach(addEvent)).catch(() => {});
+fetch(withToken(`${API}/events?limit=12`)).then(r => r.json()).then(list => list.forEach(addEvent)).catch(() => {});
 connect();
 
 // Endpoint list from the OpenAPI document.

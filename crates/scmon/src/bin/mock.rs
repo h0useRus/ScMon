@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! scmon-mock [--port 2942] [--mode v5|live410] [--rate 18] [--walk SECONDS]
+//!            [--vehicle ship|ground|gravlev|boat]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! `v5` answers the action RPCs and applies actions to its state; `live410` answers them
@@ -75,6 +76,8 @@ struct Mock {
     mode: Mode,
     rate: f32,
     walk: Option<u64>,
+    /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
+    vehicle: pb::VehicleType,
     started: Instant,
     ship: Arc<Mutex<ShipState>>,
 }
@@ -202,8 +205,12 @@ impl Mock {
         let traveling = s
             .quantum_since
             .is_some_and(|q| q.elapsed() < Duration::from_secs(20));
-        let flying = !s.gear_down;
-        let speed = if traveling {
+        let ground = self.vehicle != pb::VehicleType::Spaceship;
+        // Ground vehicles always "fly" (they have an altitude and move), slowly.
+        let flying = ground || !s.gear_down;
+        let speed = if ground {
+            wave(15.0, 0.0, 22.0)
+        } else if traveling {
             120_000.0
         } else if flying {
             wave(20.0, 80.0, 260.0)
@@ -336,10 +343,25 @@ impl Mock {
             let shield_face = |p: f32| if s.shields { wave(p, 0.55, 1.0) } else { 0.0 };
             frame.vehicle = Some(pb::VehicleFrame {
                 state: Some(pb::VehicleState {
-                    name: "Cutlass Black".into(),
-                    class_name: "DRAK_Cutlass_Black".into(),
-                    manufacturer: "Drake Interplanetary".into(),
-                    r#type: pb::VehicleType::Spaceship as i32,
+                    name: if ground {
+                        "Mock Rover"
+                    } else {
+                        "Cutlass Black"
+                    }
+                    .into(),
+                    class_name: if ground {
+                        "MOCK_Rover"
+                    } else {
+                        "DRAK_Cutlass_Black"
+                    }
+                    .into(),
+                    manufacturer: if ground {
+                        "ScMon"
+                    } else {
+                        "Drake Interplanetary"
+                    }
+                    .into(),
+                    r#type: self.vehicle as i32,
                     lights_enabled: s.lights,
                     doors: (self.mode == Mode::V5).then_some(pb::VehicleDoorState {
                         open_state: if s.doors_open {
@@ -407,17 +429,23 @@ impl Mock {
                                 reserves: wave(25.0, 0.5, 1.0),
                                 critical: false,
                             }),
-                            altitude: Some(if flying {
+                            altitude: Some(if ground {
+                                wave(60.0, 180.0, 260.0)
+                            } else if flying {
                                 wave(50.0, 400.0, 2200.0)
                             } else {
                                 3.402_823_5e38
                             }),
-                            radar_altitude: if flying {
+                            radar_altitude: if ground {
+                                wave(3.0, 0.6, 1.4)
+                            } else if flying {
                                 wave(50.0, 300.0, 1800.0)
                             } else {
                                 2.0
                             },
-                            vertical_speed_indicator: if flying {
+                            vertical_speed_indicator: if ground {
+                                wave(9.0, -3.0, 3.0)
+                            } else if flying {
                                 wave(10.0, -20.0, 20.0)
                             } else {
                                 0.0
@@ -652,6 +680,12 @@ async fn main() {
             .and_then(|r| r.parse().ok())
             .unwrap_or(18.0),
         walk: arg(&args, "--walk").and_then(|w| w.parse().ok()),
+        vehicle: match arg(&args, "--vehicle").as_deref() {
+            Some("ground") => pb::VehicleType::Ground,
+            Some("gravlev") => pb::VehicleType::Gravlev,
+            Some("boat") => pb::VehicleType::Boat,
+            _ => pb::VehicleType::Spaceship,
+        },
         started: Instant::now(),
         ship: Arc::new(Mutex::new(ShipState::default())),
     });

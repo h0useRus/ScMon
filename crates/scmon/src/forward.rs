@@ -102,9 +102,13 @@ pub async fn run(hub: Arc<Hub>) {
                 }
             }
         };
-        tokio::select! {
-            _ = work => {}
-            _ = changed => {}
+        let gave_up = tokio::select! {
+            _ = work => true,
+            _ = changed => false,
+        };
+        if gave_up {
+            // The work ended by itself (bad URL...): wait instead of spinning.
+            let _ = tokio::time::timeout(Duration::from_secs(5), settings.changed()).await;
         }
     }
 }

@@ -211,26 +211,36 @@ fn fail(hub: &Hub, port: u16, status: &tonic::Status) {
 }
 
 /// Finds out whether this build takes actions and caches the catalog.
+/// A failed probe (timeout while the game loads...) is retried a few times; if it never
+/// answers, the capability stays unknown (not writable) until a later catalog request or a
+/// reconnect gets an answer.
 async fn probe(hub: Arc<Hub>, mut client: Client) {
-    let mut req = tonic::Request::new(pb::ListTriggerableActionsRequest {});
-    req.set_timeout(Duration::from_secs(3));
-    let actions = match client.list_triggerable_actions(req).await {
-        Ok(r) => Some(r.into_inner().actions),
-        Err(s) if s.code() == Code::Unimplemented => {
-            log::info!("game client is read-only (actions unimplemented)");
-            hub.update_client(|c| c.capabilities.actions = Some(false));
-            return;
-        }
-        Err(s) => {
-            log::info!("action probe failed: {s}");
-            None
-        }
-    };
-    if let Some(list) = actions {
-        log::info!("game client takes actions ({} listed)", list.len());
-        hub.update_client(|c| c.capabilities.actions = Some(true));
-        if !list.is_empty() {
-            store_catalog(&hub, list);
+    const ATTEMPTS: u32 = 6;
+    for attempt in 1..=ATTEMPTS {
+        let mut req = tonic::Request::new(pb::ListTriggerableActionsRequest {});
+        req.set_timeout(Duration::from_secs(3));
+        match client.list_triggerable_actions(req).await {
+            Ok(r) => {
+                let list = r.into_inner().actions;
+                log::info!("game client takes actions ({} listed)", list.len());
+                hub.update_client(|c| c.capabilities.actions = Some(true));
+                if !list.is_empty() {
+                    store_catalog(&hub, list);
+                }
+                return;
+            }
+            Err(s) if s.code() == Code::Unimplemented => {
+                log::info!("game client is read-only (actions unimplemented)");
+                hub.update_client(|c| c.capabilities.actions = Some(false));
+                return;
+            }
+            Err(s) => {
+                log::info!("action probe failed ({attempt}/{ATTEMPTS}): {s}");
+                if !hub.link().connected || hub.client().capabilities.actions.is_some() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
         }
     }
 }

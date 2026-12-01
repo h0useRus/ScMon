@@ -292,7 +292,7 @@ impl ScMonApp {
                             None => dash(),
                         },
                     ),
-                    ("status-rate", format!("{:.1} Hz", status.frame_rate_hz)),
+                    ("status-rate", format!("{:.2} Hz", status.frame_rate_hz)),
                     ("status-frames", status.frames_total.to_string()),
                 ];
                 for (k, v) in rows {

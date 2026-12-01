@@ -36,7 +36,10 @@ impl LogInfo {
         static BRANCH: OnceLock<Regex> = OnceLock::new();
         static BUILD: OnceLock<Regex> = OnceLock::new();
         let port = re(
-            r"(?:server is running|listening) on 127\.0\.0\.1:(\d{2,5})",
+            // "Local services server is running on 127.0.0.1:2942" (5.x), and 4.10 LIVE's
+            // "<GRPC Server> Services configured" list: "[sc.game.telemetry.v1.GameTelemetryService]:
+            // 127.0.0.1:2942 [Insecure]".
+            r"(?:(?:server is running|listening) on|GameTelemetryService\]:)\s*127\.0\.0\.1:(\d{2,5})",
             &PORT,
         );
         let enabled = re(r"server\.game\.telemetry\.enabled\s*=\s*(\w+)", &ENABLED);
@@ -106,10 +109,31 @@ pub fn enable_user_cfg(channel_dir: &Path) -> Result<(), String> {
         "server.game.telemetry.trigger.actions.enabled=1",
     ] {
         let key = line.split('=').next().unwrap_or(line);
-        if !text
-            .lines()
-            .any(|l| l.trim().replace(' ', "").starts_with(&format!("{key}=")))
-        {
+        let is_key = |l: &str| {
+            l.trim()
+                .replace(' ', "")
+                .to_ascii_lowercase()
+                .starts_with(&format!("{key}="))
+        };
+        if text.lines().any(is_key) {
+            // Present with another value (`=0`): set it, or "enable" would change nothing.
+            let ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
+            let trailing = text.ends_with('\n');
+            let mut out: Vec<String> = text
+                .lines()
+                .map(|l| {
+                    if is_key(l) {
+                        line.to_string()
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect();
+            if trailing {
+                out.push(String::new());
+            }
+            text = out.join(ending);
+        } else {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push_str("\r\n");
             }
@@ -301,6 +325,18 @@ mod tests {
     }
 
     #[test]
+    fn grpc_server_list_410() {
+        // 4.10.201 LIVE.
+        let mut info = LogInfo::default();
+        info.feed(
+            "<2026-12-01T09:19:55.628Z>    Endpoint '127.0.0.1:2942' Secured: False\n\
+             <2026-12-01T09:19:55.631Z> [Notice] <GRPC Server> Services configured: 1 [Team_OnlineTech][gRPC]\n\
+             <2026-12-01T09:19:55.631Z>    [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2943 [Insecure]\n",
+        );
+        assert_eq!(info.port, Some(2943));
+    }
+
+    #[test]
     fn branch_and_changelist() {
         let mut info = LogInfo::default();
         info.feed("Branch: sc-alpha-5.0.202\nChangelist: 13284307\n");
@@ -328,6 +364,17 @@ mod tests {
         assert!(user_cfg_enabled(&dir));
         assert_eq!(text.matches("telemetry.enabled").count(), 1);
         assert!(text.starts_with("r_displayinfo = 0\r\n"));
+        // An existing "off" is turned on, not left alone.
+        std::fs::write(
+            dir.join("user.cfg"),
+            "server.game.telemetry.enabled = 0\r\nr_displayinfo = 0\r\n",
+        )
+        .unwrap();
+        enable_user_cfg(&dir).unwrap();
+        assert!(user_cfg_enabled(&dir));
+        let text = std::fs::read_to_string(dir.join("user.cfg")).unwrap();
+        assert_eq!(text.matches("telemetry.enabled").count(), 1);
+        assert!(text.contains("r_displayinfo = 0\r\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
