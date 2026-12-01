@@ -1,0 +1,192 @@
+//! `/player/*`, `/wallet`, `/contracts/tracked`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Gauge, Place};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Locomotion {
+    #[default]
+    Unknown,
+    OnFoot,
+    Eva,
+    Seated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CrewRole {
+    #[default]
+    None,
+    Pilot,
+    Gunner,
+    Crew,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OperatorMode {
+    #[default]
+    Unknown,
+    Inactive,
+    Flight,
+    Combat,
+    Turret,
+    Missile,
+    Scanning,
+    Mining,
+    QuantumNavigation,
+    Refuel,
+    Salvage,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Player {
+    pub name: Option<String>,
+    pub locomotion: Locomotion,
+    pub crew_role: CrewRole,
+    pub seat: Option<String>,
+    pub operator_mode: Option<OperatorMode>,
+    pub crime_stat: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Vitals {
+    pub health: Option<Gauge>,
+    pub oxygen: Option<Gauge>,
+    pub hunger: Option<Gauge>,
+    pub thirst: Option<Gauge>,
+    pub body_temperature_c: Option<Gauge>,
+    pub heart_rate_bpm: f32,
+    pub gravity_g: f32,
+    pub pressure: f32,
+    pub intoxication_level: i32,
+    /// Injuries by body part; null while the game does not report them (no build sends them
+    /// yet: the telemetry has only the whole-body `health`).
+    pub injuries: Option<BodyParts>,
+}
+
+/// Injury of one body part, as the game's medical system: minor is tier 3, moderate tier 2,
+/// severe tier 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Injury {
+    #[default]
+    None,
+    Minor,
+    Moderate,
+    Severe,
+}
+
+/// One value per body part. Left and right are the character's own sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct BodyParts {
+    pub head: Injury,
+    pub torso: Injury,
+    pub left_arm: Injury,
+    pub right_arm: Injury,
+    pub left_leg: Injury,
+    pub right_leg: Injury,
+}
+
+/// A body part, for iterating [`BodyParts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyPart {
+    Head,
+    Torso,
+    LeftArm,
+    RightArm,
+    LeftLeg,
+    RightLeg,
+}
+
+impl BodyPart {
+    pub const ALL: [BodyPart; 6] = [
+        BodyPart::Head,
+        BodyPart::Torso,
+        BodyPart::LeftArm,
+        BodyPart::RightArm,
+        BodyPart::LeftLeg,
+        BodyPart::RightLeg,
+    ];
+
+    /// The short lowercase name, as the field names of [`BodyParts`].
+    pub fn key(self) -> &'static str {
+        match self {
+            BodyPart::Head => "head",
+            BodyPart::Torso => "torso",
+            BodyPart::LeftArm => "left_arm",
+            BodyPart::RightArm => "right_arm",
+            BodyPart::LeftLeg => "left_leg",
+            BodyPart::RightLeg => "right_leg",
+        }
+    }
+}
+
+impl BodyParts {
+    pub fn get(&self, part: BodyPart) -> Injury {
+        match part {
+            BodyPart::Head => self.head,
+            BodyPart::Torso => self.torso,
+            BodyPart::LeftArm => self.left_arm,
+            BodyPart::RightArm => self.right_arm,
+            BodyPart::LeftLeg => self.left_leg,
+            BodyPart::RightLeg => self.right_leg,
+        }
+    }
+
+    /// The worst injury of all parts.
+    pub fn worst(&self) -> Injury {
+        BodyPart::ALL
+            .iter()
+            .map(|p| self.get(*p))
+            .max()
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Environment {
+    pub external_temperature_c: f32,
+    pub radiation_rate: f32,
+    pub breathable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Location {
+    /// From the widest (system) to the narrowest place.
+    pub hierarchy: Vec<Place>,
+    pub jurisdiction: Option<Place>,
+    pub armistice_zone: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Wallet {
+    pub balance_auec: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Contract {
+    pub id: String,
+    pub title: String,
+    pub giver: String,
+    pub objective: Option<String>,
+    pub objectives_completed: u32,
+    pub objectives_total: u32,
+    pub progress_ratio: Option<f32>,
+    pub ends_at_unix_ms: Option<i64>,
+    /// Bumped by the game whenever the contract changes.
+    pub revision: u32,
+}

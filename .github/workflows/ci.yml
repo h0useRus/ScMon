@@ -1,0 +1,51 @@
+# Checks every push to a work branch (dev and main run release.yml) and pull requests from forks.
+# A pull request from a branch of this repository shows the checks of that branch's push run, so
+# the same commit is not checked twice. ScMon is Windows only: no Linux job.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main, dev]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # No debug info: less to compile, link and cache. Same as release.yml.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Release versions come from the commit messages (.github/scripts/next-version.sh).
+      - name: Conventional commits
+        shell: bash
+        run: bash .github/scripts/next-version.sh --check "origin/${{ github.base_ref || 'dev' }}..HEAD"
+      # Installs the Rust version pinned in rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup toolchain install && rustup show
+      # Each branch keeps its own cache: the pushes after the first one build only what changed.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Format
+        run: cargo fmt --all --check
+      # Dependencies no crate uses any more (searches the sources, no build needed).
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-machete
+      - name: Unused dependencies
+        run: cargo machete
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace

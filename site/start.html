@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started — ScMon</title>
+<meta name="description" content="Install ScMon and switch on Star Citizen telemetry for 4.10 LIVE and 5.x PTU.">
+<meta property="og:title" content="Getting started — ScMon">
+<meta property="og:description" content="Install ScMon and switch on Star Citizen telemetry for 4.10 LIVE and 5.x PTU.">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<link rel="icon" href="img/emblem.png">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html" aria-current="page">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a></nav>
+  <div class="actions">
+    <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
+    <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
+  </div>
+</header>
+<main id="main" class="page">
+<h1>Getting started</h1>
+<p class="lead">Install ScMon, switch telemetry on in the game, spawn. Three minutes.</p>
+<div class="toc"><a href="#install">Install</a><a href="#live">4.10 LIVE</a><a href="#ptu">5.x PTU</a><a href="#check">Check it</a><a href="#settings">Settings</a><a href="#trouble">Troubleshooting</a></div>
+
+<h2 id="install">1. Install</h2>
+<p>Download <code>ScMon-&lt;version&gt;-setup.exe</code> from the <a href="https://github.com/h0useRus/ScMon/releases/latest">latest release</a> and run it. It installs <b>ScMon</b> (the tray app) and <b>ScCoPilot</b> (the dashboard) and can start ScMon with Windows. Prefer no installer? The portable zip keeps its settings next to the exe.</p>
+<p>ScMon starts in the tray. Click the icon for the settings window; right-click for the menu (dashboard, API explorer, ScCoPilot, pause forwarding, quit).</p>
+
+<h2 id="live">2a. Star Citizen 4.10 (LIVE)</h2>
+<p>4.10 turns telemetry on with a user environment variable that the RSI Launcher passes to the game. It is read-only: no commands.</p>
+<ol>
+  <li>In ScMon, open <b>Game</b> and click <b>Set GRPC_CLIENT_SERVER_ENABLED</b>, or run <code>setx GRPC_CLIENT_SERVER_ENABLED true</code>.</li>
+  <li>Quit the RSI Launcher completely (tray too) and start it again.</li>
+  <li>Start the game and spawn your character.</li>
+</ol>
+
+<h2 id="ptu">2b. Star Citizen 5.x (PTU)</h2>
+<p>5.x reads the switches from <code>user.cfg</code> in the channel folder (for example <code>StarCitizen\PTU\user.cfg</code>, not the <code>USER</code> subfolder). ScMon's <b>Status</b> page adds them for you when it sees the client running.</p>
+<pre><code>server.game.telemetry.enabled=1
+server.game.telemetry.trigger.actions.enabled=1</code></pre>
+<p>The second line allows commands (lights, gear, power…). Restart the game after editing.</p>
+<div class="note">Some 5.0 PTU builds read the setting but never start the service. ScMon then stays blue: it is the build, not your setup.</div>
+
+<h2 id="check">3. Check it</h2>
+<div class="states">
+  <div><img src="img/tray/gray-48.png" alt=""><p><b>Gray</b><span>Game not running</span></p></div>
+  <div><img src="img/tray/blue-48.png" alt=""><p><b>Blue</b><span>Running, waiting for telemetry</span></p></div>
+  <div><img src="img/tray/green-48.png" alt=""><p><b>Green</b><span>Connected</span></p></div>
+  <div><img src="img/tray/red-48.png" alt=""><p><b>Red</b><span>Error: hover the icon</span></p></div>
+</div>
+<p>The game starts the service only after your character spawns: blue in the menu, green in the verse. Then open <a href="http://127.0.0.1:8740/">http://127.0.0.1:8740/</a> (live dashboard) or <a href="http://127.0.0.1:8740/docs">/docs</a> (try every endpoint).</p>
+
+<h2 id="settings">Settings</h2>
+<img src="img/scmon-settings.png" alt="ScMon settings window" width="736" loading="lazy">
+<table>
+  <tr><th>Page</th><th>What</th></tr>
+  <tr><td>Status</td><td>Link state, client channel, version, build, telemetry port, capabilities, frame rate; fixes for missing telemetry.</td></tr>
+  <tr><td>Game</td><td>Which client to follow (Auto / LIVE / PTU / EPTU / Tech-Preview), read the port from Game.log, ports to try (2942, 29420).</td></tr>
+  <tr><td>Local API</td><td>Port (8740), access from the local network with a token, stream rate limit.</td></tr>
+  <tr><td>Forwarding</td><td>Send telemetry to your site: HTTP POST or WebSocket, interval, token, headers, resources.</td></tr>
+  <tr><td>OSC bridge</td><td>Values out (target, rate, resource fields with ranges), commands in (listening port).</td></tr>
+  <tr><td>General</td><td>Start with Windows, language, log level, the log file, support the project.</td></tr>
+</table>
+<p>Settings live in <code>%APPDATA%\ScMon\settings.toml</code> (portable copy: next to <code>ScMon.exe</code>), the log in <code>ScMon.log</code> beside it.</p>
+
+<h2 id="trouble">Troubleshooting</h2>
+<table>
+  <tr><th>You see</th><th>Try</th></tr>
+  <tr><td>Blue forever on 4.10</td><td>The variable is read when the RSI Launcher starts: quit it fully and start again. Check with <code>echo %GRPC_CLIENT_SERVER_ENABLED%</code> in a new console.</td></tr>
+  <tr><td>Blue on 5.x</td><td>Look in <code>Game.log</code> for <code>server.game.telemetry.enabled=true</code> and <code>Local services server is running on 127.0.0.1:…</code>. No second line: the build did not start the service.</td></tr>
+  <tr><td>Red: API port unavailable</td><td>Another program uses 8740: change the port on <b>Local API</b>.</td></tr>
+  <tr><td>Commands answer 501</td><td>4.10 is read-only; on 5.x add the <code>trigger.actions</code> line to <code>user.cfg</code>.</td></tr>
+</table>
+
+</main>
+<footer>
+  <div>
+    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
+    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
+  </div>
+  <div><h3>Docs</h3><ul>
+    <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li></ul></div>
+  <div><h3>Project</h3><ul>
+    <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
+    <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>
+    <li><a href="https://www.paypal.com/paypalme/h0userus" rel="noopener">Donate with PayPal</a></li></ul></div>
+  <div><h3>Legal</h3><ul>
+    <li><a href="privacy.html">Privacy</a></li><li><a href="https://github.com/h0useRus/ScMon/blob/main/LICENSE">MIT license</a></li></ul></div>
+</footer>
+</body>
+</html>

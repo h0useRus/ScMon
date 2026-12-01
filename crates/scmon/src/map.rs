@@ -1,0 +1,585 @@
+//! The game's protobuf sections to the API's resource model (`scmon_model`). Renamed or moved
+//! proto fields only touch this file.
+
+use scmon_model as m;
+
+use crate::pb;
+
+/// The game sends float max (3.4028235e38) for "no value" (altitude far from a surface).
+pub fn flt(v: f32) -> Option<f32> {
+    (v.is_finite() && v.abs() < 1.0e38).then_some(v)
+}
+
+fn text(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+fn gauge(g: &Option<pb::Gauge>) -> Option<m::Gauge> {
+    g.as_ref().map(|g| m::Gauge::new(g.current, g.max))
+}
+
+fn place(p: &pb::LocationName) -> m::Place {
+    m::Place {
+        id: p.id.clone(),
+        name: if p.display_name.is_empty() {
+            p.id.clone()
+        } else {
+            p.display_name.clone()
+        },
+    }
+}
+
+/// Values that look like percents (above 1.0) become ratios.
+fn ratio(v: f32) -> f32 {
+    if v > 1.0 {
+        (v / 100.0).min(1.0)
+    } else {
+        v.max(0.0)
+    }
+}
+
+// ------------------------------------------------------------------ session
+
+pub fn session(game: Option<&pb::GameFrame>, header: Option<&pb::FrameHeader>) -> m::Session {
+    let mut s = m::Session {
+        game_time_unix_ms: header.map(|h| h.game_time_unix_ms).filter(|t| *t > 0),
+        ..m::Session::default()
+    };
+    if let Some(g) = game {
+        s.state = match pb::GameState::try_from(g.state) {
+            Ok(pb::GameState::FrontEnd) => m::GameState::FrontEnd,
+            Ok(pb::GameState::Loading) => m::GameState::Loading,
+            Ok(pb::GameState::InGame) => m::GameState::InGame,
+            _ => m::GameState::Unknown,
+        };
+        s.menu_open = g.menu_open;
+        s.game_mode = text(&g.game_mode);
+        if let Some(d) = &g.debug {
+            s.universe_time_unix_ms =
+                (d.universe_time_unix_ms > 0).then_some(d.universe_time_unix_ms);
+            s.shard_id = d.shard_id.clone();
+            s.shard_name = d.shard_name.clone();
+        }
+    }
+    s
+}
+
+pub fn performance(d: &pb::GameDebugInfo) -> m::Performance {
+    m::Performance {
+        fps: d.fps,
+        frame_time_ms: d.frame_time_ms,
+        main_thread_ms: d.main_thread_ms,
+        render_thread_ms: d.render_thread_ms,
+        gpu_ms: d.gpu_ms,
+        vram_used_mb: d.vram.as_ref().map(|v| v.used_mb),
+        vram_budget_mb: d.vram.as_ref().map(|v| v.budget_mb),
+    }
+}
+
+pub fn network(d: &pb::GameDebugInfo) -> Option<m::Network> {
+    if d.network.is_none() && d.server.is_none() {
+        return None;
+    }
+    let n = d.network.as_ref();
+    let s = d.server.as_ref();
+    Some(m::Network {
+        ping_ms: n.map(|n| n.ping_ms),
+        packet_loss_ratio: n.map(|n| (n.packet_loss_percent / 100.0).clamp(0.0, 1.0)),
+        bits_per_second_in: n.map(|n| n.bits_per_second_in),
+        bits_per_second_out: n.map(|n| n.bits_per_second_out),
+        server_fps: s.map(|s| s.fps),
+        server_min_frame_time_ms: s.map(|s| s.min_frame_time_ms),
+        server_max_frame_time_ms: s.map(|s| s.max_frame_time_ms),
+        server_hitch_count: s.map(|s| s.hitch_count),
+    })
+}
+
+// ------------------------------------------------------------------ player
+
+pub fn player(a: &pb::ActorFrame) -> Option<m::Player> {
+    let s = a.state.as_ref()?;
+    Some(m::Player {
+        name: text(&s.player_name),
+        locomotion: locomotion(s.locomotion),
+        crew_role: match pb::ActorCrewRole::try_from(s.crew_role) {
+            Ok(pb::ActorCrewRole::Pilot) => m::CrewRole::Pilot,
+            Ok(pb::ActorCrewRole::Gunner) => m::CrewRole::Gunner,
+            Ok(pb::ActorCrewRole::Crew) => m::CrewRole::Crew,
+            _ => m::CrewRole::None,
+        },
+        seat: text(&s.seat_name),
+        operator_mode: s.operator_mode.map(operator_mode),
+        crime_stat: s.crime_stat,
+    })
+}
+
+pub fn locomotion(v: i32) -> m::Locomotion {
+    match pb::ActorLocomotionState::try_from(v) {
+        Ok(pb::ActorLocomotionState::OnFoot) => m::Locomotion::OnFoot,
+        Ok(pb::ActorLocomotionState::Eva) => m::Locomotion::Eva,
+        Ok(pb::ActorLocomotionState::Seated) => m::Locomotion::Seated,
+        _ => m::Locomotion::Unknown,
+    }
+}
+
+fn operator_mode(v: i32) -> m::OperatorMode {
+    use pb::ActorOperatorMode as P;
+    match P::try_from(v) {
+        Ok(P::Inactive) => m::OperatorMode::Inactive,
+        Ok(P::Flight) => m::OperatorMode::Flight,
+        Ok(P::Combat) => m::OperatorMode::Combat,
+        Ok(P::Turret) => m::OperatorMode::Turret,
+        Ok(P::Missile) => m::OperatorMode::Missile,
+        Ok(P::Scanning) => m::OperatorMode::Scanning,
+        Ok(P::Mining) => m::OperatorMode::Mining,
+        Ok(P::QuantumNavigation) => m::OperatorMode::QuantumNavigation,
+        Ok(P::Refuel) => m::OperatorMode::Refuel,
+        Ok(P::Salvage) => m::OperatorMode::Salvage,
+        _ => m::OperatorMode::Unknown,
+    }
+}
+
+pub fn vitals(a: &pb::ActorFrame) -> Option<m::Vitals> {
+    let v = a.vitals.as_ref()?;
+    Some(m::Vitals {
+        health: gauge(&v.health),
+        oxygen: gauge(&v.oxygen),
+        hunger: gauge(&v.hunger),
+        thirst: gauge(&v.thirst),
+        body_temperature_c: gauge(&v.body_temperature),
+        heart_rate_bpm: v.heart_rate,
+        gravity_g: v.gravity,
+        pressure: v.pressure,
+        intoxication_level: v.intoxication_level,
+        // Not in the telemetry schema (ActorVitals has only the whole-body health).
+        injuries: None,
+    })
+}
+
+pub fn environment(a: &pb::ActorFrame) -> Option<m::Environment> {
+    let e = a.environment.as_ref()?;
+    Some(m::Environment {
+        external_temperature_c: e.external_temperature,
+        radiation_rate: e.ambient_radiation_rate,
+        breathable: e.breathable_atmosphere,
+    })
+}
+
+pub fn location(a: &pb::ActorFrame) -> Option<m::Location> {
+    let l = a.state.as_ref()?.location.as_ref()?;
+    Some(m::Location {
+        hierarchy: l.hierarchy.iter().map(place).collect(),
+        jurisdiction: l.jurisdiction.as_ref().map(place),
+        armistice_zone: l.armistice_zone,
+    })
+}
+
+pub fn wallet(a: &pb::ActorFrame) -> Option<m::Wallet> {
+    Some(m::Wallet {
+        balance_auec: a.state.as_ref()?.uec_balance,
+    })
+}
+
+pub fn contract(a: &pb::ActorFrame) -> Option<m::Contract> {
+    let c = a.state.as_ref()?.tracked_contract.as_ref()?;
+    let d = c.details.as_ref()?;
+    Some(m::Contract {
+        id: d.contract_id.clone(),
+        title: d.title.clone(),
+        giver: d.giver_name.clone(),
+        objective: d.current_objective.as_ref().and_then(|o| text(&o.text)),
+        objectives_completed: d.objectives_completed,
+        objectives_total: d.objectives_total,
+        progress_ratio: (d.objectives_total > 0)
+            .then(|| d.objectives_completed as f32 / d.objectives_total as f32),
+        ends_at_unix_ms: d.ends_at_unix_ms,
+        revision: c.revision,
+    })
+}
+
+// ------------------------------------------------------------------ vehicle
+
+fn state(v: &pb::VehicleFrame) -> Option<&pb::VehicleState> {
+    v.state.as_ref()
+}
+
+pub fn vehicle(v: &pb::VehicleFrame) -> Option<m::Vehicle> {
+    let s = state(v)?;
+    Some(m::Vehicle {
+        name: s.name.clone(),
+        class_name: s.class_name.clone(),
+        manufacturer: s.manufacturer.clone(),
+        kind: match pb::VehicleType::try_from(s.r#type) {
+            Ok(pb::VehicleType::Spaceship) => m::VehicleKind::Spaceship,
+            Ok(pb::VehicleType::Ground) => m::VehicleKind::Ground,
+            Ok(pb::VehicleType::Gravlev) => m::VehicleKind::Gravlev,
+            Ok(pb::VehicleType::Boat) => m::VehicleKind::Boat,
+            _ => m::VehicleKind::Unknown,
+        },
+        health_ratio: s.health.map(ratio),
+        is_landed: s
+            .flight
+            .as_ref()
+            .and_then(|f| f.state.as_ref())
+            .map(|st| st.is_landed),
+    })
+}
+
+pub fn flight(v: &pb::VehicleFrame) -> Option<m::Flight> {
+    let i = state(v)?.flight.as_ref()?.instruments.as_ref()?;
+    Some(m::Flight {
+        speed_mps: i.speed,
+        altitude_m: i.altitude.and_then(flt),
+        radar_altitude_m: flt(i.radar_altitude),
+        vertical_speed_mps: i.vertical_speed_indicator,
+        heading_deg: i.heading,
+        g_load: i.g_meter.as_ref().map(|g| g.current),
+        g_load_max: i.g_meter.as_ref().map(|g| g.max),
+        atmospheric_density: i.atmospheric_density,
+    })
+}
+
+fn assist(a: &Option<pb::Availability>) -> Option<m::Assist> {
+    a.as_ref().map(|a| m::Assist {
+        enabled: a.enabled,
+        active: a.active,
+    })
+}
+
+pub fn assists(v: &pb::VehicleFrame) -> Option<m::Assists> {
+    let s = state(v)?.flight.as_ref()?.settings.as_ref()?;
+    Some(m::Assists {
+        coupled: assist(&s.ifcs_coupled),
+        esp: assist(&s.ifcs_esp),
+        gravity_compensation: assist(&s.ifcs_gravity_compensation),
+        g_safe: assist(&s.ifcs_g_safe),
+        cruise: assist(&s.ifcs_cruise_mode),
+        speed_limiter: assist(&s.ifcs_speed_limiter),
+        proximity_assist: assist(&s.ifcs_proximity_assist),
+        proximity_assist_landing: assist(&s.ifcs_proximity_assist_landing),
+        stability: assist(&s.ifcs_stability),
+        core: assist(&s.ifcs_core),
+        wind_compensation: assist(&s.ifcs_wind_compensation),
+        command_behaviour: assist(&s.ifcs_command_behaviour),
+        spacebrake_enables_boost: s.ifcs_spacebreak_enables_boost,
+        g_safe_disabled_by_boost: s.ifcs_g_safe_disabled_by_boost,
+    })
+}
+
+pub fn hud(v: &pb::VehicleFrame) -> Option<m::Hud> {
+    let s = state(v)?.flight.as_ref()?.settings.as_ref()?;
+    Some(m::Hud {
+        advanced_scm: s.advanced_hud_enabled_scm,
+        advanced_nav: s.advanced_hud_enabled_nav,
+        labels: s.advanced_hud_labels,
+        course_prediction: s.course_prediction,
+        night_vision: s.flight_light_amplification,
+    })
+}
+
+pub fn boost(v: &pb::VehicleFrame) -> Option<m::Boost> {
+    let b = state(v)?
+        .flight
+        .as_ref()?
+        .instruments
+        .as_ref()?
+        .boost
+        .as_ref()?;
+    Some(m::Boost {
+        engaged: b.engaged,
+        output_ratio: ratio(b.output),
+        reserves_ratio: ratio(b.reserves),
+        critical: b.critical,
+    })
+}
+
+pub fn fuel(v: &pb::VehicleFrame) -> Option<m::Fuel> {
+    let i = state(v)?.flight.as_ref()?.instruments.as_ref()?;
+    Some(m::Fuel {
+        hydrogen_ratio: ratio(i.hydrogen_fuel),
+        quantum_ratio: i.quantum_fuel.map(ratio),
+    })
+}
+
+fn deployment(v: i32) -> m::Deployment {
+    use pb::VehicleComponentDeploymentState as P;
+    match P::try_from(v) {
+        Ok(P::Retracted) => m::Deployment::Retracted,
+        Ok(P::Deploying) => m::Deployment::Deploying,
+        Ok(P::Deployed) => m::Deployment::Deployed,
+        Ok(P::Retracting) => m::Deployment::Retracting,
+        _ => m::Deployment::Unknown,
+    }
+}
+
+pub fn landing_gear(v: &pb::VehicleFrame) -> Option<m::LandingGear> {
+    let st = state(v)?.flight.as_ref()?.state.as_ref()?;
+    Some(m::LandingGear {
+        gear: st.gear.map(deployment),
+        vtol: st.vtol.map(deployment),
+        transformation: st.transformation.map(deployment),
+    })
+}
+
+pub fn lights(v: &pb::VehicleFrame) -> Option<m::Lights> {
+    Some(m::Lights {
+        on: state(v)?.lights_enabled,
+    })
+}
+
+pub fn power(v: &pb::VehicleFrame) -> Option<m::Power> {
+    let p = state(v)?.power.as_ref()?;
+    Some(m::Power {
+        powerplants: p.powerplants,
+        engines: p.engines,
+        weapons: p.weapons,
+        coolers: p.coolers,
+        life_support: p.life_support,
+        gravity_generators: p.gravity_generators,
+        sensors: p.sensors,
+        shield_generators: p.shield_generators,
+        shield_emitters: p.shield_emitters,
+    })
+}
+
+pub fn shields(v: &pb::VehicleFrame) -> Option<m::Shields> {
+    let s = state(v)?.shields.as_ref()?;
+    Some(m::Shields {
+        level_ratio: ratio(s.level),
+        faces: s.faces.iter().copied().map(ratio).collect(),
+    })
+}
+
+pub fn doors(v: &pb::VehicleFrame) -> Option<m::Doors> {
+    let d = state(v)?.doors.as_ref()?;
+    Some(m::Doors {
+        open: match pb::DoorOpenState::try_from(d.open_state) {
+            Ok(pb::DoorOpenState::Opened) => Some(true),
+            Ok(pb::DoorOpenState::Closed) => Some(false),
+            _ => None,
+        },
+        locked: match pb::DoorLockState::try_from(d.lock_state) {
+            Ok(pb::DoorLockState::Locked) => Some(true),
+            Ok(pb::DoorLockState::Unlocked) => Some(false),
+            _ => None,
+        },
+    })
+}
+
+pub fn master_mode(v: &pb::VehicleFrame) -> Option<m::MasterMode> {
+    let mm = state(v)?.master_mode.as_ref()?;
+    Some(m::MasterMode {
+        mode: match pb::VehicleMasterMode::try_from(mm.mode) {
+            Ok(pb::VehicleMasterMode::Navigation) => m::MasterModeKind::Nav,
+            Ok(pb::VehicleMasterMode::Scm) => m::MasterModeKind::Scm,
+            Ok(pb::VehicleMasterMode::Stealth) => m::MasterModeKind::Stealth,
+            _ => m::MasterModeKind::Unknown,
+        },
+        spooled: mm.spooled,
+    })
+}
+
+pub fn quantum(v: &pb::VehicleFrame) -> Option<m::Quantum> {
+    let q = state(v)?.quantum_travel.as_ref()?;
+    use pb::QuantumTravelState as P;
+    Some(m::Quantum {
+        state: match P::try_from(q.state) {
+            Ok(P::Off) => m::QuantumState::Off,
+            Ok(P::Idle) => m::QuantumState::Idle,
+            Ok(P::Aligning) => m::QuantumState::Aligning,
+            Ok(P::Traveling) => m::QuantumState::Traveling,
+            Ok(P::Cooldown) => m::QuantumState::Cooldown,
+            _ => m::QuantumState::Unknown,
+        },
+        spool_ratio: ratio(q.spool_ratio),
+        calibration_ratio: ratio(q.calibration_ratio),
+        destination: q.destination.as_ref().map(place),
+        eta_s: q.eta_seconds.and_then(flt),
+        distance_m: q
+            .remaining_distance_m
+            .filter(|d| d.is_finite() && *d < 1.0e38),
+    })
+}
+
+fn warning(v: i32) -> m::WarningLevel {
+    use pb::AnnunciatorState as P;
+    match P::try_from(v) {
+        Ok(P::Nominal) => m::WarningLevel::Nominal,
+        Ok(P::Off) => m::WarningLevel::Off,
+        Ok(P::MinorFlashing) => m::WarningLevel::MinorFlashing,
+        Ok(P::MinorOn) => m::WarningLevel::Minor,
+        Ok(P::MajorFlashing) => m::WarningLevel::MajorFlashing,
+        Ok(P::MajorOn) => m::WarningLevel::Major,
+        _ => m::WarningLevel::Unknown,
+    }
+}
+
+pub fn warnings(v: &pb::VehicleFrame) -> Option<m::Warnings> {
+    let a = state(v)?.annunciators.as_ref()?;
+    Some(m::Warnings {
+        pwr: warning(a.pwr),
+        wpn: warning(a.wpn),
+        thr: warning(a.thr),
+        shld: warning(a.shld),
+        cool: warning(a.cool),
+        qdrv: warning(a.qdrv),
+        radr: warning(a.radr),
+        prox: warning(a.prox),
+        hit: warning(a.hit),
+        misl: warning(a.misl),
+    })
+}
+
+// ------------------------------------------------------------------ weapons, turret, haptics
+
+pub fn weapons(w: &pb::WeaponsFrame) -> m::Weapons {
+    let s = w.settings.unwrap_or_default();
+    m::Weapons {
+        preset_index: w.preset_index,
+        preset_name: w.preset_name.clone(),
+        weapons: w
+            .weapons
+            .iter()
+            .map(|x| m::Weapon {
+                name: x.name.clone(),
+                powered: x.is_powered,
+                ready: x.ready_to_fire,
+                in_preset: x.contained_in_preset,
+            })
+            .collect(),
+        settings: m::WeaponSettings {
+            gimbals_locked: s.gimbals_locked,
+            staggered_fire: s.staggered_fire,
+            precision_lines: s.precision_lines,
+            magnified_ui: s.magnified_ui,
+            fallback_convergence_distance: s.fallback_convergence_distance,
+            lag_pips: s.use_lag_pips,
+            single_pips: s.use_single_pips,
+            fading_pips: s.use_fading_pips,
+        },
+    }
+}
+
+pub fn countermeasures(w: &pb::WeaponsFrame) -> m::Countermeasures {
+    let mut c = m::Countermeasures::default();
+    for cm in &w.countermeasures {
+        match pb::CountermeasureType::try_from(cm.r#type) {
+            Ok(pb::CountermeasureType::Decoy) => c.decoy = Some(cm.amount),
+            Ok(pb::CountermeasureType::Noise) => c.noise = Some(cm.amount),
+            _ => {}
+        }
+    }
+    c
+}
+
+pub fn turret(t: &pb::TurretFrame) -> m::Turret {
+    m::Turret {
+        light_amplification: t.light_amplification,
+    }
+}
+
+fn axes(a: &Option<pb::FeedbackAxes>) -> m::FeedbackAxes {
+    let ax = |x: &Option<pb::AxisFeedback>| {
+        x.as_ref()
+            .map(|x| m::AxisFeedback {
+                resistance: x.resistance,
+                damping: x.damping,
+            })
+            .unwrap_or_default()
+    };
+    match a {
+        Some(a) => m::FeedbackAxes {
+            x: ax(&a.x),
+            y: ax(&a.y),
+            z: ax(&a.z),
+        },
+        None => m::FeedbackAxes::default(),
+    }
+}
+
+pub fn haptics(f: &pb::ForceFeedbackFrame) -> m::Haptics {
+    m::Haptics {
+        angular: axes(&f.angular),
+        linear: axes(&f.linear),
+        gunfire: f.gunfire,
+        stick_shaker: f.stick_shaker,
+    }
+}
+
+// ------------------------------------------------------------------ events, actions
+
+pub fn game_event(t: i32) -> Option<m::EventKind> {
+    use pb::GameEventType as P;
+    Some(match P::try_from(t).ok()? {
+        P::ActorSpawn => m::EventKind::ActorSpawn,
+        P::ActorDead => m::EventKind::ActorDead,
+        P::ActorEnterSeat => m::EventKind::ActorEnterSeat,
+        P::ActorLeaveSeat => m::EventKind::ActorLeaveSeat,
+        P::ActorRespawn => m::EventKind::ActorRespawn,
+        P::ActorDowned => m::EventKind::ActorDowned,
+        P::Unspecified => return None,
+    })
+}
+
+pub fn action_status(v: i32) -> m::ActionStatus {
+    use pb::TriggerGameActionStatus as P;
+    match P::try_from(v) {
+        Ok(P::Ok) => m::ActionStatus::Ok,
+        Ok(P::UnknownAction) => m::ActionStatus::UnknownAction,
+        Ok(P::MapInactive) => m::ActionStatus::MapInactive,
+        Ok(P::RateLimited) => m::ActionStatus::RateLimited,
+        Ok(P::Failed) => m::ActionStatus::Failed,
+        Ok(P::HoldNotAllowed) => m::ActionStatus::HoldNotAllowed,
+        Ok(P::Filtered) => m::ActionStatus::Filtered,
+        _ => m::ActionStatus::Unspecified,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_max_is_null() {
+        assert_eq!(flt(3.402_823_5e38), None);
+        assert_eq!(flt(f32::NAN), None);
+        assert_eq!(flt(120.5), Some(120.5));
+    }
+
+    #[test]
+    fn flight_maps_units_and_sentinels() {
+        let frame = pb::VehicleFrame {
+            state: Some(pb::VehicleState {
+                name: "Cutlass Black".into(),
+                r#type: pb::VehicleType::Spaceship as i32,
+                flight: Some(pb::VehicleFlight {
+                    instruments: Some(pb::VehicleFlightInstruments {
+                        speed: 210.0,
+                        altitude: Some(3.402_823_5e38),
+                        radar_altitude: 55.0,
+                        hydrogen_fuel: 68.0,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        };
+        let f = flight(&frame).unwrap();
+        assert_eq!(f.speed_mps, 210.0);
+        assert_eq!(f.altitude_m, None);
+        assert_eq!(f.radar_altitude_m, Some(55.0));
+        assert_eq!(fuel(&frame).unwrap().hydrogen_ratio, 0.68);
+        assert_eq!(vehicle(&frame).unwrap().kind, m::VehicleKind::Spaceship);
+        // No power section: the resource is unavailable, not all-false.
+        assert!(power(&frame).is_none());
+    }
+
+    #[test]
+    fn enums_become_short_strings() {
+        let json = serde_json::to_value(m::MasterModeKind::Nav).unwrap();
+        assert_eq!(json, "nav");
+        assert_eq!(locomotion(3), m::Locomotion::Seated);
+        assert_eq!(warning(5), m::WarningLevel::MajorFlashing);
+    }
+}

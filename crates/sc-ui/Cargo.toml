@@ -1,0 +1,10 @@
+[package]
+name = "sc-ui"
+description = "The Star Citizen look shared by ScMon and ScCoPilot: gob-ui with the RSI launcher's palette."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+egui.workspace = true
+gob-ui.workspace = true

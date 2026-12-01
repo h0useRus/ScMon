@@ -1,0 +1,294 @@
+//! Every readable resource as an [`Envelope`], from one consistent view of the hub. The API
+//! handlers, the streams, the forwarder and OSC all read resources through [`View::get`].
+
+use scmon_model::*;
+use serde::Serialize;
+
+use crate::hub::{Hub, Section, Snapshot};
+use crate::map;
+
+/// One consistent copy of what the resources are built from.
+pub struct View {
+    pub snap: Snapshot,
+    pub writable: bool,
+    pub status: SystemStatus,
+    pub client: ClientInfo,
+    pub forwarding: ForwardingStatus,
+}
+
+impl View {
+    pub fn new(hub: &Hub) -> Self {
+        Self {
+            snap: hub.snapshot(),
+            writable: hub.writable(),
+            status: hub.status.borrow().clone(),
+            client: hub.client(),
+            forwarding: hub
+                .forwarding
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+        }
+    }
+
+    fn sec<S, T>(&self, sec: &Option<Section<S>>, f: impl FnOnce(&S) -> Option<T>) -> Envelope<T> {
+        match sec {
+            Some(s) => {
+                let fresh = s.fresh();
+                let data = if fresh { f(&s.value) } else { None };
+                Envelope {
+                    meta: Meta {
+                        available: data.is_some(),
+                        stale: !fresh,
+                        age_ms: Some(s.age().as_millis() as u64),
+                        updated_at_ms: Some(s.at_ms),
+                        writable: self.writable,
+                    },
+                    data,
+                }
+            }
+            None => Envelope::unavailable(self.writable),
+        }
+    }
+
+    fn always<T>(&self, data: T) -> Envelope<T> {
+        Envelope {
+            data: Some(data),
+            meta: Meta {
+                available: true,
+                stale: false,
+                age_ms: Some(0),
+                updated_at_ms: Some(crate::now_ms()),
+                writable: false,
+            },
+        }
+    }
+
+    // ---------------------------------------------------------------- system, session
+
+    pub fn system_status(&self) -> Envelope<SystemStatus> {
+        self.always(self.status.clone())
+    }
+    pub fn system_client(&self) -> Envelope<ClientInfo> {
+        self.always(self.client.clone())
+    }
+    pub fn system_forwarding(&self) -> Envelope<ForwardingStatus> {
+        self.always(self.forwarding.clone())
+    }
+    pub fn session(&self) -> Envelope<Session> {
+        let header = self.snap.header.as_ref().map(|h| &h.value);
+        let mut e = self.sec(&self.snap.game, |g| Some(map::session(Some(g), header)));
+        if e.data.is_none() && self.snap.actor.as_ref().is_some_and(|a| a.fresh()) {
+            // 4.10 sends no game section: in game while the actor section flows.
+            e = self.sec(&self.snap.actor, |_| {
+                Some(Session {
+                    state: GameState::InGame,
+                    ..map::session(None, header)
+                })
+            });
+        }
+        e
+    }
+    pub fn session_performance(&self) -> Envelope<Performance> {
+        self.sec(&self.snap.game, |g| g.debug.as_ref().map(map::performance))
+    }
+    pub fn session_network(&self) -> Envelope<Network> {
+        self.sec(&self.snap.game, |g| g.debug.as_ref().and_then(map::network))
+    }
+
+    // ---------------------------------------------------------------- player
+
+    pub fn player(&self) -> Envelope<Player> {
+        self.sec(&self.snap.actor, map::player)
+    }
+    pub fn player_vitals(&self) -> Envelope<Vitals> {
+        self.sec(&self.snap.actor, map::vitals)
+    }
+    pub fn player_environment(&self) -> Envelope<Environment> {
+        self.sec(&self.snap.actor, map::environment)
+    }
+    pub fn player_location(&self) -> Envelope<Location> {
+        self.sec(&self.snap.actor, map::location)
+    }
+    pub fn wallet(&self) -> Envelope<Wallet> {
+        self.sec(&self.snap.actor, map::wallet)
+    }
+    pub fn contract(&self) -> Envelope<Contract> {
+        self.sec(&self.snap.actor, map::contract)
+    }
+
+    // ---------------------------------------------------------------- vehicle
+
+    pub fn vehicle(&self) -> Envelope<Vehicle> {
+        self.sec(&self.snap.vehicle, map::vehicle)
+    }
+    pub fn ship(&self) -> Envelope<Vehicle> {
+        self.vehicle()
+            .map(|v| (v.kind == VehicleKind::Spaceship).then_some(v))
+    }
+    pub fn flight(&self) -> Envelope<Flight> {
+        self.sec(&self.snap.vehicle, map::flight)
+    }
+    pub fn assists(&self) -> Envelope<Assists> {
+        self.sec(&self.snap.vehicle, map::assists)
+    }
+    pub fn boost(&self) -> Envelope<Boost> {
+        self.sec(&self.snap.vehicle, map::boost)
+    }
+    pub fn fuel(&self) -> Envelope<Fuel> {
+        self.sec(&self.snap.vehicle, map::fuel)
+    }
+    pub fn landing_gear(&self) -> Envelope<LandingGear> {
+        self.sec(&self.snap.vehicle, map::landing_gear)
+    }
+    pub fn lights(&self) -> Envelope<Lights> {
+        self.sec(&self.snap.vehicle, map::lights)
+    }
+    pub fn power(&self) -> Envelope<Power> {
+        self.sec(&self.snap.vehicle, map::power)
+    }
+    pub fn shields(&self) -> Envelope<Shields> {
+        self.sec(&self.snap.vehicle, map::shields)
+    }
+    pub fn doors(&self) -> Envelope<Doors> {
+        self.sec(&self.snap.vehicle, map::doors)
+    }
+    pub fn master_mode(&self) -> Envelope<MasterMode> {
+        self.sec(&self.snap.vehicle, map::master_mode)
+    }
+    pub fn quantum(&self) -> Envelope<Quantum> {
+        self.sec(&self.snap.vehicle, map::quantum)
+    }
+    pub fn warnings(&self) -> Envelope<Warnings> {
+        self.sec(&self.snap.vehicle, map::warnings)
+    }
+    pub fn hud(&self) -> Envelope<Hud> {
+        self.sec(&self.snap.vehicle, map::hud)
+    }
+    pub fn weapons(&self) -> Envelope<Weapons> {
+        self.sec(&self.snap.weapons, |w| Some(map::weapons(w)))
+    }
+    pub fn countermeasures(&self) -> Envelope<Countermeasures> {
+        self.sec(&self.snap.weapons, |w| Some(map::countermeasures(w)))
+    }
+    pub fn turret(&self) -> Envelope<Turret> {
+        self.sec(&self.snap.turret, |t| Some(map::turret(t)))
+    }
+    pub fn haptics(&self) -> Envelope<Haptics> {
+        self.sec(&self.snap.force_feedback, |f| Some(map::haptics(f)))
+    }
+
+    /// The resource called `name` (see [`RESOURCES`]) as JSON.
+    pub fn get(&self, name: &str) -> Option<serde_json::Value> {
+        fn j<T: Serialize>(e: Envelope<T>) -> Option<serde_json::Value> {
+            serde_json::to_value(e).ok()
+        }
+        match name.trim_matches('/') {
+            "system/status" => j(self.system_status()),
+            "system/client" => j(self.system_client()),
+            "system/forwarding" => j(self.system_forwarding()),
+            "session" => j(self.session()),
+            "session/performance" => j(self.session_performance()),
+            "session/network" => j(self.session_network()),
+            "player" => j(self.player()),
+            "player/vitals" => j(self.player_vitals()),
+            "player/environment" => j(self.player_environment()),
+            "player/location" => j(self.player_location()),
+            "wallet" => j(self.wallet()),
+            "contracts/tracked" => j(self.contract()),
+            "vehicle" => j(self.vehicle()),
+            "ship" => j(self.ship()),
+            "vehicle/flight" => j(self.flight()),
+            "vehicle/flight/assists" => j(self.assists()),
+            "vehicle/flight/boost" => j(self.boost()),
+            "vehicle/fuel" => j(self.fuel()),
+            "vehicle/landing-gear" => j(self.landing_gear()),
+            "vehicle/lights" => j(self.lights()),
+            "vehicle/power" => j(self.power()),
+            "vehicle/shields" => j(self.shields()),
+            "vehicle/doors" => j(self.doors()),
+            "vehicle/master-mode" => j(self.master_mode()),
+            "vehicle/quantum" => j(self.quantum()),
+            "vehicle/warnings" => j(self.warnings()),
+            "vehicle/hud" => j(self.hud()),
+            "vehicle/weapons" => j(self.weapons()),
+            "vehicle/countermeasures" => j(self.countermeasures()),
+            "vehicle/turret" => j(self.turret()),
+            "vehicle/haptics" => j(self.haptics()),
+            _ => None,
+        }
+    }
+
+    /// A single value by path `resource/field[/sub...]` (or with dots after the resource):
+    /// `vehicle/shields/level_ratio`, `player/vitals/health.ratio`.
+    pub fn value(&self, path: &str) -> Option<serde_json::Value> {
+        let (resource, field) = split_path(path)?;
+        let env = self.get(resource)?;
+        if field.is_empty() {
+            return Some(env);
+        }
+        let mut v = env.get("data")?;
+        for part in field.split(['/', '.']).filter(|p| !p.is_empty()) {
+            v = match v {
+                serde_json::Value::Array(a) => a.get(part.parse::<usize>().ok()?)?,
+                other => other.get(part)?,
+            };
+        }
+        Some(v.clone())
+    }
+}
+
+/// Splits `vehicle/shields/level_ratio` into the longest known resource and the rest.
+pub fn split_path(path: &str) -> Option<(&'static str, &str)> {
+    let path = path.trim_matches('/');
+    RESOURCES
+        .iter()
+        .filter(|r| {
+            path == **r
+                || path
+                    .strip_prefix(**r)
+                    .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('.'))
+        })
+        .max_by_key(|r| r.len())
+        .map(|r| (*r, path[r.len()..].trim_start_matches(['/', '.'])))
+}
+
+/// Only what scripts care about when asking for changes: data and availability, not the age.
+pub fn change_key(env: &serde_json::Value) -> String {
+    let data = env.get("data").cloned().unwrap_or_default();
+    let meta = env.get("meta");
+    let flag = |k: &str| meta.and_then(|m| m.get(k)).and_then(|v| v.as_bool());
+    format!("{data}|{:?}|{:?}", flag("available"), flag("writable"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_split_on_the_longest_resource() {
+        assert_eq!(
+            split_path("vehicle/flight/assists/g_safe/active"),
+            Some(("vehicle/flight/assists", "g_safe/active"))
+        );
+        assert_eq!(
+            split_path("player/vitals.health.ratio"),
+            Some(("player/vitals", "health.ratio"))
+        );
+        assert_eq!(split_path("wallet"), Some(("wallet", "")));
+        assert_eq!(split_path("vehicles"), None);
+    }
+
+    #[test]
+    fn empty_snapshot_is_unavailable() {
+        let hub = Hub::new(Settings::default());
+        let view = View::new(&hub);
+        for r in RESOURCES {
+            let env = view.get(r).expect(r);
+            if !r.starts_with("system/") {
+                assert_eq!(env["meta"]["available"], false, "{r}");
+                assert!(env["data"].is_null(), "{r}");
+            }
+        }
+    }
+}

@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+scmon-model = { path = "crates/scmon-model" }
+scmon-client = { path = "crates/scmon-client" }
+sc-ui = { path = "crates/sc-ui" }
+
+# UI: the Gobloon family's stack (JoystickGobloon, KeyboardGobloon).
+gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.7.0" }
+gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.7.0" }
+# The OpenGL renderer: wgpu reserves hundreds of MB, the window stays small with glow.
+egui = { version = "0.37", default-features = false }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
+egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
+tray-icon = "0.26"
+windows = "0.62"
+raw-window-handle = "0.6"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+log = "0.4"
+# Blocking HTTP for ScCoPilot (threads, like the Gobloon apps).
+ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
+
+# Gateway networking (scmon only): gRPC to the game, the local REST API, forwarding, OSC.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+tonic = { version = "0.14", default-features = false, features = ["transport", "codegen", "router", "server", "channel"] }
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+prost = "0.14"
+protoc-bin-vendored = "3"
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors"] }
+utoipa = { version = "5", features = ["axum_extras"] }
+utoipa-swagger-ui = { version = "9", features = ["axum", "vendored"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+rosc = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+regex = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

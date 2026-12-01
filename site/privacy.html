@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy — ScMon</title>
+<meta name="description" content="ScMon collects nothing.">
+<meta property="og:title" content="Privacy — ScMon">
+<meta property="og:description" content="ScMon collects nothing.">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<link rel="icon" href="img/emblem.png">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a></nav>
+  <div class="actions">
+    <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
+    <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
+  </div>
+</header>
+<main id="main" class="page">
+<h1>Privacy</h1>
+<p class="lead">Short version: ScMon collects nothing.</p>
+<ul>
+  <li>ScMon and ScCoPilot send no usage statistics, crash reports or telemetry of their own anywhere.</li>
+  <li>The game's telemetry stays on your PC: ScMon serves it on <code>127.0.0.1</code> only, unless you turn on local network access (then only with your token).</li>
+  <li>Data leaves your PC only if you set up <b>Forwarding</b> to a site of your choice, or the OSC bridge to an address of your choice.</li>
+  <li>Settings and the log are files on your PC (<code>%APPDATA%\ScMon</code>).</li>
+  <li>This website has no cookies and no analytics. It loads icons from unpkg.com.</li>
+</ul>
+
+</main>
+<footer>
+  <div>
+    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
+    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
+  </div>
+  <div><h3>Docs</h3><ul>
+    <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li></ul></div>
+  <div><h3>Project</h3><ul>
+    <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
+    <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>
+    <li><a href="https://www.paypal.com/paypalme/h0userus" rel="noopener">Donate with PayPal</a></li></ul></div>
+  <div><h3>Legal</h3><ul>
+    <li><a href="privacy.html">Privacy</a></li><li><a href="https://github.com/h0useRus/ScMon/blob/main/LICENSE">MIT license</a></li></ul></div>
+</footer>
+</body>
+</html>

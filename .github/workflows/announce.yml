@@ -1,0 +1,31 @@
+# Posts an existing release to Discord by hand (testing the webhook, or announcing again).
+# Disabled for now (no Discord server for ScMon yet): remove the `if: false` to turn it on.
+name: Announce release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v, e.g. 0.2.0 or 0.2.0-alpha.12"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    if: false
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Announce on Discord
+        shell: pwsh
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_WEBHOOK_ALPHA: ${{ secrets.DISCORD_WEBHOOK_ALPHA }}
+          # Typed by whoever runs the workflow: an environment variable, never pasted into the script.
+          VERSION: ${{ inputs.version }}
+        run: |
+          $v = $env:VERSION
+          $pre = $v.Contains("-")
+          .github/scripts/discord-announce.ps1 -Version $v -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre

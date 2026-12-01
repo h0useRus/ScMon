@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Integrations — ScMon</title>
+<meta name="description" content="Use Star Citizen telemetry from Joystick Gobloon, Stream Deck, Lua, JavaScript, Python and your own website.">
+<meta property="og:title" content="Integrations — ScMon">
+<meta property="og:description" content="Use Star Citizen telemetry from Joystick Gobloon, Stream Deck, Lua, JavaScript, Python and your own website.">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<link rel="icon" href="img/emblem.png">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html">API</a><a href="integrations.html" aria-current="page">Integrations</a><a href="copilot.html">ScCoPilot</a></nav>
+  <div class="actions">
+    <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
+    <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
+  </div>
+</header>
+<main id="main" class="page">
+<h1>Integrations</h1>
+<p class="lead">Stream Deck, Joystick Gobloon, scripts, your own site.</p>
+<div class="toc"><a href="#gobloon">Joystick Gobloon</a><a href="#streamdeck">Stream Deck</a><a href="#lua">Lua</a><a href="#js">JavaScript</a><a href="#python">Python</a><a href="#forward">Forwarding</a></div>
+
+<h2 id="gobloon">Joystick Gobloon (OSC)</h2>
+<p>Joystick Gobloon's Lua scripts are sandboxed (no network), but it reads OSC messages as inputs of its <b>OSC device</b>. ScMon speaks OSC:</p>
+<ol>
+  <li>ScMon → <b>OSC bridge</b>: switch it on, target <code>127.0.0.1:8000</code> (Joystick Gobloon's OSC input), choose the values and their ranges, for example <code>vehicle/shields/level_ratio</code> (0..1) or <code>vehicle/flight/speed_mps</code> with range 0..1200.</li>
+  <li>Joystick Gobloon → <b>OSC</b> tab: add the addresses (<code>/scmon/vehicle/shields/level_ratio</code>) as axes or buttons of the OSC device.</li>
+  <li>Your script reads them like any input:
+<pre><code>-- Joystick Gobloon Lua
+local OSC = "0c5f1a7e-3d92-4b6a-a8e1-6f2d9c4b0e57"
+script.every(0.2, function()
+  local shields = joystick.axis(OSC, 1)       -- /scmon/vehicle/shields/level_ratio
+  if shields &lt; 0.25 then speak("Shields low") end
+end)</code></pre></li>
+  <li>Commands back to the game (5.x): a <b>send-osc</b> action to <code>127.0.0.1:9010</code>:
+<pre><code>/scmon/set/vehicle/lights/on 1          lights on (0: off; no argument: on)
+/scmon/set/vehicle/flight/assists/g_safe 0
+/scmon/set/vehicle/master-mode/mode "scm"
+/scmon/command/vehicle/quantum/engage
+/scmon/action/v_invoke_ping 800         any game action, optional hold_ms</code></pre></li>
+</ol>
+
+<h2 id="streamdeck">Stream Deck</h2>
+<ul>
+  <li><b>Buttons that change the game</b>: any HTTP request plugin: method <code>PUT</code>, URL <code>http://127.0.0.1:8740/api/v1/vehicle/lights</code>, body <code>{"on": true}</code>, header <code>Content-Type: application/json</code>.</li>
+  <li><b>Keys that show state</b>: plugins that poll a URL and show a JSON field: <code>http://127.0.0.1:8740/api/v1/values?paths=vehicle/fuel/hydrogen_ratio</code>.</li>
+  <li><b>Bitfocus Companion</b>: send OSC to ScMon (port 9010) for commands, and receive ScMon's OSC values as variables.</li>
+</ul>
+
+<h2 id="lua">Lua (with LuaSocket)</h2>
+<pre><code>local http = require("socket.http")
+local json = require("dkjson")
+local function values(paths)
+  local body = http.request("http://127.0.0.1:8740/api/v1/values?paths=" .. table.concat(paths, ","))
+  return body and json.decode(body) or {}
+end
+local v = values({ "vehicle/shields/level_ratio", "player/vitals/health/ratio" })
+print(v["vehicle/shields/level_ratio"], v["player/vitals/health/ratio"])</code></pre>
+
+<h2 id="js">JavaScript (browser or Node)</h2>
+<pre><code>const es = new EventSource("http://127.0.0.1:8740/api/v1/stream?resources=vehicle/flight,player/vitals&amp;rate_hz=10");
+es.addEventListener("update", m =&gt; {
+  const { resource, value } = JSON.parse(m.data);
+  if (value.meta.available) render(resource, value.data);
+});
+
+await fetch("http://127.0.0.1:8740/api/v1/vehicle/landing-gear", {
+  method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gear: true }),
+});</code></pre>
+
+<h2 id="python">Python</h2>
+<pre><code>import json, requests
+with requests.get("http://127.0.0.1:8740/api/v1/events/stream", stream=True) as r:
+    for line in r.iter_lines():
+        if line.startswith(b"data:"):
+            ev = json.loads(line[5:])
+            print(ev["kind"], ev.get("detail"))</code></pre>
+
+<h2 id="forward">Forwarding to your site</h2>
+<p>ScMon → <b>Forwarding</b>: an <code>https://</code> URL gets JSON batches by POST every interval; a <code>wss://</code> URL gets the same as WebSocket text frames. A Bearer token and extra headers go with every request.</p>
+<pre><code>{
+  "type": "telemetry.batch",            // "telemetry.frame" over WebSocket
+  "schema_version": 1,
+  "source": { "app": "ScMon", "version": "0.1.0", "channel": "LIVE", "game_version": "4.10.3", "game_build": "13220821" },
+  "sent_at_unix_ms": 1796095422176,
+  "status": "green",
+  "resources": { "player/vitals": { "data": {…}, "meta": {…} }, "vehicle/flight": { … } },
+  "events": [ { "seq": 12, "kind": "quantum_arrived", "detail": "ArcCorp", … } ]
+}</code></pre>
+<p>Leave <b>Resources</b> empty for everything, or list the ones you need. <b>Only while telemetry flows</b> keeps the site quiet in the menus.</p>
+
+</main>
+<footer>
+  <div>
+    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
+    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
+  </div>
+  <div><h3>Docs</h3><ul>
+    <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li></ul></div>
+  <div><h3>Project</h3><ul>
+    <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
+    <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>
+    <li><a href="https://www.paypal.com/paypalme/h0userus" rel="noopener">Donate with PayPal</a></li></ul></div>
+  <div><h3>Legal</h3><ul>
+    <li><a href="privacy.html">Privacy</a></li><li><a href="https://github.com/h0useRus/ScMon/blob/main/LICENSE">MIT license</a></li></ul></div>
+</footer>
+</body>
+</html>

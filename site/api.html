@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API reference — ScMon</title>
+<meta name="description" content="ScMon's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
+<meta property="og:title" content="API reference — ScMon">
+<meta property="og:description" content="ScMon's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<link rel="icon" href="img/emblem.png">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html" aria-current="page">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a></nav>
+  <div class="actions">
+    <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
+    <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
+  </div>
+</header>
+<main id="main" class="page">
+<h1>API reference</h1>
+<p class="lead">Base URL <code>http://127.0.0.1:8740/api/v1</code>. The full, runnable reference is in ScMon itself at <a href="http://127.0.0.1:8740/docs"><code>/docs</code></a> (OpenAPI 3.1 at <code>/openapi.json</code>).</p>
+<div class="toc"><a href="#envelope">Envelope</a><a href="#resources">Resources</a><a href="#values">Values</a><a href="#streams">Streams</a><a href="#ws">WebSocket</a><a href="#changes">Changes</a><a href="#errors">Errors</a><a href="#access">Access</a></div>
+
+<h2 id="envelope">The envelope</h2>
+<p>Every resource answers the same shape. Fields carry units in their names (<code>speed_mps</code>, <code>altitude_m</code>, <code>eta_s</code>, <code>temperature_c</code>), fractions are <code>*_ratio</code> in 0..1, enums are short lowercase strings, and "no value" is <code>null</code>.</p>
+<pre><code>GET /api/v1/vehicle/fuel
+{
+  "data": { "hydrogen_ratio": 0.68, "quantum_ratio": 0.73 },
+  "meta": { "available": true, "stale": false, "age_ms": 41, "updated_at_ms": 1796095422176, "writable": true }
+}</code></pre>
+<p><code>available: false</code> with <code>data: null</code> (HTTP 200) means the game has no such entity right now — you are not in a ship, or no telemetry. <code>writable</code> tells whether the running client takes changes (5.x).</p>
+
+<h2 id="resources">Resources</h2>
+<table>
+  <tr><th>Resource</th><th>Contents</th><th>Changes (5.x)</th></tr>
+  <tr><td><code>/system/status</code></td><td>Tray state (gray/blue/green/red), reason, frame rate, uptime</td><td></td></tr>
+  <tr><td><code>/system/client</code></td><td>Running client: channel, version, build, gRPC port, capabilities, hint</td><td></td></tr>
+  <tr><td><code>/system/forwarding</code></td><td>Forwarding and OSC counters</td><td><code>PATCH {enabled, osc_enabled}</code></td></tr>
+  <tr><td><code>/system/config</code></td><td>ScMon settings (this PC only)</td><td><code>PUT</code> (partial merge)</td></tr>
+  <tr><td><code>/session</code></td><td>Game state, menu, mode, shard</td><td></td></tr>
+  <tr><td><code>/session/performance</code></td><td>FPS, frame times, VRAM (5.x debug info)</td><td></td></tr>
+  <tr><td><code>/session/network</code></td><td>Ping, packet loss, bandwidth, server FPS</td><td></td></tr>
+  <tr><td><code>/player</code></td><td>Name, locomotion, crew role, seat, operator mode, CrimeStat</td><td></td></tr>
+  <tr><td><code>/player/vitals</code></td><td>Health, oxygen, hunger, thirst, body temperature, heart rate, gravity, pressure</td><td></td></tr>
+  <tr><td><code>/player/environment</code></td><td>Outside temperature, radiation, breathable</td><td></td></tr>
+  <tr><td><code>/player/location</code></td><td>Location hierarchy, jurisdiction, armistice (5.x)</td><td></td></tr>
+  <tr><td><code>/player/flashlight/toggle</code></td><td>Flashlight</td><td><code>POST</code></td></tr>
+  <tr><td><code>/wallet</code></td><td>aUEC balance</td><td></td></tr>
+  <tr><td><code>/contracts/tracked</code></td><td>Tracked contract and objective (5.x)</td><td></td></tr>
+  <tr><td><code>/vehicle</code></td><td>Name, class, manufacturer, kind, hull, landed</td><td></td></tr>
+  <tr><td><code>/ship</code></td><td>Same, while the vehicle is a spaceship</td><td></td></tr>
+  <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G</td><td></td></tr>
+  <tr><td><code>/vehicle/flight/assists</code></td><td>IFCS assists <code>{enabled, active}</code></td><td><code>PATCH {coupled, g_safe, esp, proximity_assist}</code></td></tr>
+  <tr><td><code>/vehicle/flight/boost</code></td><td>Boost engaged, output, reserves</td><td></td></tr>
+  <tr><td><code>/vehicle/fuel</code></td><td>Hydrogen and quantum fuel</td><td></td></tr>
+  <tr><td><code>/vehicle/landing-gear</code></td><td>Gear, VTOL, transformation</td><td><code>PUT/PATCH {gear, vtol}</code></td></tr>
+  <tr><td><code>/vehicle/lights</code></td><td>Lights</td><td><code>PUT/PATCH {on}</code></td></tr>
+  <tr><td><code>/vehicle/power</code></td><td>Power per subsystem</td><td><code>PATCH {powerplants, engines, weapons, shield_generators}</code></td></tr>
+  <tr><td><code>/vehicle/shields</code></td><td>Level and faces</td><td></td></tr>
+  <tr><td><code>/vehicle/doors</code></td><td>Open, locked</td><td><code>PUT/PATCH {open, locked}</code></td></tr>
+  <tr><td><code>/vehicle/master-mode</code></td><td>nav / scm / stealth</td><td><code>PUT {mode}</code></td></tr>
+  <tr><td><code>/vehicle/quantum</code></td><td>State, spool, calibration, destination, ETA</td><td><code>POST /vehicle/quantum/engage</code></td></tr>
+  <tr><td><code>/vehicle/warnings</code></td><td>Annunciators (nominal, off, minor, major, flashing)</td><td></td></tr>
+  <tr><td><code>/vehicle/hud</code></td><td>Advanced HUD, night vision</td><td><code>PATCH {night_vision, advanced}</code></td></tr>
+  <tr><td><code>/vehicle/weapons</code></td><td>Preset, weapons, settings</td><td></td></tr>
+  <tr><td><code>/vehicle/countermeasures</code></td><td>Decoys, noise</td><td></td></tr>
+  <tr><td><code>/vehicle/turret</code></td><td>Turret night vision</td><td></td></tr>
+  <tr><td><code>/vehicle/haptics</code></td><td>Force feedback requests</td><td></td></tr>
+  <tr><td><code>/vehicle/radar/ping</code></td><td>Radar ping</td><td><code>POST {hold_ms}</code></td></tr>
+  <tr><td><code>/vehicle/emergency/eject</code>, <code>…/exit</code></td><td>Eject, emergency exit</td><td><code>POST {confirm: true}</code></td></tr>
+  <tr><td><code>/vehicle/actions</code>, <code>/player/actions</code></td><td>Ship / character actions from the game's catalog</td><td><code>POST …/{name}</code></td></tr>
+  <tr><td><code>/actions</code></td><td>Every triggerable action</td><td><code>POST /actions/{name}/invocations</code></td></tr>
+  <tr><td><code>/events</code></td><td>Recent game and derived events (<code>?limit=&amp;since=</code>)</td><td></td></tr>
+  <tr><td><code>/telemetry/raw</code></td><td>The game's sections as received (<code>?path=</code>)</td><td></td></tr>
+</table>
+
+<h2 id="values">Single values</h2>
+<p>For scripts that want numbers, not objects: a flat map of <code>resource/field</code> paths.</p>
+<pre><code>GET /api/v1/values?paths=vehicle/shields/level_ratio,player/vitals/health/ratio,wallet/balance_auec
+{ "vehicle/shields/level_ratio": 0.87, "player/vitals/health/ratio": 0.86, "wallet/balance_auec": 1284560 }</code></pre>
+
+<h2 id="streams">Streams (Server-Sent Events)</h2>
+<table>
+  <tr><th>URL</th><th>Sends</th></tr>
+  <tr><td><code>/&lt;resource&gt;/stream</code></td><td><code>event: update</code>, data = the envelope</td></tr>
+  <tr><td><code>/stream?resources=a,b</code></td><td><code>event: update</code>, data = <code>{resource, value}</code>; with <code>events=true</code> also <code>event: event</code></td></tr>
+  <tr><td><code>/events/stream</code></td><td><code>event: event</code> for game and derived events</td></tr>
+</table>
+<p>Query: <code>rate_hz</code> (default 5, up to 20), <code>changes_only=true</code> (only when data or availability changed).</p>
+<pre><code>curl -N "http://127.0.0.1:8740/api/v1/vehicle/flight/stream?rate_hz=10&amp;changes_only=true"</code></pre>
+
+<h2 id="ws">WebSocket <code>/ws</code></h2>
+<pre><code>→ {"op":"subscribe","resources":["vehicle/flight","wallet"],"rate_hz":10,"changes_only":true,"events":true}
+→ {"op":"get","resource":"vehicle/fuel/hydrogen_ratio","id":1}
+→ {"op":"patch","resource":"vehicle/lights","body":{"on":true},"id":2}
+→ {"op":"invoke","command":"vehicle/quantum/engage","id":3}
+→ {"op":"invoke","action":"v_invoke_ping","hold_ms":800,"id":4}
+← {"type":"update","resource":"wallet","value":{"data":{…},"meta":{…}}}
+← {"type":"event","event":{"seq":12,"kind":"quantum_arrived","detail":"ArcCorp",…}}
+← {"type":"result","id":2,"ok":true,"body":{"sent":[{"action":"v_lights_on","status":"ok"}],…}}</code></pre>
+
+<h2 id="changes">Changes (game 5.x)</h2>
+<p>Send the state you want. ScMon reads the current state from the telemetry and sends only the game actions needed — explicit <code>*_on</code>/<code>*_off</code> where the game has them, a toggle only when nothing else exists.</p>
+<pre><code>PUT   /api/v1/vehicle/lights            {"on": true}
+PATCH /api/v1/vehicle/flight/assists    {"g_safe": true, "coupled": false}
+PUT   /api/v1/vehicle/master-mode       {"mode": "scm"}
+PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
+
+202 {"requested": {"on": true}, "sent": [{"action": "v_lights_on", "status": "ok", "message": ""}], "ok": true}</code></pre>
+<p>Already in that state: <code>sent: []</code>. Dangerous actions (eject, emergency exit, power off, opening or unlocking all doors) need <code>"confirm": true</code>. One action per 100 ms; <code>hold_ms</code> 1..5000.</p>
+
+<h2 id="errors">Errors</h2>
+<table>
+  <tr><th>HTTP</th><th><code>error</code></th><th>When</th></tr>
+  <tr><td>400</td><td><code>bad_request</code></td><td>Body or query does not parse</td></tr>
+  <tr><td>401</td><td><code>forbidden</code></td><td>From another computer without the token</td></tr>
+  <tr><td>404</td><td><code>not_found</code></td><td>No such resource or command</td></tr>
+  <tr><td>405</td><td><code>read_only</code></td><td>The resource cannot be changed</td></tr>
+  <tr><td>409</td><td><code>confirm_required</code></td><td>Dangerous action without <code>"confirm": true</code></td></tr>
+  <tr><td>501</td><td><code>actions_unsupported</code></td><td>The client is read-only (4.10, or 5.x without the actions switch)</td></tr>
+  <tr><td>503</td><td><code>game_unavailable</code></td><td>No telemetry link right now</td></tr>
+</table>
+<pre><code>{ "error": "actions_unsupported", "message": "the running game client does not accept actions …" }</code></pre>
+
+<h2 id="access">Access</h2>
+<p>Requests from this computer need nothing. With <b>Allow access from the local network</b> on, ScMon listens on every interface and other devices must send <code>Authorization: Bearer &lt;token&gt;</code> (or <code>?token=</code> for EventSource). Settings (<code>/system/config</code>) are only served to this computer. CORS is open, so local web pages can call the API.</p>
+
+</main>
+<footer>
+  <div>
+    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
+    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
+  </div>
+  <div><h3>Docs</h3><ul>
+    <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li></ul></div>
+  <div><h3>Project</h3><ul>
+    <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
+    <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>
+    <li><a href="https://www.paypal.com/paypalme/h0userus" rel="noopener">Donate with PayPal</a></li></ul></div>
+  <div><h3>Legal</h3><ul>
+    <li><a href="privacy.html">Privacy</a></li><li><a href="https://github.com/h0useRus/ScMon/blob/main/LICENSE">MIT license</a></li></ul></div>
+</footer>
+</body>
+</html>

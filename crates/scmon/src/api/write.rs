@@ -1,0 +1,273 @@
+//! Changes (game 5.x): resource states, commands, raw actions; ScMon's own settings.
+
+use std::net::SocketAddr;
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, patch, post};
+use scmon_model::*;
+use serde_json::Value;
+use utoipa::OpenApi;
+
+use super::Ctx;
+use crate::commands;
+use crate::error::Fail;
+use crate::game;
+
+type Changed = Result<(StatusCode, Json<CommandResult>), Fail>;
+
+async fn change(c: &Ctx, resource: &str, body: Value) -> Changed {
+    let r = commands::patch(&c.hub, &c.link, resource, body).await?;
+    Ok((StatusCode::ACCEPTED, Json(r)))
+}
+
+/// PATCH (and PUT, same meaning) of one writable resource.
+macro_rules! writes {
+    ($( $name:ident: $path:literal, $tag:literal, $body:ty, $desc:literal; )*) => {
+        $(
+            #[utoipa::path(patch, path = $path, tag = $tag, description = $desc,
+                request_body = $body,
+                responses(
+                    (status = 202, description = "Actions sent", body = CommandResult),
+                    (status = 400, body = ApiError), (status = 409, description = "`confirm_required`", body = ApiError),
+                    (status = 501, description = "`actions_unsupported` (4.10)", body = ApiError),
+                    (status = 503, description = "`game_unavailable`", body = ApiError)))]
+            pub async fn $name(State(c): State<Ctx>, Json(body): Json<Value>) -> Changed {
+                change(&c, $path, body).await
+            }
+        )*
+
+        #[derive(OpenApi)]
+        #[openapi(paths($($name,)* quantum_engage, radar_ping, flashlight_toggle, eject,
+            emergency_exit, actions, vehicle_actions, player_actions, invoke, get_config,
+            put_config, patch_forwarding))]
+        pub struct WriteDoc;
+
+        pub fn routes() -> Router<Ctx> {
+            Router::new()
+                $( .route($path, patch($name).put($name)) )*
+                .route("/vehicle/quantum/engage", post(quantum_engage))
+                .route("/vehicle/radar/ping", post(radar_ping))
+                .route("/player/flashlight/toggle", post(flashlight_toggle))
+                .route("/vehicle/emergency/eject", post(eject))
+                .route("/vehicle/emergency/exit", post(emergency_exit))
+                .route("/actions", get(actions))
+                .route("/vehicle/actions", get(vehicle_actions))
+                .route("/player/actions", get(player_actions))
+                .route("/actions/{name}/invocations", post(invoke))
+                .route("/vehicle/actions/{name}", post(invoke))
+                .route("/player/actions/{name}", post(invoke))
+                .route("/system/config", get(get_config).put(put_config))
+                .route("/system/forwarding", patch(patch_forwarding))
+        }
+    };
+}
+
+writes! {
+    patch_lights: "/vehicle/lights", "Vehicle", LightsPatch, "`{\"on\": true}`: lights on (v_lights_on / v_lights_off).";
+    patch_landing_gear: "/vehicle/landing-gear", "Vehicle", LandingGearPatch,
+        "`{\"gear\": true}` deploys, `false` retracts; `vtol` likewise.";
+    patch_assists: "/vehicle/flight/assists", "Vehicle", AssistsPatch,
+        "Wanted assist states: coupled, g_safe, proximity_assist (explicit on/off), esp (toggle, only when its state is known).";
+    patch_power: "/vehicle/power", "Vehicle", PowerPatch,
+        "Power per subsystem. Turning the power plant off needs `\"confirm\": true`.";
+    patch_doors: "/vehicle/doors", "Vehicle", DoorsPatch,
+        "All doors open/closed, locked/unlocked. Opening or unlocking needs `\"confirm\": true`.";
+    patch_master_mode: "/vehicle/master-mode", "Vehicle", MasterModePatch, "`{\"mode\": \"nav\"}` or `\"scm\"`.";
+    patch_hud: "/vehicle/hud", "Vehicle", HudPatch, "Night vision; advanced HUD of the current master mode.";
+}
+
+async fn run_command(c: &Ctx, path: &str, req: Option<InvokeRequest>) -> Changed {
+    let req = req.unwrap_or_default();
+    let step = commands::command(path).ok_or_else(|| Fail::not_found(path.to_string()))?;
+    let requested = serde_json::json!({ "command": path, "hold_ms": req.hold_ms });
+    let r = commands::run(
+        &c.hub,
+        &c.link,
+        requested,
+        vec![step],
+        req.confirm,
+        req.hold_ms,
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(r)))
+}
+
+macro_rules! commands {
+    ($( $name:ident: $path:literal, $tag:literal, $desc:literal; )*) => {
+        $(
+            #[utoipa::path(post, path = $path, tag = $tag, description = $desc,
+                request_body(content = Option<InvokeRequest>),
+                responses((status = 202, body = CommandResult), (status = 409, body = ApiError),
+                    (status = 501, body = ApiError)))]
+            pub async fn $name(State(c): State<Ctx>, body: Option<Json<InvokeRequest>>) -> Changed {
+                run_command(&c, $path, body.map(|b| b.0)).await
+            }
+        )*
+    };
+}
+
+commands! {
+    quantum_engage: "/vehicle/quantum/engage", "Vehicle", "Engage / disengage the quantum drive (v_toggle_qdrive_engagement).";
+    radar_ping: "/vehicle/radar/ping", "Vehicle", "Radar ping; `hold_ms` holds it (v_invoke_ping).";
+    flashlight_toggle: "/player/flashlight/toggle", "Player", "Toggle the flashlight (the game reports no flashlight state).";
+    eject: "/vehicle/emergency/eject", "Vehicle", "Eject. Needs `\"confirm\": true`.";
+    emergency_exit: "/vehicle/emergency/exit", "Vehicle", "Emergency exit from the seat. Needs `\"confirm\": true`.";
+}
+
+/// Every action the game can trigger (5.x; cached for a minute).
+#[utoipa::path(get, path = "/actions", tag = "Actions",
+    responses((status = 200, body = [GameAction]), (status = 501, body = ApiError), (status = 503, body = ApiError)))]
+pub async fn actions(State(c): State<Ctx>) -> Result<Json<Vec<GameAction>>, Fail> {
+    Ok(Json(game::catalog(&c.hub, &c.link).await?))
+}
+
+async fn filtered(c: &Ctx, keep: fn(&str) -> bool) -> Result<Json<Vec<GameAction>>, Fail> {
+    let all = game::catalog(&c.hub, &c.link).await?;
+    Ok(Json(
+        all.into_iter().filter(|a| keep(&a.category)).collect(),
+    ))
+}
+
+/// Ship actions from the catalog (spaceship_*, seat_general, lights_controller).
+#[utoipa::path(get, path = "/vehicle/actions", tag = "Vehicle",
+    responses((status = 200, body = [GameAction]), (status = 501, body = ApiError)))]
+pub async fn vehicle_actions(State(c): State<Ctx>) -> Result<Json<Vec<GameAction>>, Fail> {
+    filtered(&c, |cat| {
+        cat.starts_with("spaceship") || cat == "seat_general" || cat == "lights_controller"
+    })
+    .await
+}
+
+/// Character actions and emotes from the catalog (player, player_emotes).
+#[utoipa::path(get, path = "/player/actions", tag = "Player",
+    responses((status = 200, body = [GameAction]), (status = 501, body = ApiError)))]
+pub async fn player_actions(State(c): State<Ctx>) -> Result<Json<Vec<GameAction>>, Fail> {
+    filtered(&c, |cat| cat.starts_with("player")).await
+}
+
+/// Triggers one game action, as if its key were pressed. Also served at
+/// `/vehicle/actions/{name}` and `/player/actions/{name}`.
+#[utoipa::path(post, path = "/actions/{name}/invocations", tag = "Actions",
+    params(("name" = String, Path, description = "Action name, e.g. v_lights")),
+    request_body(content = Option<InvokeRequest>),
+    responses((status = 202, body = CommandResult), (status = 400, body = ApiError),
+        (status = 409, body = ApiError), (status = 501, body = ApiError)))]
+pub async fn invoke(
+    State(c): State<Ctx>,
+    Path(name): Path<String>,
+    body: Option<Json<InvokeRequest>>,
+) -> Changed {
+    if !c.hub.writable() {
+        return Err(Fail::unsupported());
+    }
+    let req = body.map(|b| b.0).unwrap_or_default();
+    let outcome = game::trigger(&c.hub, &c.link, &name, req.hold_ms, req.confirm).await?;
+    let ok = outcome.status == ActionStatus::Ok;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(CommandResult {
+            requested: serde_json::json!({ "action": name, "hold_ms": req.hold_ms }),
+            sent: vec![outcome],
+            ok,
+        }),
+    ))
+}
+
+fn local_only(addr: &SocketAddr) -> Result<(), Fail> {
+    if addr.ip().is_loopback() {
+        Ok(())
+    } else {
+        Err(Fail::new(
+            403,
+            "forbidden",
+            "settings are only available from this computer",
+        ))
+    }
+}
+
+/// ScMon's settings (only from this computer).
+#[utoipa::path(get, path = "/system/config", tag = "System",
+    responses((status = 200, body = Settings), (status = 403, body = ApiError)))]
+pub async fn get_config(
+    State(c): State<Ctx>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Result<Json<Settings>, Fail> {
+    local_only(&addr)?;
+    Ok(Json(c.hub.settings()))
+}
+
+/// Replaces ScMon's settings (only from this computer); missing fields take defaults. Also
+/// takes a partial document like `{"game": {"channel": "ptu"}}`, merged into the current one.
+#[utoipa::path(put, path = "/system/config", tag = "System", request_body = Settings,
+    responses((status = 200, body = Settings), (status = 400, body = ApiError), (status = 403, body = ApiError)))]
+pub async fn put_config(
+    State(c): State<Ctx>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(body): Json<Value>,
+) -> Result<Json<Settings>, Fail> {
+    local_only(&addr)?;
+    let mut current = serde_json::to_value(c.hub.settings()).unwrap_or_default();
+    merge(&mut current, body);
+    let next: Settings =
+        serde_json::from_value(current).map_err(|e| Fail::bad_request(e.to_string()))?;
+    crate::apply_settings(&c.hub, next.clone()).map_err(Fail::bad_request)?;
+    Ok(Json(next))
+}
+
+/// JSON merge patch (RFC 7386).
+fn merge(target: &mut Value, patch: Value) {
+    match patch {
+        Value::Object(p) => {
+            if !target.is_object() {
+                *target = Value::Object(Default::default());
+            }
+            let t = target.as_object_mut().expect("object");
+            for (k, v) in p {
+                if v.is_null() {
+                    t.remove(&k);
+                } else {
+                    merge(t.entry(k).or_insert(Value::Null), v);
+                }
+            }
+        }
+        other => *target = other,
+    }
+}
+
+/// Turns forwarding or OSC on and off.
+#[utoipa::path(patch, path = "/system/forwarding", tag = "System", request_body = ForwardingPatch,
+    responses((status = 200, body = Settings), (status = 403, body = ApiError)))]
+pub async fn patch_forwarding(
+    State(c): State<Ctx>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(p): Json<ForwardingPatch>,
+) -> Result<Json<Settings>, Fail> {
+    local_only(&addr)?;
+    let mut s = c.hub.settings();
+    if let Some(on) = p.enabled {
+        s.forwarding.enabled = on;
+    }
+    if let Some(on) = p.osc_enabled {
+        s.osc.enabled = on;
+    }
+    crate::apply_settings(&c.hub, s.clone()).map_err(Fail::bad_request)?;
+    Ok(Json(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_patch() {
+        let mut a =
+            serde_json::json!({"game": {"channel": "auto", "ports": [1]}, "api": {"port": 1}});
+        merge(&mut a, serde_json::json!({"game": {"channel": "ptu"}}));
+        assert_eq!(a["game"]["channel"], "ptu");
+        assert_eq!(a["game"]["ports"][0], 1);
+        assert_eq!(a["api"]["port"], 1);
+    }
+}

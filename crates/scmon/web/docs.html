@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScMon API</title>
+<link rel="icon" href="/assets/emblem.png">
+<link rel="stylesheet" href="/swagger-ui/swagger-ui.css">
+<link rel="stylesheet" href="/assets/theme.css">
+<style>
+  /* Swagger UI in the RSI launcher's colors. */
+  #swagger { max-width: 1400px; margin: 0 auto; padding: 0 20px 40px; }
+  .swagger-ui, .swagger-ui .info .title, .swagger-ui .info p, .swagger-ui .info li,
+  .swagger-ui .opblock-tag, .swagger-ui .opblock .opblock-summary-description,
+  .swagger-ui .opblock .opblock-summary-path, .swagger-ui .opblock-description-wrapper p,
+  .swagger-ui table thead tr th, .swagger-ui table thead tr td, .swagger-ui .parameter__name,
+  .swagger-ui .parameter__type, .swagger-ui .response-col_status, .swagger-ui .response-col_links,
+  .swagger-ui .tab li, .swagger-ui .model-title, .swagger-ui .model, .swagger-ui section.models h4,
+  .swagger-ui .opblock-section-header h4, .swagger-ui label, .swagger-ui .responses-inner h4,
+  .swagger-ui .responses-inner h5, .swagger-ui .markdown p, .swagger-ui .markdown li,
+  .swagger-ui .renderedMarkdown p, .swagger-ui .prop-type, .swagger-ui .servers-title,
+  .swagger-ui .scheme-container .schemes > label, .swagger-ui .btn, .swagger-ui select,
+  .swagger-ui .parameter__in, .swagger-ui .model-toggle::after, .swagger-ui .info .base-url {
+    color: var(--text) !important; font-family: var(--font);
+  }
+  .swagger-ui .info .title { font-weight: 600; }
+  .swagger-ui .info a, .swagger-ui a.nostyle { color: var(--accent) !important; }
+  .swagger-ui .topbar { display: none; }
+  .swagger-ui .scheme-container { background: var(--panel); box-shadow: none; border: 1px solid var(--line); }
+  .swagger-ui .opblock-tag { border-bottom: 1px solid var(--line); letter-spacing: 0.06em; }
+  .swagger-ui .opblock-tag small { color: var(--muted) !important; }
+  .swagger-ui .opblock { background: var(--panel) !important; border-color: var(--line) !important; box-shadow: none; border-radius: 4px; }
+  .swagger-ui .opblock .opblock-summary { border-color: var(--line) !important; }
+  .swagger-ui .opblock .opblock-section-header { background: var(--panel-2) !important; box-shadow: none; }
+  .swagger-ui .opblock-body, .swagger-ui .opblock .tab-header { background: transparent; }
+  .swagger-ui .opblock.opblock-get .opblock-summary-method { background: var(--accent); }
+  .swagger-ui .opblock.opblock-post .opblock-summary-method { background: #2fa866; }
+  .swagger-ui .opblock.opblock-put .opblock-summary-method,
+  .swagger-ui .opblock.opblock-patch .opblock-summary-method { background: #c98a24; }
+  .swagger-ui .opblock.opblock-get { border-left: 3px solid var(--accent) !important; }
+  .swagger-ui .opblock.opblock-post { border-left: 3px solid var(--ok) !important; }
+  .swagger-ui .opblock.opblock-put, .swagger-ui .opblock.opblock-patch { border-left: 3px solid var(--warn) !important; }
+  .swagger-ui input[type=text], .swagger-ui textarea, .swagger-ui select {
+    background: var(--bg-deep) !important; color: var(--text) !important; border: 1px solid var(--line-strong) !important;
+  }
+  .swagger-ui .btn { background: rgba(79, 163, 224, 0.08); border-color: var(--accent); box-shadow: none; }
+  .swagger-ui .btn.execute { background: var(--accent); border-color: var(--accent); color: #04121f !important; }
+  .swagger-ui .btn.cancel { border-color: var(--bad); }
+  .swagger-ui .highlight-code, .swagger-ui .microlight, .swagger-ui pre {
+    background: var(--bg-deep) !important; color: #cfe3f5 !important; border: 1px solid var(--line);
+  }
+  .swagger-ui section.models { border-color: var(--line); background: var(--panel); }
+  .swagger-ui section.models .model-container { background: var(--panel-2); }
+  .swagger-ui .model-box { background: transparent; }
+  .swagger-ui svg:not(:root) { fill: var(--muted); }
+  .swagger-ui .response-control-media-type__accept-message { color: var(--ok); }
+  .swagger-ui table.headers td, .swagger-ui .responses-table td { color: var(--text); }
+  .swagger-ui .parameters-col_description input { max-width: 520px; }
+  .swagger-ui .loading-container .loading::after { color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <img src="/assets/emblem.png" alt="">
+  <div class="brand">SCMON<small>API explorer</small></div>
+  <nav>
+    <a href="/">Dashboard</a>
+    <a href="/docs" class="active">API explorer</a>
+    <a href="/openapi.json">OpenAPI</a>
+  </nav>
+</header>
+<div id="swagger"></div>
+<script src="/swagger-ui/swagger-ui-bundle.js"></script>
+<script>
+  window.ui = SwaggerUIBundle({
+    url: "/openapi.json",
+    dom_id: "#swagger",
+    deepLinking: true,
+    tryItOutEnabled: true,
+    displayRequestDuration: true,
+    defaultModelsExpandDepth: 0,
+    docExpansion: "list",
+    syntaxHighlight: { theme: "monokai" },
+  });
+</script>
+</body>
+</html>

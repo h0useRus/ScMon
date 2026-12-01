@@ -1,0 +1,257 @@
+//! Shared state between the game link, the API, the forwarders and the UI.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use scmon_model::{
+    ClientInfo, EventKind, EventSource, ForwardingStatus, GameAction, GameEvent, Settings,
+    SystemStatus,
+};
+use tokio::sync::{broadcast, watch};
+
+use crate::pb;
+
+/// Sections older than this are stale: the entity is gone (left the ship...).
+pub const STALE_AFTER: Duration = Duration::from_secs(3);
+/// Events kept for `GET /events`.
+const EVENT_LOG: usize = 200;
+
+/// One section of the telemetry and when it last came.
+#[derive(Debug, Clone)]
+pub struct Section<T> {
+    pub value: T,
+    pub at: Instant,
+    pub at_ms: i64,
+}
+
+impl<T> Section<T> {
+    fn new(value: T) -> Self {
+        Self {
+            value,
+            at: Instant::now(),
+            at_ms: crate::now_ms(),
+        }
+    }
+
+    pub fn age(&self) -> Duration {
+        self.at.elapsed()
+    }
+
+    pub fn fresh(&self) -> bool {
+        self.age() <= STALE_AFTER
+    }
+}
+
+/// The latest value of every section. Frames may carry only some sections, so each one is
+/// kept until the next frame that has it.
+#[derive(Debug, Default, Clone)]
+pub struct Snapshot {
+    pub header: Option<Section<pb::FrameHeader>>,
+    pub game: Option<Section<pb::GameFrame>>,
+    pub actor: Option<Section<pb::ActorFrame>>,
+    pub vehicle: Option<Section<pb::VehicleFrame>>,
+    pub weapons: Option<Section<pb::WeaponsFrame>>,
+    pub force_feedback: Option<Section<pb::ForceFeedbackFrame>>,
+    pub turret: Option<Section<pb::TurretFrame>>,
+}
+
+impl Snapshot {
+    pub fn merge(&mut self, frame: pb::TelemetryStreamResponse) {
+        fn put<T>(slot: &mut Option<Section<T>>, v: Option<T>) {
+            if let Some(v) = v {
+                *slot = Some(Section::new(v));
+            }
+        }
+        put(&mut self.header, frame.header);
+        put(&mut self.game, frame.game);
+        put(&mut self.actor, frame.actor);
+        put(&mut self.vehicle, frame.vehicle);
+        put(&mut self.weapons, frame.weapons);
+        put(&mut self.force_feedback, frame.force_feedback);
+        put(&mut self.turret, frame.turret);
+    }
+
+    /// Raw view: every section in proto field names, enums as numbers.
+    pub fn raw_json(&self) -> serde_json::Value {
+        fn sec<T: serde::Serialize>(s: &Option<Section<T>>) -> serde_json::Value {
+            match s {
+                Some(s) => serde_json::json!({
+                    "age_ms": s.age().as_millis() as u64,
+                    "stale": !s.fresh(),
+                    "value": s.value,
+                }),
+                None => serde_json::Value::Null,
+            }
+        }
+        serde_json::json!({
+            "header": sec(&self.header),
+            "game": sec(&self.game),
+            "actor": sec(&self.actor),
+            "vehicle": sec(&self.vehicle),
+            "weapons": sec(&self.weapons),
+            "force_feedback": sec(&self.force_feedback),
+            "turret": sec(&self.turret),
+        })
+    }
+}
+
+/// Connection to the game as the link sees it.
+#[derive(Debug, Clone, Default)]
+pub struct LinkState {
+    pub connected: bool,
+    pub last_frame: Option<Instant>,
+    /// A protocol error: the status turns red.
+    pub error: Option<String>,
+    /// Frames counted for the rate, per second.
+    pub rate_hz: f32,
+}
+
+pub struct Hub {
+    pub snapshot: RwLock<Snapshot>,
+    pub link: RwLock<LinkState>,
+    pub client: RwLock<ClientInfo>,
+    pub status: watch::Sender<SystemStatus>,
+    pub settings: watch::Sender<Settings>,
+    pub forwarding: RwLock<ForwardingStatus>,
+    /// Ticks once per merged frame.
+    pub frames: broadcast::Sender<()>,
+    pub events: broadcast::Sender<GameEvent>,
+    event_log: Mutex<VecDeque<GameEvent>>,
+    event_seq: AtomicU64,
+    pub frames_total: AtomicU64,
+    /// The game's action catalog (5.x), cached.
+    pub catalog: RwLock<Option<(Instant, Vec<GameAction>)>>,
+    /// Errors that are not the game's: API port busy, bad settings.
+    pub local_error: RwLock<Option<String>>,
+    /// The tray's "pause forwarding".
+    pub forwarding_paused: AtomicBool,
+    pub started: Instant,
+}
+
+impl Hub {
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            snapshot: RwLock::default(),
+            link: RwLock::default(),
+            client: RwLock::default(),
+            status: watch::channel(SystemStatus::default()).0,
+            settings: watch::channel(settings).0,
+            forwarding: RwLock::default(),
+            frames: broadcast::channel(16).0,
+            events: broadcast::channel(256).0,
+            event_log: Mutex::new(VecDeque::with_capacity(EVENT_LOG)),
+            event_seq: AtomicU64::new(0),
+            frames_total: AtomicU64::new(0),
+            catalog: RwLock::new(None),
+            local_error: RwLock::new(None),
+            forwarding_paused: AtomicBool::new(false),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.borrow().clone()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn client(&self) -> ClientInfo {
+        self.client
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn link(&self) -> LinkState {
+        self.link.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The running client accepts actions (probed on connect).
+    pub fn writable(&self) -> bool {
+        self.client
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .capabilities
+            .actions
+            == Some(true)
+    }
+
+    pub fn update_client(&self, f: impl FnOnce(&mut ClientInfo)) {
+        f(&mut self.client.write().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    pub fn update_link(&self, f: impl FnOnce(&mut LinkState)) {
+        f(&mut self.link.write().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    /// Merges a frame, derives events from what changed, and wakes the streams.
+    pub fn push_frame(&self, frame: pb::TelemetryStreamResponse) {
+        let game_events: Vec<i32> = frame
+            .events
+            .as_ref()
+            .map(|e| e.events.iter().map(|ev| ev.r#type).collect())
+            .unwrap_or_default();
+        let derived = {
+            let mut snap = self.snapshot.write().unwrap_or_else(|e| e.into_inner());
+            let before = snap.clone();
+            snap.merge(frame);
+            crate::derive::changes(&before, &snap)
+        };
+        for t in game_events {
+            if let Some(kind) = crate::map::game_event(t) {
+                self.emit(kind, EventSource::Game, None);
+            }
+        }
+        for (kind, detail) in derived {
+            self.emit(kind, EventSource::Derived, detail);
+        }
+        self.frames_total.fetch_add(1, Ordering::Relaxed);
+        self.update_link(|l| l.last_frame = Some(Instant::now()));
+        let _ = self.frames.send(());
+    }
+
+    pub fn emit(&self, kind: EventKind, source: EventSource, detail: Option<String>) {
+        let ev = GameEvent {
+            seq: self.event_seq.fetch_add(1, Ordering::Relaxed) + 1,
+            at_unix_ms: crate::now_ms(),
+            kind,
+            source,
+            detail,
+        };
+        log::debug!("event {:?} {:?}", ev.kind, ev.detail);
+        {
+            let mut log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
+            if log.len() == EVENT_LOG {
+                log.pop_front();
+            }
+            log.push_back(ev.clone());
+        }
+        let _ = self.events.send(ev);
+    }
+
+    /// The last `limit` events, oldest first; only those after `since` when given.
+    pub fn recent_events(&self, limit: usize, since: Option<u64>) -> Vec<GameEvent> {
+        let log = self.event_log.lock().unwrap_or_else(|e| e.into_inner());
+        let items: Vec<GameEvent> = log
+            .iter()
+            .filter(|e| since.is_none_or(|s| e.seq > s))
+            .cloned()
+            .collect();
+        let skip = items.len().saturating_sub(limit);
+        items.into_iter().skip(skip).collect()
+    }
+
+    /// Drops the telemetry (the game closed): resources become unavailable.
+    pub fn clear_snapshot(&self) {
+        *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = Snapshot::default();
+        *self.catalog.write().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = self.frames.send(());
+    }
+}

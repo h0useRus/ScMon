@@ -1,0 +1,125 @@
+<p align="center">
+  <img src="assets/icon/emblem.png" width="120" alt="ScMon emblem">
+</p>
+
+<h1 align="center">ScMon</h1>
+
+<p align="center">
+  <b>Star Citizen telemetry as a local REST API — for Stream Deck, scripts, cockpits and your own dashboards.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/h0useRus/ScMon/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/h0useRus/ScMon?label=release"></a>
+  <a href="https://github.com/h0useRus/ScMon/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/h0useRus/ScMon/ci.yml?branch=dev&label=CI"></a>
+  <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4">
+  <img alt="OpenAPI 3.1" src="https://img.shields.io/badge/OpenAPI-3.1-4FA3E0">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
+  <a href="https://www.paypal.com/paypalme/h0userus"><img alt="Donate" src="https://img.shields.io/badge/donate-PayPal-00457C?logo=paypal&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="https://h0userus.github.io/scmon-site/"><b>Website</b></a> ·
+  <a href="https://github.com/h0useRus/ScMon/releases/latest"><b>Download</b></a> ·
+  <a href="https://h0userus.github.io/scmon-site/start.html"><b>Getting started</b></a> ·
+  <a href="https://h0userus.github.io/scmon-site/api.html"><b>API</b></a> ·
+  <a href="https://h0userus.github.io/scmon-site/integrations.html"><b>Integrations</b></a> ·
+  <a href="https://www.paypal.com/paypalme/h0userus"><b>Donate</b></a>
+</p>
+
+<p align="center">
+  <img src="site/img/copilot-character.png" width="860" alt="ScCoPilot, character page: vitals, biometrics, environment, journal">
+</p>
+
+---
+
+Star Citizen runs a small telemetry service on your PC: your character's vitals, your ship's flight data, power,
+shields, annunciators, quantum drive and more, about 18 times a second. **ScMon** connects to it, follows
+whichever client you start (LIVE, PTU, EPTU, Tech-Preview), and serves everything as a clean, documented,
+resource-based API on `http://127.0.0.1:8740`. From 5.0 on, the same API also **sends commands to the game**:
+lights, landing gear, power, IFCS assists, quantum drive.
+
+**ScCoPilot** comes with it: a second-screen dashboard in the game's colors that shows it all.
+
+## Features
+
+- **Resource API built around the game**: `/player/vitals`, `/wallet`, `/vehicle/flight`, `/vehicle/power`,
+  `/vehicle/shields`, `/vehicle/warnings`, `/contracts/tracked`, `/session`... Every answer is `{data, meta}`;
+  units are in the field names (`speed_mps`, `altitude_m`), fractions are `0..1`.
+- **Streaming**: every resource streams as Server-Sent Events (`/vehicle/flight/stream`), several at once on
+  `/stream?resources=…`, or both ways over a **WebSocket** (`/ws`: subscribe, get, change, invoke).
+- **Control (game 5.x)**: `PUT /vehicle/lights {"on": true}` — ScMon compares with the telemetry and sends only the
+  game actions that make a difference. Dangerous ones (eject, power off) need `"confirm": true`.
+- **OpenAPI 3.1 + API explorer**: try every endpoint at `/docs`, a live dashboard at `/`, the schema at
+  `/openapi.json` — all in the RSI launcher's colors.
+- **Tray icon with four states**: gray — game not running, blue — no telemetry, green — connected, red — error.
+- **Finds the game by itself**: the running client, its version and build, the telemetry port from `Game.log`, and
+  tells you how to switch telemetry on (one click sets it up).
+- **Forward to a website**: JSON batches by HTTP POST or a WebSocket stream to your own server, with a token,
+  extra headers and a resource filter.
+- **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
+  read them as an OSC device) or Bitfocus Companion, commands in from any OSC button.
+- **ScCoPilot dashboard**: Character (vitals, biometrics, conditions, journal), Flight (instruments, quantum),
+  Ship (an MFD with power, shield faces, annunciators, landing and emergency), Session (location, contract,
+  shard, network).
+
+<p align="center">
+  <img src="site/img/copilot-ship.png" width="860" alt="ScCoPilot, ship page: power, MFD with shield faces, annunciators">
+</p>
+
+## Quick start
+
+1. Download `ScMon-<version>-setup.exe` (or the portable zip) from the
+   [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it.
+2. Switch telemetry on in the game:
+   - **4.10 LIVE**: set the user environment variable `GRPC_CLIENT_SERVER_ENABLED=true` and restart the RSI Launcher
+     (ScMon's **Status** page has a button for it).
+   - **5.x PTU**: add to `StarCitizen\PTU\user.cfg`:
+     ```ini
+     server.game.telemetry.enabled=1
+     server.game.telemetry.trigger.actions.enabled=1
+     ```
+3. Start the game and spawn your character: the tray icon turns green.
+4. Open `http://127.0.0.1:8740/docs`, or start **ScCoPilot**.
+
+```sh
+curl http://127.0.0.1:8740/api/v1/player/vitals
+curl "http://127.0.0.1:8740/api/v1/values?paths=vehicle/shields/level_ratio,wallet/balance_auec"
+curl -N "http://127.0.0.1:8740/api/v1/vehicle/flight/stream?rate_hz=5&changes_only=true"
+curl -X PUT http://127.0.0.1:8740/api/v1/vehicle/lights -H "Content-Type: application/json" -d '{"on": true}'
+```
+
+> **Status:** early. The game's telemetry service is itself new and changes between builds: 4.10 LIVE is
+> read-only, and some 5.0 PTU builds did not start the service at all. Bugs and ideas are welcome in
+> [issues](https://github.com/h0useRus/ScMon/issues).
+
+## Building from source
+
+Rust is pinned in [`rust-toolchain.toml`](rust-toolchain.toml). No game needed: `scmon-mock` plays a fake one.
+
+```sh
+cargo run --bin scmon-mock -- --mode v5        # fake game (live410: read-only like 4.10)
+cargo run --bin ScMon                          # with [game] assume_running = true in settings.toml
+cargo run --bin ScCoPilot
+cargo test --workspace
+```
+
+Translations are [Fluent](https://projectfluent.org/) files in [`lang/`](lang).
+
+## Credits
+
+The telemetry protocol is described by the community projects
+[verse-data-gateway](https://github.com/zolij/verse-data-gateway) and
+[sc-telemetry-deck](https://github.com/Sokren/sc-telemetry-deck). The UI is built on
+[gobloon-common-ui](https://github.com/h0useRus/gobloon-common-ui) and [egui](https://github.com/emilk/egui).
+
+ScMon is a fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen® is
+a registered trademark of Cloud Imperium Rights LLC.
+
+## Support
+
+ScMon is free, with no ads and no tracking. If it made your cockpit better, a
+[donation](https://www.paypal.com/paypalme/h0userus) helps pay for the time that goes into every release.
+
+## License
+
+[MIT](LICENSE)

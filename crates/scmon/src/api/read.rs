@@ -1,0 +1,167 @@
+//! GET of every resource, plus events, raw sections and single values.
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Query, State};
+use axum::routing::get;
+use scmon_model::*;
+use serde::Deserialize;
+use utoipa::OpenApi;
+
+use super::Ctx;
+use crate::error::Fail;
+use crate::resources::View;
+
+/// One GET handler (documented) per resource.
+macro_rules! reads {
+    ($( $name:ident: $path:literal, $tag:literal, $ty:ty, $method:ident, $desc:literal; )*) => {
+        $(
+            #[utoipa::path(get, path = $path, tag = $tag, description = $desc,
+                responses((status = 200, description = "`{data, meta}`", body = Envelope<$ty>)))]
+            pub async fn $name(State(c): State<Ctx>) -> Json<Envelope<$ty>> {
+                Json(View::new(&c.hub).$method())
+            }
+        )*
+
+        #[derive(OpenApi)]
+        #[openapi(paths($($name,)* events, raw, values))]
+        pub struct ReadDoc;
+
+        pub fn routes() -> Router<Ctx> {
+            Router::new()
+                $( .route($path, get($name)) )*
+                .route("/events", get(events))
+                .route("/telemetry/raw", get(raw))
+                .route("/values", get(values))
+        }
+    };
+}
+
+reads! {
+    system_status: "/system/status", "System", SystemStatus, system_status,
+        "Tray state (gray: game not running, blue: no telemetry, green: telemetry flows, red: error), frame rate, uptime.";
+    system_client: "/system/client", "System", ClientInfo, system_client,
+        "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `set_env_var` (4.10: set GRPC_CLIENT_SERVER_ENABLED=true and restart the RSI Launcher), `enable_user_cfg` (5.x: add server.game.telemetry.enabled=1 to user.cfg), `spawn_character`, `enable_actions`.";
+    system_forwarding: "/system/forwarding", "System", ForwardingStatus, system_forwarding,
+        "Forwarding to a remote site and OSC: counters and the last error.";
+    session: "/session", "Session", Session, session, "Game state, menu, game mode, shard.";
+    session_performance: "/session/performance", "Session", Performance, session_performance,
+        "Client frame times and VRAM (only when the game sends debug info).";
+    session_network: "/session/network", "Session", Network, session_network,
+        "Ping, packet loss, bandwidth, server performance (only when the game sends debug info).";
+    player: "/player", "Player", Player, player,
+        "Name, locomotion (on_foot / eva / seated), crew role, seat, operator mode, CrimeStat.";
+    player_vitals: "/player/vitals", "Player", Vitals, player_vitals,
+        "Health, oxygen, hunger, thirst, body temperature (`{current, max, ratio}`), heart rate, gravity, pressure, intoxication.";
+    player_environment: "/player/environment", "Player", Environment, player_environment,
+        "Outside temperature, radiation, breathable atmosphere.";
+    player_location: "/player/location", "Player", Location, player_location,
+        "Location hierarchy, jurisdiction, armistice zone (5.x).";
+    wallet: "/wallet", "Wallet", Wallet, wallet, "aUEC balance.";
+    contract: "/contracts/tracked", "Contracts", Contract, contract,
+        "The tracked contract: title, giver, current objective, progress, deadline (5.x).";
+    vehicle: "/vehicle", "Vehicle", Vehicle, vehicle,
+        "The vehicle the player sits in: name, class, manufacturer, kind, hull health, landed.";
+    ship: "/ship", "Vehicle", Vehicle, ship,
+        "Same as `/vehicle`, available only while the vehicle is a spaceship.";
+    flight: "/vehicle/flight", "Vehicle", Flight, flight,
+        "Speed, altitude (null far from a surface), radar altitude, vertical speed, heading, G load.";
+    assists: "/vehicle/flight/assists", "Vehicle", Assists, assists,
+        "IFCS assists, each `{enabled, active}`: coupled, ESP, G-safe, cruise, speed limiter, proximity...";
+    boost: "/vehicle/flight/boost", "Vehicle", Boost, boost, "Afterburner: engaged, output, reserves.";
+    fuel: "/vehicle/fuel", "Vehicle", Fuel, fuel, "Hydrogen and quantum fuel, 0..1.";
+    landing_gear: "/vehicle/landing-gear", "Vehicle", LandingGear, landing_gear,
+        "Landing gear, VTOL, transformation; absent: the vehicle has none.";
+    lights: "/vehicle/lights", "Vehicle", Lights, lights, "Exterior lights.";
+    power: "/vehicle/power", "Vehicle", Power, power, "Power per subsystem.";
+    shields: "/vehicle/shields", "Vehicle", Shields, shields, "Shield level and faces, 0..1.";
+    doors: "/vehicle/doors", "Vehicle", Doors, doors, "Doors open and locked.";
+    master_mode: "/vehicle/master-mode", "Vehicle", MasterMode, master_mode,
+        "Master mode (nav / scm / stealth).";
+    quantum: "/vehicle/quantum", "Vehicle", Quantum, quantum,
+        "Quantum drive: state, spool, calibration, destination, ETA, distance.";
+    warnings: "/vehicle/warnings", "Vehicle", Warnings, warnings,
+        "Cockpit annunciators: nominal, off, minor, major (and flashing).";
+    hud: "/vehicle/hud", "Vehicle", Hud, hud, "Advanced HUD, labels, course prediction, night vision.";
+    weapons: "/vehicle/weapons", "Weapons", Weapons, weapons,
+        "Weapon preset, weapons (powered, ready, in preset), weapon settings.";
+    countermeasures: "/vehicle/countermeasures", "Weapons", Countermeasures, countermeasures,
+        "Decoys and noise left.";
+    turret: "/vehicle/turret", "Vehicle", Turret, turret, "Turret night vision.";
+    haptics: "/vehicle/haptics", "Vehicle", Haptics, haptics,
+        "Force feedback the game asks for: resistance and damping per axis, gunfire, stick shaker.";
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct EventsQuery {
+    /// At most this many, newest last (default 50, up to 200).
+    limit: Option<usize>,
+    /// Only events after this `seq`.
+    since: Option<u64>,
+}
+
+/// Recent game and derived events.
+#[utoipa::path(get, path = "/events", tag = "Events", params(EventsQuery),
+    responses((status = 200, body = [GameEvent])))]
+pub async fn events(State(c): State<Ctx>, Query(q): Query<EventsQuery>) -> Json<Vec<GameEvent>> {
+    Json(c.hub.recent_events(q.limit.unwrap_or(50).min(200), q.since))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct RawQuery {
+    /// Dotted path into the sections, e.g. `vehicle.value.state.name`.
+    path: Option<String>,
+}
+
+/// The game's sections as received (proto field names, enums as numbers), with their age.
+#[utoipa::path(get, path = "/telemetry/raw", tag = "Raw", params(RawQuery),
+    responses((status = 200, body = Object), (status = 404, body = ApiError)))]
+pub async fn raw(
+    State(c): State<Ctx>,
+    Query(q): Query<RawQuery>,
+) -> Result<Json<serde_json::Value>, Fail> {
+    let all = c.hub.snapshot().raw_json();
+    let Some(path) = q.path.filter(|p| !p.is_empty()) else {
+        return Ok(Json(all));
+    };
+    let mut v = &all;
+    for part in path.split('.') {
+        v = match v {
+            serde_json::Value::Array(a) => part.parse::<usize>().ok().and_then(|i| a.get(i)),
+            other => other.get(part),
+        }
+        .ok_or_else(|| Fail::not_found(format!("nothing at {path}")))?;
+    }
+    Ok(Json(v.clone()))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ValuesQuery {
+    /// Comma-separated `resource/field` paths, e.g.
+    /// `vehicle/shields/level_ratio,player/vitals/health/ratio,wallet/balance_auec`.
+    paths: String,
+}
+
+/// Several single values at once, as a flat `{path: value}` map (`null` when unavailable):
+/// the simplest form for scripts (Lua, Stream Deck plugins).
+#[utoipa::path(get, path = "/values", tag = "Streams", params(ValuesQuery),
+    responses((status = 200, body = Object)))]
+pub async fn values(
+    State(c): State<Ctx>,
+    Query(q): Query<ValuesQuery>,
+) -> Json<serde_json::Map<String, serde_json::Value>> {
+    let view = View::new(&c.hub);
+    Json(
+        q.paths
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(|p| {
+                (
+                    p.to_string(),
+                    view.value(p).unwrap_or(serde_json::Value::Null),
+                )
+            })
+            .collect(),
+    )
+}

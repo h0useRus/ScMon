@@ -1,0 +1,78 @@
+//! ScCoPilot's settings: `%APPDATA%\ScCoPilot\settings.toml` (or next to the exe).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// ScMon's address.
+    pub url: String,
+    /// Bearer token, for a ScMon on another computer.
+    pub token: String,
+    /// UI language code; empty: the system's.
+    pub language: String,
+    pub always_on_top: bool,
+    /// UI zoom (1.0 = 100 %).
+    pub zoom: f32,
+    pub window: Option<[f32; 4]>,
+    /// The last page shown.
+    pub page: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            url: scmon_client::DEFAULT_URL.into(),
+            token: String::new(),
+            language: String::new(),
+            always_on_top: false,
+            zoom: 1.0,
+            window: None,
+            page: "character".into(),
+        }
+    }
+}
+
+fn dir() -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    if let Some(d) = &exe_dir
+        && d.join("sccopilot.toml").is_file()
+    {
+        return exe_dir;
+    }
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("ScCoPilot"))
+}
+
+fn path() -> Option<PathBuf> {
+    let d = dir()?;
+    let portable = d.join("sccopilot.toml");
+    Some(if portable.is_file() {
+        portable
+    } else {
+        d.join("settings.toml")
+    })
+}
+
+pub fn load() -> Settings {
+    path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| toml::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(s: &Settings) {
+    let Some(p) = path() else { return };
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Ok(text) = toml::to_string_pretty(s) {
+        let tmp = p.with_extension("toml.tmp");
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &p);
+        }
+    }
+}

@@ -1,0 +1,229 @@
+# main: release v<version>, dev: pre-release v<version>-alpha.<run number>. The version comes
+# from the Conventional Commits since the last release (.github/scripts/next-version.sh).
+# Builds ScMon and ScCoPilot, the Windows installer and the portable zip, after the same checks as
+# CI. Same pipeline as Joystick Gobloon, Windows only; the Discord announcement is disabled.
+name: Release
+
+on:
+  push:
+    branches: [main, dev]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# The build only reads; the publish job alone may write (the release and its tag).
+permissions:
+  contents: read
+
+env:
+  # Like ci.yml: no debug info in the checks' builds (less to compile and cache).
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      # SignPath fetches the build artifact to sign through the GitHub API.
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    env:
+      # Code signing through SignPath: final releases only, and only when the secret is set;
+      # alpha builds and forks stay unsigned.
+      SIGN: ${{ github.ref_name == 'main' && secrets.SIGNPATH_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Installs the Rust version pinned in rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          base=$(bash .github/scripts/next-version.sh)
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            version="$base"; prerelease=false
+          else
+            version="$base-alpha.${{ github.run_number }}"; prerelease=true
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::Tag v$version already exists."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Building $version"
+
+      - name: Check
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build
+        env:
+          SCMON_VERSION: ${{ steps.version.outputs.version }}
+        run: cargo build --release -p scmon -p sccopilot
+
+      - name: Upload the apps for signing
+        if: env.SIGN == 'true'
+        id: unsigned-exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-exe
+          path: |
+            target/release/ScMon.exe
+            target/release/ScCoPilot.exe
+          if-no-files-found: error
+
+      - name: Sign the apps
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ScMon' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: target/signed-exe
+
+      # The installer and the portable zip take the signed exes.
+      - name: Use the signed apps
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: Copy-Item target\signed-exe\*.exe target\release\ -Force
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" installer\ScMon.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload the installer for signing
+        if: env.SIGN == 'true'
+        id: unsigned-setup
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-setup
+          path: target/installer/ScMon-${{ steps.version.outputs.version }}-setup.exe
+          if-no-files-found: error
+
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ScMon' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY || 'release-signing' }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: target/signed-setup
+
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: Copy-Item target\signed-setup\*.exe target\installer\ -Force
+
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $dir = "target\portable\ScMon"
+          # The cached target folder may hold the last run's copy: start from an empty one.
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item target\release\ScMon.exe $dir
+          Copy-Item target\release\ScCoPilot.exe $dir
+          Copy-Item LICENSE $dir
+          # An empty settings.toml next to the exe makes ScMon keep its settings and log there.
+          Set-Content "$dir\settings.toml" "# ScMon settings (portable: kept next to ScMon.exe)" -Encoding utf8NoBOM
+          Compress-Archive -Path $dir -DestinationPath "target\ScMon-${{ steps.version.outputs.version }}-portable.zip" -Force
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            target/installer/ScMon-${{ steps.version.outputs.version }}-setup.exe
+            target/ScMon-${{ steps.version.outputs.version }}-portable.zip
+          if-no-files-found: error
+
+  # The release with every file, once the build is done.
+  publish:
+    needs: [windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # The release request's text becomes the release notes.
+      pull-requests: read
+    env:
+      VERSION: ${{ needs.windows.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: target/release-files
+
+      # A final release's notes are the text of its release request (the pull request into
+      # main), written for users; alpha builds, or a request without text, get GitHub's list
+      # of merged pull requests.
+      - name: Release notes
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body=""
+          if [ "${{ needs.windows.outputs.prerelease }}" != "true" ]; then
+            body=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+              --jq '[.[] | select(.base.ref == "main")][0].body // ""')
+          fi
+          if [ -n "$(tr -d '[:space:]' <<< "$body")" ]; then
+            printf '%s\n' "$body" > release-notes.md
+            echo "file=release-notes.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "No release request text: GitHub's generated notes."
+          fi
+
+      - name: Publish
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: ScMon ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ needs.windows.outputs.prerelease }}
+          body_path: ${{ steps.notes.outputs.file }}
+          generate_release_notes: ${{ steps.notes.outputs.file == '' }}
+          # A missing file fails the release instead of publishing it without that file.
+          fail_on_unmatched_files: true
+          # The windows artifact keeps its folders below target/: the installer is in installer/.
+          files: |
+            target/release-files/installer/ScMon-${{ env.VERSION }}-setup.exe
+            target/release-files/ScMon-${{ env.VERSION }}-portable.zip
+
+      # Discord: disabled for now (no Discord server for ScMon yet). Remove the `if: false` to post
+      # final releases to DISCORD_WEBHOOK and alpha builds to DISCORD_WEBHOOK_ALPHA.
+      - name: Announce on Discord
+        if: false
+        continue-on-error: true
+        shell: pwsh
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_WEBHOOK_ALPHA: ${{ secrets.DISCORD_WEBHOOK_ALPHA }}
+        run: |
+          $pre = "${{ needs.windows.outputs.prerelease }}" -eq "true"
+          .github/scripts/discord-announce.ps1 -Version "${{ env.VERSION }}" -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre

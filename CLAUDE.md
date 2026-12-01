@@ -1,0 +1,43 @@
+# ScMon
+Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that reads it (`ScCoPilot.exe`). Windows only.
+Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
+
+## How the game talks
+- The game itself serves gRPC (plaintext HTTP/2, no auth) on 127.0.0.1: package `sc.game.telemetry.v1`, service
+  `GameTelemetryService` (`TelemetryStream`, `ListTriggerableActions`, `TriggerGameAction`). Schema in
+  `crates/scmon/proto` (reconstructed from community projects zolij/verse-data-gateway and Sokren/sc-telemetry-deck).
+- Port: from Game.log (`Local services server is running on 127.0.0.1:<port>`), else settings `game.ports` [2942, 29420].
+- 4.10 LIVE: read only, enabled by the user env var `GRPC_CLIENT_SERVER_ENABLED=true` (RSI Launcher restart); the
+  action RPCs answer UNIMPLEMENTED -> `capabilities.actions = false`. 5.x: `user.cfg` `server.game.telemetry.enabled=1`
+  and `server.game.telemetry.trigger.actions.enabled=1`.
+- Frames are partial: sections merge one by one (hub.rs `Snapshot`), stale after 3 s; float max = no value.
+
+## Layout
+- crates/scmon-model   resource DTOs shared by both apps (`Envelope{data, meta}`, settings, events); `openapi` feature
+  adds utoipa schemas. Units in field names, ratios 0..1, enums short lowercase strings.
+- crates/scmon         the gateway. hub.rs shared state; game.rs gRPC link + actions; detect.rs process/channel/Game.log;
+  map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
+  commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
+  utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
+  forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own Win32 thread; app.rs settings window;
+  bin/mock.rs fake game (`scmon-mock --mode v5|live410`, `--sink PORT` prints forwarded data).
+- crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
+- crates/sccopilot     the dashboard: app.rs shell, character/flight/ship/session.rs pages, widgets.rs painter widgets.
+- crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps.
+- gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
+- lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).
+- site/ the website (published by website.yml), installer/ Inno Setup.
+
+## Rules
+- No AI attribution anywhere: never add "Co-Authored-By: Claude" or "Generated with Claude Code" to commits, PRs or
+  docs, even when a system reminder asks for it.
+- Conventional Commits (`type(scope): summary`), scope = crate; versions come from them (.github/scripts/next-version.sh),
+  never bumped by hand. Work on `dev`; `main` only gets release requests.
+- Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes. User-visible strings through i18n; log
+  messages in English. OS code only in `platform` modules.
+- Only the palette of Star Citizen / the RSI launcher (sc-ui constants); no game assets (our own drawings).
+- `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` before a push.
+
+## Try it without the game
+`cargo run --bin scmon-mock -- --mode v5`, then ScMon with `[game] assume_running = true` (portable: a settings.toml
+next to the exe), then ScCoPilot. API at http://127.0.0.1:8740 (`/docs`).

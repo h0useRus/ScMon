@@ -1,0 +1,4 @@
+# One Rust version for local builds and CI (same as the Gobloon apps).
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]

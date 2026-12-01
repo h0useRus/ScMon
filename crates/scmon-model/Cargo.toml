@@ -1,0 +1,15 @@
+[package]
+name = "scmon-model"
+description = "Resource model of the ScMon API: what ScMon serves and ScCoPilot reads."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# OpenAPI schemas for the gateway; the dashboard does not need them.
+openapi = ["dep:utoipa"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+utoipa = { workspace = true, optional = true }
