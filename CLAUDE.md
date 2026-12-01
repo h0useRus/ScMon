@@ -20,9 +20,13 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own Win32 thread; app.rs settings window;
-  bin/mock.rs fake game (`scmon-mock --mode v5|live410`, `--sink PORT` prints forwarded data).
+  bin/mock.rs fake game (`scmon-mock --mode v5|live410 --vehicle ship|ground|gravlev|boat`, `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
-- crates/sccopilot     the dashboard: app.rs shell, character/flight/ship/session.rs pages, widgets.rs painter widgets.
+- crates/sccopilot     the dashboard: app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops,
+  saved in settings), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate viewports),
+  character/flight/ship/power/session.rs the blocks (`*_block` methods), widgets.rs painter widgets,
+  pfd.rs the primary flight display on the MFD's FLT page (horizon from the flight path angle: no pitch/roll in
+  the telemetry; ground vehicles get a drive display).
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).

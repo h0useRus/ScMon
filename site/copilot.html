@@ -25,6 +25,8 @@
 <main id="main" class="page">
 <h1>ScCoPilot</h1>
 <p class="lead">A dashboard in the game's colors for a second screen. It reads everything from ScMon and sends your clicks back (5.x).</p>
+<h2>Your own layout</h2>
+<p>The pencil in the top bar opens the layout editor. Drag a block onto another to swap them, onto its edge to put it beside, onto a tab to move it to that screen, or into the tray to hide it; drag the gaps to resize columns and rows. Add columns and screens of your own, rename them (right click a tab), or reset the layout. The arrow button (or a tab's right click menu) opens a screen in its own window, for another monitor; close that window to bring the screen back. All of it is kept in the settings.</p>
 <h2>Character</h2>
 <img src="img/copilot-character.png" alt="Character page" loading="lazy">
 <p>Conditions and effects (thirst, radiation, injuries…), a journal of game events (boarding, quantum jumps, objectives, deaths) you can clear, health, pulse, body temperature, a live biometrics figure, hydration, oxygen, nutrition, movement, gravity, atmosphere, pressure, outside temperature, intoxication, radiation, your post and your aUEC balance.</p>
@@ -32,9 +34,11 @@
 <img src="img/copilot-ship.png" alt="Ship page" loading="lazy">
 <p>An MFD: power switches and subsystem status on the left, the ship from above and from the side with its shield faces in the middle (pages FLT, PWR, SHIP, WPN on the bottom buttons), annunciators on the right — caution and warning lamps, advisory lamps you can click to switch (gear, VTOL, decoupled, ESP, G-safe, lights), countermeasures — plus landing/docking requests from the game's own action list and hold-to-activate emergency exit and eject.</p>
 <div class="note info">On 4.10 everything is shown, nothing is clickable: the client is read-only. The tooltip says so.</div>
+<h3>Power distribution</h3>
+<p>Under the power switches, your ship's systems as columns of pips, like the game's power screen: weapons, thrusters, shields, quantum drive, radar, life support and coolers. Click a column to switch weapons, thrusters or shields on or off, switch between SCM and NAV mode, or turn the power plant on and off. The game does not report how many pips each system gets yet, so for now a column is lit when its system is on; the numbers appear as soon as the game sends them.</p>
 <h2>Flight</h2>
 <img src="img/copilot-flight.png" alt="Flight page" loading="lazy">
-<p>Vehicle and hull, a heading tape, speed, altitude and radar altitude, vertical speed, G load, boost and fuel, gear and master mode, shields, the quantum drive with destination, ETA and distance.</p>
+<p>The same MFD as on the Ship page, opened on its FLT page: a primary flight display laid out like an airliner's. From the left a G gauge against the ship's limit, the speed tape with a trend arrow, the horizon, the altitude tape with the terrain and the vertical speed; the heading tape below, a mode strip on top (coupled, ESP, G-safe, speed limiter or cruise, landed) and the radar altitude near the ground. The game reports no pitch or roll, so the horizon shows your flight path angle. In a ground vehicle, grav-lev bike or boat it becomes a drive display: speed in km/h, a compass rose, the grade of the slope and the elevation. Around it: vehicle and hull, gear and master mode, boost and fuel, shields, the quantum drive with destination, ETA and distance.</p>
 <h2>Session</h2>
 <img src="img/copilot-session.png" alt="Session page" loading="lazy">
 <p>Player and CrimeStat, location hierarchy, jurisdiction and armistice, tracked contract with progress, shard, FPS, VRAM, ping and bandwidth, and ScMon's link.</p>

@@ -58,9 +58,10 @@ lights, landing gear, power, IFCS assists, quantum drive.
   extra headers and a resource filter.
 - **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
   read them as an OSC device) or Bitfocus Companion, commands in from any OSC button.
-- **ScCoPilot dashboard**: Character (vitals, biometrics, conditions, journal), Flight (instruments, quantum),
-  Ship (an MFD with power, shield faces, annunciators, landing and emergency), Session (location, contract,
-  shard, network).
+- **ScCoPilot dashboard**: Character (vitals, biometrics, conditions, journal), Flight (primary flight display, quantum),
+  Ship (an MFD with power, shield faces, annunciators, landing and emergency, the systems
+  as pips with SCM / NAV), Session (location, contract, shard, network). Lay the screens out yourself: drag blocks between screens, resize them, hide them, add your
+  own screens, and open any screen in its own window (another monitor).
 
 <p align="center">
   <img src="site/img/copilot-ship.png" width="860" alt="ScCoPilot, ship page: power, MFD with shield faces, annunciators">
