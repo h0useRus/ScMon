@@ -681,8 +681,8 @@ pub fn ship_side(ui: &mut egui::Ui, rect: Rect, level: Option<f32>, labels: [&st
 }
 
 /// A square MFD bezel button; lit when `enabled`. Returns the response for clicks.
-pub fn mfd_button(ui: &mut egui::Ui, pos: Pos2, enabled: bool) -> Response {
-    let rect = Rect::from_center_size(pos, vec2(40.0, 40.0));
+pub fn mfd_button(ui: &mut egui::Ui, pos: Pos2, size: f32, enabled: bool) -> Response {
+    let rect = Rect::from_center_size(pos, vec2(size, size));
     let resp = ui.allocate_rect(
         rect,
         if enabled {
@@ -692,7 +692,11 @@ pub fn mfd_button(ui: &mut egui::Ui, pos: Pos2, enabled: bool) -> Response {
         },
     );
     let p = ui.painter();
-    p.rect_filled(rect.expand(3.0), 4.0, Color32::from_rgb(0x1a, 0x22, 0x2b));
+    p.rect_filled(
+        rect.expand(size * 0.075),
+        4.0,
+        Color32::from_rgb(0x1a, 0x22, 0x2b),
+    );
     let face = if !enabled {
         Color32::from_rgb(0x6a, 0x72, 0x7a)
     } else if resp.is_pointer_button_down_on() {
@@ -927,95 +931,6 @@ pub fn slant_button(
         MUTED,
     );
     resp
-}
-
-/// Compass tape for heading.
-pub fn compass(ui: &mut egui::Ui, height: f32, heading: Option<f32>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 3.0, BG_DEEP);
-    let Some(h) = heading else {
-        p.text(rect.center(), Align2::CENTER_CENTER, "—", big(16.0), MUTED);
-        return;
-    };
-    let span = 120.0;
-    let px = rect.width() / span;
-    let start = (h - span / 2.0).floor() as i32;
-    for d in start..=(start + span as i32 + 1) {
-        let x = rect.center().x + (d as f32 - h) * px;
-        let deg = d.rem_euclid(360);
-        if deg % 5 != 0 {
-            continue;
-        }
-        let long = deg % 15 == 0;
-        p.line_segment(
-            [
-                pos2(x, rect.bottom()),
-                pos2(x, rect.bottom() - if long { 12.0 } else { 6.0 }),
-            ],
-            Stroke::new(1.0, if long { TEXT } else { MUTED }),
-        );
-        if deg % 30 == 0 {
-            let label = match deg {
-                0 => "N".to_string(),
-                90 => "E".to_string(),
-                180 => "S".to_string(),
-                270 => "W".to_string(),
-                x => format!("{x}"),
-            };
-            p.text(
-                pos2(x, rect.top() + 10.0),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(12.0),
-                TEXT,
-            );
-        }
-    }
-    let c = rect.center_top();
-    p.add(Shape::convex_polygon(
-        vec![c + vec2(-6.0, 0.0), c + vec2(6.0, 0.0), c + vec2(0.0, 8.0)],
-        GLOW,
-        Stroke::NONE,
-    ));
-    p.text(
-        rect.center() + vec2(0.0, 4.0),
-        Align2::CENTER_CENTER,
-        format!("{:03.0}°", h.rem_euclid(360.0)),
-        big(15.0),
-        GLOW,
-    );
-}
-
-/// A small radial gauge with ticks (G load, speed): `t` 0..1.
-pub fn radial(ui: &mut egui::Ui, size: f32, t: Option<f32>, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
-    let size = size.min(rect.width());
-    let c = rect.center() + vec2(0.0, size * 0.08);
-    let r = size * 0.42;
-    let p = ui.painter();
-    let start = PI * 0.8;
-    let sweep = PI * 1.4;
-    for i in 0..=20 {
-        let a = start + sweep * i as f32 / 20.0;
-        let inner = if i % 5 == 0 { r * 0.8 } else { r * 0.88 };
-        p.line_segment(
-            [
-                c + vec2(a.cos(), a.sin()) * inner,
-                c + vec2(a.cos(), a.sin()) * r,
-            ],
-            Stroke::new(1.0, MUTED),
-        );
-    }
-    if let Some(t) = t {
-        let a = start + sweep * t.clamp(0.0, 1.0);
-        glow_line(p, arc_points(c, r + 4.0, start, a), 3.0, color);
-        p.line_segment(
-            [c, c + vec2(a.cos(), a.sin()) * r * 0.85],
-            Stroke::new(2.0, color),
-        );
-        p.circle_filled(c, 4.0, color);
-    }
 }
 
 #[cfg(test)]

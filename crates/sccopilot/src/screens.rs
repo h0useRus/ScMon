@@ -1,0 +1,522 @@
+//! Draws the user's screens from the layout: blocks in columns and rows, the layout editor
+//! (drag blocks onto blocks, their edges, tabs or the tray; drag the gaps to resize) and the
+//! screens opened in their own windows.
+
+use egui::{
+    Align2, Color32, CursorIcon, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
+    pos2, vec2,
+};
+use sc_ui::{ACCENT, BG_DEEP, GLOW, LINE, MUTED, PANEL, TEXT, icon};
+
+use crate::app::CoPilot;
+use crate::layout::{self, Op, SMALL, Target};
+use crate::settings;
+use crate::ship::Do;
+
+const GAP: f32 = 8.0;
+
+/// The block being dragged in the layout editor.
+#[derive(Clone)]
+pub struct Dragged(pub String);
+
+impl CoPilot {
+    /// A screen's display name.
+    pub fn screen_name(&self, si: usize) -> String {
+        let Some(s) = self.settings.layout.screens.get(si) else {
+            return String::new();
+        };
+        if !s.name.is_empty() {
+            s.name.clone()
+        } else if let Some(k) = s.builtin_key() {
+            self.tr(k)
+        } else {
+            format!(
+                "{} {}",
+                self.tr("screen-new"),
+                &s.id["screen-".len().min(s.id.len())..]
+            )
+        }
+    }
+
+    pub fn block_name(&self, id: &str) -> String {
+        self.tr(layout::block_key(id))
+    }
+
+    /// Applies layout changes and saves them.
+    pub fn apply_ops(&mut self, ops: Vec<Op>) {
+        let shown_id = self
+            .settings
+            .layout
+            .screens
+            .get(self.screen)
+            .map(|s| s.id.clone());
+        let mut changed = false;
+        for op in ops {
+            changed |= self.settings.layout.apply(op);
+        }
+        if changed {
+            // Removing a screen shifts the indices after it: follow the shown one by its id.
+            let screens = &self.settings.layout.screens;
+            match shown_id.and_then(|id| screens.iter().position(|s| s.id == id)) {
+                Some(i) => self.screen = i,
+                None if self.screen >= screens.len() => self.screen = 0,
+                None => {}
+            }
+            if let Some(s) = screens.get(self.screen) {
+                self.settings.page = s.id.clone();
+            }
+            settings::save(&self.settings);
+        }
+    }
+
+    /// Draws one block.
+    fn block(&mut self, id: &str, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+        match id {
+            "conditions" => self.conditions_block(ui),
+            "journal" => self.journal(ui),
+            "health" => self.health_block(ui),
+            "pulse" => self.pulse_block(ui),
+            "body-temp" => self.body_temp_block(ui),
+            "biometrics" => self.biometrics_block(ui),
+            "vehicle" => self.vehicle_block(ui),
+            "gear-mode" => self.gear_mode_block(ui),
+            "boost-fuel" => self.boost_fuel_block(ui),
+            "mfd-flight" => self.mfd(ui, todo, true),
+            "shields" => self.shields_block(ui),
+            "quantum" => self.quantum_block(ui),
+            "power" => self.power_panel(ui, todo),
+            "power-pips" => self.power_pips_block(ui, todo),
+            "fuel" => self.fuel_panel(ui),
+            "mfd" => self.mfd(ui, todo, false),
+            "annunciators" => self.annunciators(ui, todo),
+            "landing" => self.landing(ui, todo),
+            "emergency" => self.emergency(ui, todo),
+            "player" => self.player_block(ui),
+            "location" => self.location_block(ui),
+            "contract" => self.contract_block(ui),
+            "session" => self.session_block(ui),
+            "network" => self.network_block(ui),
+            "scmon" => self.scmon_block(ui),
+            other => {
+                if let Some(i) = SMALL.iter().position(|s| *s == other) {
+                    self.small_block(ui, i);
+                }
+            }
+        }
+    }
+
+    /// Draws screen `si` in the space left in `ui`; editor changes go to `ops`.
+    pub fn screen_ui(&mut self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
+        let mut todo = Vec::new();
+        let rect = ui.available_rect_before_wrap();
+        ui.allocate_rect(rect, Sense::hover());
+        let Some(screen) = self.settings.layout.screens.get(si).cloned() else {
+            return;
+        };
+        let editing = self.editing;
+        let cols = &screen.columns;
+        let wsum: f32 = cols.iter().map(|c| c.width).sum::<f32>().max(1e-3);
+        let wpx = rect.width() - GAP * (cols.len().saturating_sub(1)) as f32;
+        let mut x = rect.left();
+        for (ci, c) in cols.iter().enumerate() {
+            let w = wpx * c.width / wsum;
+            let crect = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
+            let hsum: f32 = c.rows.iter().map(|r| r.height).sum::<f32>().max(1e-3);
+            let hpx = crect.height() - GAP * (c.rows.len().saturating_sub(1)) as f32;
+            let mut y = crect.top();
+            for (ri, r) in c.rows.iter().enumerate() {
+                let h = hpx * r.height / hsum;
+                let rrect = Rect::from_min_size(pos2(crect.left(), y), vec2(w, h));
+                let n = r.blocks.len().max(1) as f32;
+                let bw = (w - GAP * (n - 1.0)) / n;
+                for (bi, id) in r.blocks.iter().enumerate() {
+                    let brect = Rect::from_min_size(
+                        pos2(rrect.left() + (bw + GAP) * bi as f32, rrect.top()),
+                        vec2(bw, h),
+                    );
+                    let mut child = ui.new_child(
+                        UiBuilder::new()
+                            .id_salt(("block", id.as_str()))
+                            .max_rect(brect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    child.set_clip_rect(brect.intersect(ui.clip_rect()));
+                    self.block(id, &mut child, &mut todo);
+                    if editing {
+                        self.edit_overlay(ui, brect, id, ops);
+                    }
+                }
+                // Splitter under this row.
+                if editing && ri + 1 < c.rows.len() {
+                    let gap = Rect::from_min_size(pos2(crect.left(), y + h), vec2(w, GAP));
+                    let resp = ui
+                        .interact(gap, Id::unique(("row-split", si, ci, ri)), Sense::drag())
+                        .on_hover_cursor(CursorIcon::ResizeVertical);
+                    splitter_look(ui, gap, resp.hovered() || resp.dragged());
+                    let dy = resp.drag_delta().y;
+                    if dy != 0.0 {
+                        ops.push(Op::ResizeRow(si, ci, ri, dy * hsum / hpx.max(1.0)));
+                    }
+                }
+                y += h + GAP;
+            }
+            if editing {
+                // Free space at the bottom of the column (all of an empty one): a drop zone.
+                let free = Rect::from_min_max(pos2(crect.left(), y.min(crect.bottom())), crect.max);
+                if c.rows.is_empty() {
+                    self.empty_column(ui, crect, si, ci, cols.len() > 1, ops);
+                } else if free.height() > 4.0 {
+                    let resp = ui.interact(free, Id::unique(("col-free", si, ci)), Sense::hover());
+                    drop_look(ui, free, resp.dnd_hover_payload::<Dragged>().is_some());
+                    if let Some(d) = resp.dnd_release_payload::<Dragged>() {
+                        ops.push(Op::Move(d.0.clone(), Target::Column(si, ci)));
+                    }
+                }
+                // Splitter right of this column.
+                if ci + 1 < cols.len() {
+                    let gap =
+                        Rect::from_min_size(pos2(x + w, rect.top()), vec2(GAP, rect.height()));
+                    let resp = ui
+                        .interact(gap, Id::unique(("col-split", si, ci)), Sense::drag())
+                        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                    splitter_look(ui, gap, resp.hovered() || resp.dragged());
+                    let dx = resp.drag_delta().x;
+                    if dx != 0.0 {
+                        ops.push(Op::ResizeColumn(si, ci, dx * wsum / wpx.max(1.0)));
+                    }
+                }
+            }
+            x += w + GAP;
+        }
+        self.apply(todo);
+    }
+
+    /// Layout editor on top of a block: its name, dragging it, dropping another block on it
+    /// (middle: swap; edges: beside or above / below).
+    fn edit_overlay(&self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
+        let resp = ui.interact(r, Id::unique(("edit-block", id)), Sense::click_and_drag());
+        let p = ui.painter();
+        let dragging_me = resp.dragged();
+        p.rect_filled(
+            r,
+            4.0,
+            BG_DEEP.gamma_multiply(if dragging_me { 0.9 } else { 0.62 }),
+        );
+        p.rect_stroke(
+            r,
+            4.0,
+            Stroke::new(1.5, if resp.hovered() { GLOW } else { ACCENT }),
+            StrokeKind::Inside,
+        );
+        p.text(
+            r.center() - vec2(0.0, 12.0),
+            Align2::CENTER_CENTER,
+            icon::ARROWS_OUT_CARDINAL,
+            FontId::proportional(22.0),
+            GLOW,
+        );
+        p.text(
+            r.center() + vec2(0.0, 14.0),
+            Align2::CENTER_CENTER,
+            self.block_name(id).to_uppercase(),
+            FontId::proportional(12.5),
+            TEXT,
+        );
+        if resp.drag_started() || dragging_me {
+            resp.dnd_set_drag_payload(Dragged(id.to_string()));
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        }
+        let hover = resp.dnd_hover_payload::<Dragged>();
+        let release = resp.dnd_release_payload::<Dragged>();
+        let Some(pos) = ui.ctx().pointer_interact_pos() else {
+            return;
+        };
+        let Some(d) = hover.as_ref().or(release.as_ref()) else {
+            return;
+        };
+        if d.0 == id {
+            return;
+        }
+        let (target, zone) = drop_zone(r, pos, id);
+        p.rect_filled(zone, 3.0, GLOW.gamma_multiply(0.28));
+        p.rect_stroke(zone, 3.0, Stroke::new(2.0, GLOW), StrokeKind::Inside);
+        if let Some(d) = release {
+            ops.push(Op::Move(d.0.clone(), target));
+        }
+    }
+
+    fn empty_column(
+        &self,
+        ui: &mut egui::Ui,
+        r: Rect,
+        si: usize,
+        ci: usize,
+        removable: bool,
+        ops: &mut Vec<Op>,
+    ) {
+        let resp = ui.interact(r, Id::unique(("col-empty", si, ci)), Sense::hover());
+        let hot = resp.dnd_hover_payload::<Dragged>().is_some();
+        drop_look(ui, r, hot);
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            self.tr("layout-drop-here"),
+            FontId::proportional(12.0),
+            MUTED,
+        );
+        if let Some(d) = resp.dnd_release_payload::<Dragged>() {
+            ops.push(Op::Move(d.0.clone(), Target::Column(si, ci)));
+        }
+        if removable {
+            let b = Rect::from_min_size(r.right_top() + vec2(-30.0, 6.0), vec2(24.0, 24.0));
+            let resp = ui
+                .interact(b, Id::unique(("col-remove", si, ci)), Sense::click())
+                .on_hover_text(self.tr("layout-remove-column"));
+            ui.painter().text(
+                b.center(),
+                Align2::CENTER_CENTER,
+                icon::X,
+                FontId::proportional(15.0),
+                if resp.hovered() { TEXT } else { MUTED },
+            );
+            if resp.clicked() {
+                ops.push(Op::RemoveColumn(si, ci));
+            }
+        }
+    }
+
+    /// The editor's tray: hidden blocks to drag back, and the editor's buttons.
+    pub fn tray(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+        let frame = egui::Frame::new()
+            .fill(PANEL)
+            .stroke(Stroke::new(1.0, LINE))
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(10, 8));
+        let resp = frame
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}  {}", icon::LAYOUT, self.tr("layout-tray")))
+                            .color(MUTED)
+                            .size(12.0),
+                    );
+                    let hidden = self.settings.layout.hidden.clone();
+                    if hidden.is_empty() {
+                        ui.label(RichText::new(self.tr("layout-tray-empty")).color(MUTED));
+                    }
+                    for id in hidden {
+                        let text = format!("{}  {}", icon::DOTS_SIX_VERTICAL, self.block_name(&id));
+                        let chip = egui::Button::new(RichText::new(text).size(12.0).color(TEXT))
+                            .sense(Sense::click_and_drag());
+                        let r = ui.add(chip);
+                        if r.drag_started() || r.dragged() {
+                            r.dnd_set_drag_payload(Dragged(id.clone()));
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(self.tr("layout-hint"))
+                            .color(MUTED)
+                            .size(11.0),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(format!("{}  {}", icon::CHECK, self.tr("layout-done")))
+                            .clicked()
+                        {
+                            self.editing = false;
+                        }
+                        if ui
+                            .button(format!(
+                                "{}  {}",
+                                icon::ARROW_COUNTER_CLOCKWISE,
+                                self.tr("layout-reset")
+                            ))
+                            .clicked()
+                        {
+                            self.settings.layout = layout::Layout::default();
+                            self.screen = 0;
+                            self.settings.page = self.settings.layout.screens[0].id.clone();
+                            settings::save(&self.settings);
+                        }
+                        if ui
+                            .button(format!(
+                                "{}  {}",
+                                icon::COLUMNS,
+                                self.tr("layout-add-column")
+                            ))
+                            .clicked()
+                        {
+                            // The screen in the main window, not a detached one.
+                            if let Some(si) = self.shown_screen() {
+                                ops.push(Op::AddColumn(si));
+                            }
+                        }
+                        if ui
+                            .button(format!("{}  {}", icon::PLUS, self.tr("layout-add-screen")))
+                            .clicked()
+                        {
+                            ops.push(Op::AddScreen(String::new()));
+                        }
+                    });
+                });
+            })
+            .response;
+        // A drop area over the whole tray (hover only: the buttons under it still click).
+        let resp = ui.interact(resp.rect, Id::unique("layout-tray-drop"), Sense::hover());
+        let hot = resp.dnd_hover_payload::<Dragged>().is_some();
+        if hot {
+            ui.painter()
+                .rect_stroke(resp.rect, 4.0, Stroke::new(2.0, GLOW), StrokeKind::Inside);
+        }
+        if let Some(d) = resp.dnd_release_payload::<Dragged>() {
+            ops.push(Op::Move(d.0.clone(), Target::Tray));
+        }
+    }
+
+    /// The screens shown in their own windows; closing one brings it back.
+    pub fn detached_windows(&mut self, ctx: &egui::Context) {
+        let mut ops = Vec::new();
+        let mut moved: Vec<(usize, [f32; 4])> = Vec::new();
+        for si in 0..self.settings.layout.screens.len() {
+            let s = &self.settings.layout.screens[si];
+            if !s.detached {
+                continue;
+            }
+            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
+            let mut b = egui::ViewportBuilder::default()
+                .with_title(format!("ScCoPilot · {}", self.screen_name(si)))
+                .with_min_inner_size([420.0, 300.0])
+                .with_icon(crate::window_icon());
+            b = match s.window {
+                Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w, h]),
+                None => b.with_inner_size([1100.0, 720.0]),
+            };
+            if self.settings.always_on_top {
+                b = b.with_window_level(egui::WindowLevel::AlwaysOnTop);
+            }
+            let saved = s.window;
+            ctx.show_viewport_immediate(vid, b, |root, _| {
+                let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(10);
+                egui::CentralPanel::default().frame(page).show(root, |ui| {
+                    self.screen_ui(ui, si, &mut ops);
+                });
+                // Position of the outer frame, size of the inside: what the builder takes back
+                // (an outer size given as the inner one grows the window by its frame each run).
+                let (close, fullscreen, f11, outer, inner, released) = root.input(|i| {
+                    (
+                        i.viewport().close_requested(),
+                        i.viewport().fullscreen.unwrap_or(false),
+                        i.key_pressed(egui::Key::F11),
+                        i.viewport().outer_rect,
+                        i.viewport().inner_rect,
+                        i.pointer.any_released(),
+                    )
+                });
+                let rect = outer.zip(inner);
+                if close {
+                    ops.push(Op::Detach(si, false));
+                }
+                if f11 {
+                    root.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
+                }
+                if let Some((o, r)) = rect {
+                    let w = [o.min.x, o.min.y, r.width(), r.height()];
+                    if saved != Some(w) && !fullscreen && released {
+                        moved.push((si, w));
+                    }
+                }
+            });
+        }
+        for (si, w) in moved {
+            if let Some(s) = self.settings.layout.screens.get_mut(si) {
+                s.window = Some(w);
+            }
+            settings::save(&self.settings);
+        }
+        self.apply_ops(ops);
+    }
+}
+
+/// Which part of block `r` the pointer is over: edges place beside or around, the middle swaps.
+fn drop_zone(r: Rect, pos: egui::Pos2, id: &str) -> (Target, Rect) {
+    let fx = (pos.x - r.left()) / r.width().max(1.0);
+    let fy = (pos.y - r.top()) / r.height().max(1.0);
+    let e = 0.25;
+    let id = id.to_string();
+    if fx < e {
+        let z = Rect::from_min_max(r.min, pos2(r.left() + r.width() * e, r.bottom()));
+        (Target::Beside(id, false), z)
+    } else if fx > 1.0 - e {
+        let z = Rect::from_min_max(pos2(r.right() - r.width() * e, r.top()), r.max);
+        (Target::Beside(id, true), z)
+    } else if fy < e {
+        let z = Rect::from_min_max(r.min, pos2(r.right(), r.top() + r.height() * e));
+        (Target::Around(id, false), z)
+    } else if fy > 1.0 - e {
+        let z = Rect::from_min_max(pos2(r.left(), r.bottom() - r.height() * e), r.max);
+        (Target::Around(id, true), z)
+    } else {
+        (
+            Target::Swap(id),
+            r.shrink2(vec2(r.width() * e, r.height() * e)),
+        )
+    }
+}
+
+fn splitter_look(ui: &egui::Ui, r: Rect, hot: bool) {
+    let c = if hot { GLOW } else { LINE };
+    let mid = r.center();
+    if r.width() < r.height() {
+        ui.painter().line_segment(
+            [pos2(mid.x, r.top() + 20.0), pos2(mid.x, r.bottom() - 20.0)],
+            Stroke::new(if hot { 3.0 } else { 1.5 }, c),
+        );
+    } else {
+        ui.painter().line_segment(
+            [pos2(r.left() + 20.0, mid.y), pos2(r.right() - 20.0, mid.y)],
+            Stroke::new(if hot { 3.0 } else { 1.5 }, c),
+        );
+    }
+}
+
+fn drop_look(ui: &egui::Ui, r: Rect, hot: bool) {
+    let p = ui.painter();
+    p.rect_filled(
+        r,
+        4.0,
+        if hot {
+            GLOW.gamma_multiply(0.18)
+        } else {
+            Color32::from_black_alpha(40)
+        },
+    );
+    p.rect_stroke(
+        r,
+        4.0,
+        Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { GLOW } else { LINE }),
+        StrokeKind::Inside,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zones() {
+        let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 100.0));
+        let t = |x, y| drop_zone(r, pos2(x, y), "b").0;
+        assert_eq!(t(50.0, 50.0), Target::Swap("b".into()));
+        assert_eq!(t(5.0, 50.0), Target::Beside("b".into(), false));
+        assert_eq!(t(95.0, 50.0), Target::Beside("b".into(), true));
+        assert_eq!(t(50.0, 5.0), Target::Around("b".into(), false));
+        assert_eq!(t(50.0, 95.0), Target::Around("b".into(), true));
+    }
+}

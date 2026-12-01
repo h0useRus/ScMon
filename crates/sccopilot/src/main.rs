@@ -6,7 +6,11 @@
 mod app;
 mod character;
 mod flight;
+mod layout;
+mod pfd;
 mod platform;
+mod power;
+mod screens;
 mod session;
 mod settings;
 mod ship;
@@ -21,7 +25,14 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("ru", include_str!("../../../lang/sccopilot/ru.ftl")),
 ];
 
-fn window_icon() -> egui::IconData {
+/// The window icon (built once).
+pub(crate) fn window_icon() -> std::sync::Arc<egui::IconData> {
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| std::sync::Arc::new(make_window_icon()))
+        .clone()
+}
+
+fn make_window_icon() -> egui::IconData {
     let emblem = image::load_from_memory(include_bytes!("../../../assets/icon/emblem.png"))
         .expect("embedded emblem")
         .to_rgba8();
@@ -69,10 +80,12 @@ mod tests {
 
     #[test]
     fn grouping_and_distances() {
+        assert_eq!(super::character::group(10_916_625, "en"), "10,916,625");
         assert_eq!(
-            super::character::group(1_284_560),
-            "1\u{202f}284\u{202f}560"
+            super::character::group(-1_284_560, "ru"),
+            "-1\u{a0}284\u{a0}560"
         );
+        assert_eq!(super::character::group(999, "en"), "999");
         assert_eq!(super::flight::fmt_dist(12_400.0), "12.4 km");
         assert_eq!(super::flight::fmt_dist(850.0), "850 m");
     }

@@ -4,7 +4,7 @@ use egui::{Color32, RichText, vec2};
 use sc_ui::{ACCENT, BAD, GLOW, LINE, MUTED, OK, TEXT, WARN, icon, level_color};
 use scmon_model::*;
 
-use crate::app::{CoPilot, cell_card, columns, rows};
+use crate::app::{CoPilot, cell_card};
 use crate::widgets as w;
 
 fn pct(r: Option<f32>) -> String {
@@ -12,113 +12,118 @@ fn pct(r: Option<f32>) -> String {
 }
 
 impl CoPilot {
-    pub fn character_page(&mut self, ui: &mut egui::Ui) {
+    /// CHARACTER blocks: conditions, journal, health, pulse, body temperature, biometrics and the
+    /// small cards (`small_card`).
+    pub fn conditions_block(&mut self, ui: &mut egui::Ui) {
+        let vit = self.live.data::<Vitals>("player/vitals");
+        let env = self.live.data::<Environment>("player/environment");
+        self.conditions(ui, vit.as_ref(), env.as_ref());
+    }
+
+    pub fn health_block(&mut self, ui: &mut egui::Ui) {
+        let vit = self.live.data::<Vitals>("player/vitals");
+        let h = vit.as_ref().and_then(|v| v.health).and_then(|g| g.ratio);
+        cell_card(ui, &self.tr("health"), BAD, |ui| {
+            let size = (ui.available_height() - 30.0).max(40.0);
+            w::arc_gauge(ui, size, h, h.map_or(MUTED, level_color), icon::PLUS);
+            w::value(ui, &pct(h), "%", TEXT);
+        });
+    }
+
+    pub fn pulse_block(&mut self, ui: &mut egui::Ui) {
+        let vit = self.live.data::<Vitals>("player/vitals");
+        let t = ui.input(|i| i.time);
+        let bpm = vit.as_ref().map(|v| v.heart_rate_bpm);
+        cell_card(ui, &self.tr("pulse"), ACCENT, |ui| {
+            let size = (ui.available_height() - 30.0).max(30.0);
+            match bpm {
+                Some(b) => w::ecg(ui, size, &[], b, t),
+                None => w::icon_tile(ui, size, icon::HEARTBEAT, MUTED),
+            }
+            w::value(
+                ui,
+                &bpm.map_or("—".into(), |b| format!("{b:.0}")),
+                "bpm",
+                TEXT,
+            );
+        });
+    }
+
+    pub fn body_temp_block(&mut self, ui: &mut egui::Ui) {
+        let vit = self.live.data::<Vitals>("player/vitals");
+        let temp = vit.as_ref().and_then(|v| v.body_temperature_c);
+        cell_card(ui, &self.tr("body-temp"), ACCENT, |ui| {
+            let size = (ui.available_height() - 36.0).max(30.0);
+            // 30..42 °C scale.
+            let r = temp.map(|g| ((g.current - 30.0) / 12.0).clamp(0.0, 1.0));
+            let c = temp.map_or(MUTED, |g| {
+                if !(35.0..=38.5).contains(&g.current) {
+                    WARN
+                } else {
+                    GLOW
+                }
+            });
+            w::thermometer(ui, size, r, c);
+            w::value(
+                ui,
+                &temp.map_or("—".into(), |g| format!("{:.0}", g.current)),
+                "°C",
+                TEXT,
+            );
+        });
+    }
+
+    pub fn biometrics_block(&mut self, ui: &mut egui::Ui) {
+        let vit = self.live.data::<Vitals>("player/vitals");
+        let t = ui.input(|i| i.time);
+        let health = vit.as_ref().and_then(|v| v.health).and_then(|g| g.ratio);
+        let bpm = vit.as_ref().map_or(70.0, |v| v.heart_rate_bpm);
+        cell_card(ui, &self.tr("biometrics"), ACCENT, |ui| {
+            let size = (ui.available_height() - 50.0).max(120.0);
+            let injuries = vit.as_ref().and_then(|v| v.injuries.as_ref());
+            let (resp, part) = w::body_figure(ui, size, health, injuries, bpm, t);
+            if let Some(part) = part {
+                let state = match injuries {
+                    Some(i) => self.injury_name(i.get(part)),
+                    None => self.tr("injury-unknown"),
+                };
+                resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
+            }
+            ui.columns(3, |c| {
+                let temp = vit
+                    .as_ref()
+                    .and_then(|v| v.body_temperature_c)
+                    .map(|g| g.current);
+                for (i, (k, v)) in [
+                    (self.tr("health"), format!("{} %", pct(health))),
+                    (
+                        self.tr("pulse"),
+                        vit.as_ref()
+                            .map_or("—".into(), |v| format!("{:.0} bpm", v.heart_rate_bpm)),
+                    ),
+                    (
+                        self.tr("temp"),
+                        temp.map_or("—".into(), |t| format!("{t:.0} °C")),
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    c[i].vertical_centered(|ui| {
+                        ui.label(RichText::new(k.to_uppercase()).size(9.5).color(MUTED));
+                        ui.label(RichText::new(v).size(12.0).color(TEXT).strong());
+                    });
+                }
+            });
+        });
+    }
+
+    /// One of the twelve small cards (hydration .. balance), by index.
+    pub fn small_block(&mut self, ui: &mut egui::Ui, i: usize) {
         let vit = self.live.data::<Vitals>("player/vitals");
         let env = self.live.data::<Environment>("player/environment");
         let player = self.live.data::<Player>("player");
-        let t = ui.input(|i| i.time);
-        columns(ui, &[0.25, 0.14, 0.2, 0.41], 8.0, |col, ui| match col {
-            0 => rows(ui, &[0.42, 0.58], 8.0, |row, ui| match row {
-                0 => self.conditions(ui, vit.as_ref(), env.as_ref()),
-                _ => self.journal(ui),
-            }),
-            1 => rows(ui, &[1.0, 1.0, 1.0], 8.0, |row, ui| match row {
-                0 => {
-                    let h = vit.as_ref().and_then(|v| v.health).and_then(|g| g.ratio);
-                    cell_card(ui, &self.tr("health"), BAD, |ui| {
-                        let size = (ui.available_height() - 30.0).max(40.0);
-                        w::arc_gauge(ui, size, h, h.map_or(MUTED, level_color), icon::PLUS);
-                        w::value(ui, &pct(h), "%", TEXT);
-                    });
-                }
-                1 => {
-                    let bpm = vit.as_ref().map(|v| v.heart_rate_bpm);
-                    cell_card(ui, &self.tr("pulse"), ACCENT, |ui| {
-                        let size = (ui.available_height() - 30.0).max(30.0);
-                        match bpm {
-                            Some(b) => w::ecg(ui, size, &[], b, t),
-                            None => w::icon_tile(ui, size, icon::HEARTBEAT, MUTED),
-                        }
-                        w::value(
-                            ui,
-                            &bpm.map_or("—".into(), |b| format!("{b:.0}")),
-                            "bpm",
-                            TEXT,
-                        );
-                    });
-                }
-                _ => {
-                    let temp = vit.as_ref().and_then(|v| v.body_temperature_c);
-                    cell_card(ui, &self.tr("body-temp"), ACCENT, |ui| {
-                        let size = (ui.available_height() - 36.0).max(30.0);
-                        // 30..42 °C scale.
-                        let r = temp.map(|g| ((g.current - 30.0) / 12.0).clamp(0.0, 1.0));
-                        let c = temp.map_or(MUTED, |g| {
-                            if !(35.0..=38.5).contains(&g.current) {
-                                WARN
-                            } else {
-                                GLOW
-                            }
-                        });
-                        w::thermometer(ui, size, r, c);
-                        w::value(
-                            ui,
-                            &temp.map_or("—".into(), |g| format!("{:.0}", g.current)),
-                            "°C",
-                            TEXT,
-                        );
-                    });
-                }
-            }),
-            2 => {
-                let health = vit.as_ref().and_then(|v| v.health).and_then(|g| g.ratio);
-                let bpm = vit.as_ref().map_or(70.0, |v| v.heart_rate_bpm);
-                cell_card(ui, &self.tr("biometrics"), ACCENT, |ui| {
-                    let size = (ui.available_height() - 50.0).max(120.0);
-                    let injuries = vit.as_ref().and_then(|v| v.injuries.as_ref());
-                    let (resp, part) = w::body_figure(ui, size, health, injuries, bpm, t);
-                    if let Some(part) = part {
-                        let state = match injuries {
-                            Some(i) => self.injury_name(i.get(part)),
-                            None => self.tr("injury-unknown"),
-                        };
-                        resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
-                    }
-                    ui.columns(3, |c| {
-                        let temp = vit
-                            .as_ref()
-                            .and_then(|v| v.body_temperature_c)
-                            .map(|g| g.current);
-                        for (i, (k, v)) in [
-                            (self.tr("health"), format!("{} %", pct(health))),
-                            (
-                                self.tr("pulse"),
-                                vit.as_ref().map_or("—".into(), |v| {
-                                    format!("{:.0} bpm", v.heart_rate_bpm)
-                                }),
-                            ),
-                            (
-                                self.tr("temp"),
-                                temp.map_or("—".into(), |t| format!("{t:.0} °C")),
-                            ),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            c[i].vertical_centered(|ui| {
-                                ui.label(RichText::new(k.to_uppercase()).size(9.5).color(MUTED));
-                                ui.label(RichText::new(v).size(12.0).color(TEXT).strong());
-                            });
-                        }
-                    });
-                });
-            }
-            _ => rows(ui, &[1.0, 1.0, 1.0], 8.0, |row, ui| {
-                columns(ui, &[1.0, 1.0, 1.0, 1.0], 8.0, |c, ui| {
-                    self.small_card(ui, row * 4 + c, vit.as_ref(), env.as_ref(), player.as_ref());
-                })
-            }),
-        });
+        self.small_card(ui, i, vit.as_ref(), env.as_ref(), player.as_ref());
     }
 
     fn part_name(&self, part: BodyPart) -> String {
@@ -252,18 +257,22 @@ impl CoPilot {
         });
     }
 
-    fn journal(&mut self, ui: &mut egui::Ui) {
+    pub fn journal(&mut self, ui: &mut egui::Ui) {
         let title = self.tr("journal");
         let clear = self.tr("clear");
         let mut remove = None;
         let mut clear_all = false;
-        let events: Vec<GameEvent> = self
+        let shown: Vec<GameEvent> = self
             .live
             .events
             .iter()
-            .filter(|e| e.seq > self.cleared_up_to && !self.dismissed.contains(&e.seq))
+            .filter(|e| {
+                e.at_unix_ms > self.cleared_at_ms
+                    && !self.dismissed.contains(&(e.seq, e.at_unix_ms))
+            })
             .cloned()
             .collect();
+        let events = collapse(&shown);
         cell_card(ui, &title, ACCENT, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -281,7 +290,7 @@ impl CoPilot {
                     if events.is_empty() {
                         ui.label(RichText::new(self.tr("journal-empty")).color(MUTED));
                     }
-                    for e in &events {
+                    for (e, same) in &events {
                         let (glyph, color) = event_look(e.kind);
                         egui::Frame::new()
                             .fill(sc_ui::PANEL_2)
@@ -293,10 +302,13 @@ impl CoPilot {
                                     ui.label(RichText::new(glyph).color(color).size(16.0));
                                     ui.vertical(|ui| {
                                         let kind = self.tr(&format!("ev-{}", kind_key(e.kind)));
-                                        let text = match &e.detail {
+                                        let mut text = match &e.detail {
                                             Some(d) => format!("{kind} : {d}"),
                                             None => kind,
                                         };
+                                        if same.len() > 1 {
+                                            text = format!("{text}  ×{}", same.len());
+                                        }
                                         ui.label(
                                             RichText::new(text).color(TEXT).strong().size(12.5),
                                         );
@@ -310,7 +322,7 @@ impl CoPilot {
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             if ui.button(icon::X).clicked() {
-                                                remove = Some(e.seq);
+                                                remove = Some(same.clone());
                                             }
                                         },
                                     );
@@ -321,10 +333,10 @@ impl CoPilot {
                 });
         });
         if let Some(s) = remove {
-            self.dismissed.insert(s);
+            self.dismissed.extend(s);
         }
         if clear_all {
-            self.cleared_up_to = self.live.events.front().map_or(0, |e| e.seq);
+            self.cleared_at_ms = self.live.events.front().map_or(0, |e| e.at_unix_ms);
         }
     }
 
@@ -506,7 +518,7 @@ impl CoPilot {
                                 .size(30.0)
                                 .color(GLOW),
                         );
-                        let b = wallet.map_or("—".into(), |w| group(w.balance_auec));
+                        let b = wallet.map_or("—".into(), |w| self.num(w.balance_auec));
                         ui.label(RichText::new(b).size(18.0).color(TEXT).strong());
                         ui.label(RichText::new("aUEC").size(10.5).color(MUTED));
                     });
@@ -517,13 +529,19 @@ impl CoPilot {
     }
 }
 
-/// `1 284 560`.
-pub fn group(n: i64) -> String {
+/// Digits in groups of three with the language's separator: `10,916,625` (en),
+/// `10 916 625` (ru and others, a no-break space).
+pub fn group(n: i64, lang: &str) -> String {
+    let sep = if lang.starts_with("en") {
+        ','
+    } else {
+        '\u{a0}'
+    };
     let s = n.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('\u{202f}');
+            out.push(sep);
         }
         out.push(c);
     }
@@ -561,5 +579,53 @@ fn event_look(k: EventKind) -> (&'static str, Color32) {
         MasterModeChanged => (icon::SWAP, ACCENT),
         TelemetryConnected => (icon::PLUGS_CONNECTED, OK),
         TelemetryLost => (icon::PLUGS, WARN),
+    }
+}
+
+/// The journal without repeats: an event the same as the one before it (kind and detail) joins
+/// it, shown once with a count. Newest first, the newest of a run shown; with every
+/// (seq, time) of the run for closing it.
+pub fn collapse(events: &[GameEvent]) -> Vec<(GameEvent, Vec<(u64, i64)>)> {
+    let mut out: Vec<(GameEvent, Vec<(u64, i64)>)> = Vec::new();
+    for e in events {
+        match out.last_mut() {
+            Some((last, same)) if last.kind == e.kind && last.detail == e.detail => {
+                same.push((e.seq, e.at_unix_ms));
+            }
+            _ => out.push((e.clone(), vec![(e.seq, e.at_unix_ms)])),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn journal_repeats_collapse() {
+        use scmon_model::{EventKind, EventSource, GameEvent};
+        let ev = |seq, kind, d: &str| GameEvent {
+            seq,
+            at_unix_ms: seq as i64 * 1000,
+            kind,
+            source: EventSource::Derived,
+            detail: Some(d.into()),
+        };
+        // Newest first.
+        let list = [
+            ev(5, EventKind::VehicleChanged, "Corsair"),
+            ev(4, EventKind::VehicleChanged, "Corsair"),
+            ev(3, EventKind::VehicleLeft, ""),
+            ev(2, EventKind::VehicleChanged, "Corsair"),
+            ev(1, EventKind::VehicleChanged, "Cutlass"),
+        ];
+        let c = super::collapse(&list);
+        assert_eq!(c.len(), 4);
+        assert_eq!(c[0].0.seq, 5);
+        assert_eq!(c[0].1, vec![(5, 5000), (4, 4000)]);
+        assert_eq!(
+            c[2].1.len(),
+            1,
+            "the same ship after leaving it is a new entry"
+        );
     }
 }

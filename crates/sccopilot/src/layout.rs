@@ -1,0 +1,715 @@
+//! The user's screens: which blocks (cards) sit where. A screen is columns of rows of blocks;
+//! blocks move between screens, hide in a tray, and screens open in their own windows. Saved
+//! in the settings; the defaults are the four classic pages.
+
+use serde::{Deserialize, Serialize};
+
+/// Every block: its id (saved in the settings) and the i18n key of its name.
+pub const BLOCKS: &[(&str, &str)] = &[
+    ("conditions", "conditions"),
+    ("journal", "journal"),
+    ("health", "health"),
+    ("pulse", "pulse"),
+    ("body-temp", "body-temp"),
+    ("biometrics", "biometrics"),
+    ("hydration", "hydration"),
+    ("oxygen", "oxygen"),
+    ("movement", "locomotion"),
+    ("gravity", "gravity"),
+    ("nutrition", "nutrition"),
+    ("atmosphere", "atmosphere"),
+    ("pressure", "pressure"),
+    ("outside-temp", "ext-temp"),
+    ("intoxication", "intoxication"),
+    ("radiation", "radiation"),
+    ("post", "post"),
+    ("balance", "balance"),
+    ("vehicle", "vehicle"),
+    ("gear-mode", "gear-mode"),
+    ("boost-fuel", "boost-fuel"),
+    ("mfd-flight", "block-mfd-flight"),
+    ("shields", "shields"),
+    ("quantum", "quantum"),
+    ("power", "block-power"),
+    ("power-pips", "block-power-pips"),
+    ("fuel", "block-fuel"),
+    ("mfd", "block-mfd"),
+    ("annunciators", "block-annunciators"),
+    ("landing", "block-landing"),
+    ("emergency", "block-emergency"),
+    ("player", "player"),
+    ("location", "location"),
+    ("contract", "contract"),
+    ("session", "session"),
+    ("network", "network"),
+    ("scmon", "block-scmon"),
+];
+
+/// The twelve small CHARACTER cards, in `small_card` index order.
+pub const SMALL: [&str; 12] = [
+    "hydration",
+    "oxygen",
+    "movement",
+    "gravity",
+    "nutrition",
+    "atmosphere",
+    "pressure",
+    "outside-temp",
+    "intoxication",
+    "radiation",
+    "post",
+    "balance",
+];
+
+pub fn is_block(id: &str) -> bool {
+    BLOCKS.iter().any(|(b, _)| *b == id)
+}
+
+/// The i18n key of a block's name.
+pub fn block_key(id: &str) -> &'static str {
+    BLOCKS
+        .iter()
+        .find(|(b, _)| *b == id)
+        .map_or("block-unknown", |(_, k)| k)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Row {
+    /// Share of the column's height.
+    pub height: f32,
+    /// Side by side, equal widths.
+    pub blocks: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    /// Share of the screen's width.
+    pub width: f32,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Screen {
+    /// `character`, `flight`, `ship`, `session` or `screen-N` for the user's own.
+    pub id: String,
+    /// The user's name for it; empty: the built-in name.
+    pub name: String,
+    pub columns: Vec<Column>,
+    /// Shown in its own window.
+    pub detached: bool,
+    /// That window: x, y, width, height.
+    pub window: Option<[f32; 4]>,
+}
+
+impl Screen {
+    /// The i18n key of a built-in screen's name.
+    pub fn builtin_key(&self) -> Option<&'static str> {
+        match self.id.as_str() {
+            "character" => Some("page-character"),
+            "flight" => Some("page-flight"),
+            "ship" => Some("page-ship"),
+            "session" => Some("page-session"),
+            _ => None,
+        }
+    }
+
+    pub fn is_builtin(&self) -> bool {
+        self.builtin_key().is_some()
+    }
+
+    fn blocks(&self) -> impl Iterator<Item = &String> {
+        self.columns
+            .iter()
+            .flat_map(|c| c.rows.iter().flat_map(|r| r.blocks.iter()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub screens: Vec<Screen>,
+    /// Blocks on no screen (the tray of the layout editor).
+    pub hidden: Vec<String>,
+}
+
+fn row(height: f32, blocks: &[&str]) -> Row {
+    Row {
+        height,
+        blocks: blocks.iter().map(|b| b.to_string()).collect(),
+    }
+}
+
+fn col(width: f32, rows: Vec<Row>) -> Column {
+    Column { width, rows }
+}
+
+fn screen(id: &str, columns: Vec<Column>) -> Screen {
+    Screen {
+        id: id.into(),
+        columns,
+        ..Default::default()
+    }
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            screens: vec![
+                screen(
+                    "character",
+                    vec![
+                        col(
+                            0.25,
+                            vec![row(0.42, &["conditions"]), row(0.58, &["journal"])],
+                        ),
+                        col(
+                            0.14,
+                            vec![
+                                row(1.0, &["health"]),
+                                row(1.0, &["pulse"]),
+                                row(1.0, &["body-temp"]),
+                            ],
+                        ),
+                        col(0.2, vec![row(1.0, &["biometrics"])]),
+                        col(
+                            0.41,
+                            vec![
+                                row(1.0, &SMALL[0..4]),
+                                row(1.0, &SMALL[4..8]),
+                                row(1.0, &SMALL[8..12]),
+                            ],
+                        ),
+                    ],
+                ),
+                screen(
+                    "flight",
+                    vec![
+                        col(
+                            0.22,
+                            vec![
+                                row(0.26, &["vehicle"]),
+                                row(0.4, &["gear-mode"]),
+                                row(0.34, &["boost-fuel"]),
+                            ],
+                        ),
+                        col(0.56, vec![row(1.0, &["mfd-flight"])]),
+                        col(0.22, vec![row(0.45, &["shields"]), row(0.55, &["quantum"])]),
+                    ],
+                ),
+                screen(
+                    "ship",
+                    vec![
+                        col(
+                            0.26,
+                            vec![
+                                row(0.5, &["power"]),
+                                row(0.36, &["power-pips"]),
+                                row(0.14, &["fuel"]),
+                            ],
+                        ),
+                        col(0.45, vec![row(1.0, &["mfd"])]),
+                        col(
+                            0.29,
+                            vec![
+                                row(0.62, &["annunciators"]),
+                                row(0.2, &["landing"]),
+                                row(0.18, &["emergency"]),
+                            ],
+                        ),
+                    ],
+                ),
+                screen(
+                    "session",
+                    vec![col(
+                        1.0,
+                        vec![
+                            row(1.0, &["player", "location", "contract"]),
+                            row(1.0, &["session", "network", "scmon"]),
+                        ],
+                    )],
+                ),
+            ],
+            hidden: Vec::new(),
+        }
+    }
+}
+
+/// Where a dragged block goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    /// Trade places with this block.
+    Swap(String),
+    /// Into this block's row, before or after it.
+    Beside(String, bool),
+    /// A new row above or below this block's row.
+    Around(String, bool),
+    /// A new row at the bottom of a column (screen, column).
+    Column(usize, usize),
+    /// Somewhere on a screen: a new row in its column with the fewest rows.
+    Screen(usize),
+    /// Off every screen, into the tray.
+    Tray,
+}
+
+/// A change made in the layout editor.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Move(String, Target),
+    /// Column `c` of screen `s`: change its width share by `d` (taken from the next column).
+    ResizeColumn(usize, usize, f32),
+    /// Row `r` of column `c` of screen `s`: change its height share by `d` (from the next row).
+    ResizeRow(usize, usize, usize, f32),
+    AddColumn(usize),
+    /// Removes an empty column.
+    RemoveColumn(usize, usize),
+    /// A new screen of the user's, with three empty columns.
+    AddScreen(String),
+    /// Removes a screen of the user's; its blocks go to the tray.
+    RemoveScreen(usize),
+    Rename(usize, String),
+    Detach(usize, bool),
+}
+
+/// Where a block is: screen, column, row, position in the row.
+type Place = (usize, usize, usize, usize);
+
+impl Layout {
+    /// Drops unknown blocks and duplicates, puts blocks missing everywhere (new in this version)
+    /// where the default layout has them (or in the tray), gives every screen a column.
+    pub fn normalize(&mut self) {
+        // Built-in screens new in this version, when none of their blocks is placed yet.
+        for d in Layout::default().screens {
+            let placed = |b: &String| self.find(b).is_some() || self.hidden.contains(b);
+            if !self.screens.iter().any(|s| s.id == d.id) && !d.blocks().any(placed) {
+                self.screens.push(d);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for s in &mut self.screens {
+            for c in &mut s.columns {
+                for r in &mut c.rows {
+                    r.blocks.retain(|b| is_block(b) && seen.insert(b.clone()));
+                }
+                c.rows.retain(|r| !r.blocks.is_empty());
+                c.width = sane(c.width);
+                for r in &mut c.rows {
+                    r.height = sane(r.height);
+                }
+            }
+            if s.columns.is_empty() {
+                s.columns.push(col(1.0, Vec::new()));
+            }
+        }
+        self.hidden
+            .retain(|b| is_block(b) && seen.insert(b.clone()));
+        // Blocks new in this version: where the default layout has them when that screen and
+        // column still exist, else in the tray.
+        let default = Layout::default();
+        for (b, _) in BLOCKS {
+            if seen.insert(b.to_string()) {
+                let spot = default.find(b).and_then(|(si, ci, ri, _)| {
+                    let id = &default.screens[si].id;
+                    let s = self.screens.iter().position(|s| &s.id == id)?;
+                    (ci < self.screens[s].columns.len()).then_some((s, ci, ri))
+                });
+                match spot {
+                    Some((s, c, r)) => {
+                        let rows = &mut self.screens[s].columns[c].rows;
+                        let h =
+                            rows.iter().map(|r| r.height).sum::<f32>() / rows.len().max(1) as f32;
+                        rows.insert(r.min(rows.len()), row(h.max(0.1), &[*b]));
+                    }
+                    None => self.hidden.push(b.to_string()),
+                }
+            }
+        }
+        if self.screens.is_empty() {
+            *self = Layout::default();
+        }
+    }
+
+    pub fn find(&self, id: &str) -> Option<Place> {
+        for (si, s) in self.screens.iter().enumerate() {
+            for (ci, c) in s.columns.iter().enumerate() {
+                for (ri, r) in c.rows.iter().enumerate() {
+                    if let Some(pi) = r.blocks.iter().position(|b| b == id) {
+                        return Some((si, ci, ri, pi));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Takes a block off its screen (or out of the tray); an emptied row goes away.
+    fn take(&mut self, id: &str) {
+        if let Some((s, c, r, p)) = self.find(id) {
+            let rows = &mut self.screens[s].columns[c].rows;
+            rows[r].blocks.remove(p);
+            if rows[r].blocks.is_empty() {
+                rows.remove(r);
+            }
+        }
+        self.hidden.retain(|b| b != id);
+    }
+
+    fn new_row_height(rows: &[Row]) -> f32 {
+        if rows.is_empty() {
+            1.0
+        } else {
+            rows.iter().map(|r| r.height).sum::<f32>() / rows.len() as f32
+        }
+    }
+
+    /// Applies an editor change; returns whether anything changed.
+    pub fn apply(&mut self, op: Op) -> bool {
+        let before = self.clone();
+        match op {
+            Op::Move(id, target) => self.move_block(&id, target),
+            Op::ResizeColumn(s, c, d) => {
+                if let Some(cols) = self.screens.get_mut(s).map(|s| &mut s.columns)
+                    && c + 1 < cols.len()
+                {
+                    let total = cols[c].width + cols[c + 1].width;
+                    let min = total * 0.08;
+                    let w = (cols[c].width + d).clamp(min, total - min);
+                    cols[c].width = w;
+                    cols[c + 1].width = total - w;
+                }
+            }
+            Op::ResizeRow(s, c, r, d) => {
+                if let Some(rows) = self
+                    .screens
+                    .get_mut(s)
+                    .and_then(|s| s.columns.get_mut(c))
+                    .map(|c| &mut c.rows)
+                    && r + 1 < rows.len()
+                {
+                    let total = rows[r].height + rows[r + 1].height;
+                    let min = total * 0.08;
+                    let h = (rows[r].height + d).clamp(min, total - min);
+                    rows[r].height = h;
+                    rows[r + 1].height = total - h;
+                }
+            }
+            Op::AddColumn(s) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    let w = sc.columns.iter().map(|c| c.width).sum::<f32>()
+                        / sc.columns.len().max(1) as f32;
+                    sc.columns.push(col(sane(w), Vec::new()));
+                }
+            }
+            Op::RemoveColumn(s, c) => {
+                if let Some(sc) = self.screens.get_mut(s)
+                    && sc.columns.len() > 1
+                    && sc.columns.get(c).is_some_and(|c| c.rows.is_empty())
+                {
+                    sc.columns.remove(c);
+                }
+            }
+            Op::AddScreen(name) => {
+                let n = (1..)
+                    .find(|n| !self.screens.iter().any(|s| s.id == format!("screen-{n}")))
+                    .unwrap_or(1);
+                self.screens.push(Screen {
+                    id: format!("screen-{n}"),
+                    name,
+                    columns: vec![
+                        col(1.0, Vec::new()),
+                        col(1.0, Vec::new()),
+                        col(1.0, Vec::new()),
+                    ],
+                    ..Default::default()
+                });
+            }
+            Op::RemoveScreen(s) => {
+                if self.screens.get(s).is_some_and(|s| !s.is_builtin()) {
+                    let gone = self.screens.remove(s);
+                    self.hidden.extend(gone.blocks().cloned());
+                }
+            }
+            Op::Rename(s, name) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.name = name.trim().to_string();
+                }
+            }
+            Op::Detach(s, on) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.detached = on;
+                }
+            }
+        }
+        *self != before
+    }
+
+    fn move_block(&mut self, id: &str, target: Target) {
+        if !is_block(id) {
+            return;
+        }
+        match target {
+            Target::Swap(other) => {
+                if other == id {
+                    return;
+                }
+                match (self.find(id), self.find(&other)) {
+                    (Some(a), Some(b)) => {
+                        self.screens[a.0].columns[a.1].rows[a.2].blocks[a.3] = other.clone();
+                        self.screens[b.0].columns[b.1].rows[b.2].blocks[b.3] = id.to_string();
+                    }
+                    // From the tray: the other block goes to the tray.
+                    (None, Some(b)) => {
+                        self.hidden.retain(|h| h != id);
+                        self.screens[b.0].columns[b.1].rows[b.2].blocks[b.3] = id.to_string();
+                        self.hidden.push(other);
+                    }
+                    _ => {}
+                }
+            }
+            Target::Beside(other, after) => {
+                if other == id {
+                    return;
+                }
+                self.take(id);
+                if let Some((s, c, r, p)) = self.find(&other) {
+                    let at = if after { p + 1 } else { p };
+                    self.screens[s].columns[c].rows[r]
+                        .blocks
+                        .insert(at, id.to_string());
+                } else {
+                    self.hidden.push(id.to_string());
+                }
+            }
+            Target::Around(other, below) => {
+                if other == id {
+                    return;
+                }
+                self.take(id);
+                if let Some((s, c, r, _)) = self.find(&other) {
+                    let rows = &mut self.screens[s].columns[c].rows;
+                    let h = Self::new_row_height(rows);
+                    let at = if below { r + 1 } else { r };
+                    rows.insert(at, row(h, &[id]));
+                } else {
+                    self.hidden.push(id.to_string());
+                }
+            }
+            Target::Column(s, c) => {
+                if self
+                    .screens
+                    .get(s)
+                    .and_then(|sc| sc.columns.get(c))
+                    .is_none()
+                {
+                    return;
+                }
+                self.take(id);
+                let rows = &mut self.screens[s].columns[c].rows;
+                let h = Self::new_row_height(rows);
+                rows.push(row(h, &[id]));
+            }
+            Target::Screen(s) => {
+                let Some(c) = self.screens.get(s).and_then(|sc| {
+                    sc.columns
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, c)| c.rows.len())
+                        .map(|(i, _)| i)
+                }) else {
+                    return;
+                };
+                if self.find(id).is_some_and(|p| p.0 == s) {
+                    return; // already on that screen
+                }
+                self.move_block(id, Target::Column(s, c));
+            }
+            Target::Tray => {
+                self.take(id);
+                self.hidden.push(id.to_string());
+            }
+        }
+    }
+}
+
+fn sane(v: f32) -> f32 {
+    if v.is_finite() && v > 0.001 { v } else { 1.0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_blocks(l: &Layout) -> Vec<String> {
+        let mut v: Vec<String> = l.screens.iter().flat_map(|s| s.blocks().cloned()).collect();
+        v.extend(l.hidden.iter().cloned());
+        v.sort();
+        v
+    }
+
+    fn every_block_once(l: &Layout) {
+        let mut want: Vec<String> = BLOCKS.iter().map(|(b, _)| b.to_string()).collect();
+        want.sort();
+        assert_eq!(all_blocks(l), want);
+    }
+
+    #[test]
+    fn default_has_every_block_once() {
+        let mut l = Layout::default();
+        every_block_once(&l);
+        let before = l.clone();
+        l.normalize();
+        assert_eq!(l, before, "the default is already normal");
+    }
+
+    #[test]
+    fn normalize_repairs() {
+        let mut l = Layout::default();
+        l.screens[0].columns[0].rows[0]
+            .blocks
+            .push("nonsense".into());
+        l.screens[1].columns[0].rows[0].blocks.push("health".into()); // duplicate
+        l.take("journal"); // missing everywhere
+        l.hidden.clear();
+        l.normalize();
+        every_block_once(&l);
+        assert_eq!(
+            l.find("journal").unwrap().0,
+            0,
+            "back on its default screen"
+        );
+        assert_eq!(l.find("health").unwrap().0, 0, "the first copy stays");
+    }
+
+    #[test]
+    fn new_builtin_screen_added() {
+        // A layout saved before the SESSION screen existed.
+        let mut l = Layout::default();
+        l.screens.retain(|s| s.id != "session");
+        l.normalize();
+        let s = l.screens.iter().position(|s| s.id == "session").unwrap();
+        assert_eq!(l.find("network").unwrap().0, s);
+        // Not when one of its blocks was already placed (or hidden) by the user.
+        let mut l = Layout::default();
+        l.screens.retain(|s| s.id != "session");
+        l.hidden.push("network".into());
+        l.normalize();
+        assert!(!l.screens.iter().any(|s| s.id == "session"));
+        every_block_once(&l);
+    }
+
+    #[test]
+    fn new_block_goes_to_its_default_place() {
+        // A layout saved before the power pips existed: they join the SHIP screen's first column.
+        let mut l = Layout::default();
+        l.take("power-pips");
+        l.hidden.clear();
+        l.normalize();
+        let ship = l.screens.iter().position(|s| s.id == "ship").unwrap();
+        let (s, c, _, _) = l.find("power-pips").unwrap();
+        assert_eq!((s, c), (ship, 0));
+        every_block_once(&l);
+        // The tray when that screen is gone.
+        let mut l = Layout::default();
+        l.take("power-pips");
+        l.screens.retain(|s| s.id != "ship");
+        l.hidden = vec!["power".into(), "fuel".into(), "mfd".into()];
+        l.hidden
+            .extend(["annunciators", "landing", "emergency"].map(String::from));
+        l.normalize();
+        assert!(l.hidden.contains(&"power-pips".to_string()));
+    }
+
+    #[test]
+    fn swap_across_screens() {
+        let mut l = Layout::default();
+        let a = l.find("health").unwrap();
+        let b = l.find("mfd").unwrap();
+        assert!(l.apply(Op::Move("health".into(), Target::Swap("mfd".into()))));
+        assert_eq!(l.find("mfd").unwrap(), a);
+        assert_eq!(l.find("health").unwrap(), b);
+        every_block_once(&l);
+    }
+
+    #[test]
+    fn beside_and_around() {
+        let mut l = Layout::default();
+        l.apply(Op::Move(
+            "journal".into(),
+            Target::Beside("vehicle".into(), true),
+        ));
+        let (s, c, r, p) = l.find("journal").unwrap();
+        assert_eq!(l.screens[s].id, "flight");
+        assert_eq!(l.screens[s].columns[c].rows[r].blocks[p - 1], "vehicle");
+        // The conditions column lost a row.
+        assert_eq!(l.screens[0].columns[0].rows.len(), 1);
+
+        l.apply(Op::Move(
+            "pulse".into(),
+            Target::Around("mfd".into(), false),
+        ));
+        let (s, c, r, _) = l.find("pulse").unwrap();
+        assert_eq!(l.screens[s].id, "ship");
+        assert_eq!(r, 0);
+        assert_eq!(l.screens[s].columns[c].rows[1].blocks, vec!["mfd"]);
+        every_block_once(&l);
+    }
+
+    #[test]
+    fn tray_and_back() {
+        let mut l = Layout::default();
+        l.apply(Op::Move("radiation".into(), Target::Tray));
+        assert!(l.find("radiation").is_none());
+        assert!(l.hidden.contains(&"radiation".to_string()));
+        // From the tray onto a block: they trade places.
+        l.apply(Op::Move("radiation".into(), Target::Swap("post".into())));
+        assert!(l.find("radiation").is_some());
+        assert!(l.hidden.contains(&"post".to_string()));
+        every_block_once(&l);
+    }
+
+    #[test]
+    fn screens_and_columns() {
+        let mut l = Layout::default();
+        l.apply(Op::AddScreen("Mine".into()));
+        let s = l.screens.len() - 1;
+        assert_eq!(l.screens[s].id, "screen-1");
+        assert_eq!(l.screens[s].columns.len(), 3);
+        l.apply(Op::Move("mfd".into(), Target::Screen(s)));
+        assert_eq!(l.find("mfd").unwrap().0, s);
+        // An empty column goes; one with blocks stays.
+        let c = l.find("mfd").unwrap().1;
+        let empty = (0..3).find(|i| *i != c).unwrap();
+        assert!(l.apply(Op::RemoveColumn(s, empty)));
+        assert!(!l.apply(Op::RemoveColumn(s, l.find("mfd").unwrap().1)));
+        // Removing the screen sends its blocks to the tray; built-in screens stay.
+        assert!(l.apply(Op::RemoveScreen(s)));
+        assert!(l.hidden.contains(&"mfd".to_string()));
+        assert!(!l.apply(Op::RemoveScreen(0)));
+        every_block_once(&l);
+    }
+
+    #[test]
+    fn resize_keeps_totals() {
+        let mut l = Layout::default();
+        let total: f32 = l.screens[1].columns.iter().map(|c| c.width).sum();
+        l.apply(Op::ResizeColumn(1, 0, 0.1));
+        l.apply(Op::ResizeColumn(1, 1, -5.0)); // clamped
+        let after: f32 = l.screens[1].columns.iter().map(|c| c.width).sum();
+        assert!((total - after).abs() < 1e-5);
+        assert!(l.screens[1].columns.iter().all(|c| c.width > 0.0));
+    }
+
+    #[test]
+    fn saves_and_loads() {
+        #[derive(Serialize, Deserialize)]
+        struct Wrap {
+            layout: Layout,
+        }
+        let mut l = Layout::default();
+        l.apply(Op::AddScreen("Mine".into()));
+        l.apply(Op::Detach(1, true));
+        let text = toml::to_string_pretty(&Wrap { layout: l.clone() }).unwrap();
+        let back: Wrap = toml::from_str(&text).unwrap();
+        assert_eq!(back.layout, l);
+    }
+}

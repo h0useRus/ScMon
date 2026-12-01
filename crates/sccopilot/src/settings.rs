@@ -17,8 +17,10 @@ pub struct Settings {
     /// UI zoom (1.0 = 100 %).
     pub zoom: f32,
     pub window: Option<[f32; 4]>,
-    /// The last page shown.
+    /// The last screen shown (its id).
     pub page: String,
+    /// The screens and their blocks.
+    pub layout: crate::layout::Layout,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             zoom: 1.0,
             window: None,
             page: "character".into(),
+            layout: crate::layout::Layout::default(),
         }
     }
 }

@@ -1,5 +1,6 @@
-//! The dashboard window: top bar (pages, client channel, link status, clock, full screen,
-//! settings) and the pages, all fed by one SSE stream from ScMon.
+//! The dashboard window: top bar (screen tabs, client channel, link status, clock, full screen,
+//! layout editor, own window, settings) and the screen, all fed by one SSE stream from ScMon.
+//! The user lays out the screens (layout.rs, screens.rs).
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -12,6 +13,8 @@ use scmon_client::{Client, Live};
 use scmon_model::*;
 use serde_json::Value;
 
+use crate::layout::{Op, Target};
+use crate::screens::Dragged;
 use crate::settings::{self, Settings};
 
 /// Every resource the pages read.
@@ -45,33 +48,6 @@ const RESOURCES: &[&str] = &[
     "vehicle/countermeasures",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Page {
-    Character,
-    Flight,
-    Ship,
-    Session,
-}
-
-impl Page {
-    fn key(self) -> &'static str {
-        match self {
-            Page::Character => "character",
-            Page::Flight => "flight",
-            Page::Ship => "ship",
-            Page::Session => "session",
-        }
-    }
-    fn from_key(k: &str) -> Self {
-        match k {
-            "flight" => Page::Flight,
-            "ship" => Page::Ship,
-            "session" => Page::Session,
-            _ => Page::Character,
-        }
-    }
-}
-
 /// Centre of the MFD.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MfdPage {
@@ -79,6 +55,18 @@ pub enum MfdPage {
     Pwr,
     Ship,
     Wpn,
+}
+
+impl MfdPage {
+    /// The bezel label, also in the card title.
+    pub fn label(self) -> &'static str {
+        match self {
+            MfdPage::Flt => "FLT",
+            MfdPage::Pwr => "PWR",
+            MfdPage::Ship => "SHIP",
+            MfdPage::Wpn => "WPN",
+        }
+    }
 }
 
 /// Sends changes to ScMon off the UI thread and collects the answers.
@@ -130,14 +118,25 @@ pub struct CoPilot {
     pub client: Client,
     pub live: Live,
     pub cmd: Commander,
-    pub page: Page,
+    /// The screen shown in the main window (index in the layout).
+    pub screen: usize,
+    /// The layout editor is on.
+    pub editing: bool,
+    /// A screen being renamed and the text so far.
+    rename: Option<(String, String)>,
+    /// MFD pages of the SHIP and FLIGHT pages.
     pub mfd: MfdPage,
+    pub flight_mfd: MfdPage,
     /// Journal entries removed by the user (event seq), and everything up to a "clear".
-    pub dismissed: HashSet<u64>,
-    pub cleared_up_to: u64,
+    /// Journal entries closed by the user: (seq, time), as seq starts over with ScMon.
+    pub dismissed: HashSet<(u64, i64)>,
+    /// "Clear": events up to this time are hidden.
+    pub cleared_at_ms: i64,
     /// Ship actions from the game catalog (5.x), for LANDING / DOCKING.
     pub ship_actions: Option<Vec<GameAction>>,
     actions_asked: Option<Instant>,
+    /// The catalog request in flight (it may take seconds: never on the UI thread).
+    actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
     toast: Option<(String, Color32, Instant)>,
     show_settings: bool,
     draft: Settings,
@@ -161,8 +160,18 @@ impl CoPilot {
         let ctx = cc.egui_ctx.clone();
         let live = Live::start(&client, RESOURCES, 10.0, move || ctx.request_repaint());
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
+        let mut settings = settings;
+        settings.layout.normalize();
+        let screen = settings
+            .layout
+            .screens
+            .iter()
+            .position(|s| s.id == settings.page)
+            .unwrap_or(0);
         Self {
-            page: Page::from_key(&settings.page),
+            screen,
+            editing: false,
+            rename: None,
             draft: settings.clone(),
             settings,
             i18n,
@@ -170,10 +179,12 @@ impl CoPilot {
             live,
             cmd,
             mfd: MfdPage::Ship,
+            flight_mfd: MfdPage::Flt,
             dismissed: HashSet::new(),
-            cleared_up_to: 0,
+            cleared_at_ms: 0,
             ship_actions: None,
             actions_asked: None,
+            actions_rx: None,
             toast: None,
             show_settings: false,
             fullscreen: false,
@@ -183,6 +194,11 @@ impl CoPilot {
 
     pub fn tr(&self, key: &str) -> String {
         self.i18n.tr(key)
+    }
+
+    /// A whole number grouped the way the UI language writes it.
+    pub fn num(&self, n: i64) -> String {
+        crate::character::group(n, self.i18n.language())
     }
 
     pub fn writable(&self) -> bool {
@@ -195,6 +211,7 @@ impl CoPilot {
         self.live = Live::start(&self.client, RESOURCES, 10.0, move || c.request_repaint());
         self.cmd = Commander::new(self.client.clone(), ctx.clone());
         self.ship_actions = None;
+        self.actions_rx = None;
     }
 
     fn poll(&mut self) {
@@ -226,15 +243,37 @@ impl CoPilot {
             };
             self.toast = Some((text, color, Instant::now()));
         }
-        // The ship action catalog, once per connection while the client takes actions.
+        // The ship action catalog, once per connection while the client takes actions; an
+        // empty list (before the character spawned) is asked again.
+        if let Some(rx) = &self.actions_rx {
+            match rx.try_recv() {
+                Ok(list) => {
+                    self.ship_actions = list;
+                    self.actions_rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.actions_rx = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if self.ship_actions.is_none()
+            && self.actions_rx.is_none()
             && self.writable()
             && self
                 .actions_asked
                 .is_none_or(|t| t.elapsed() > Duration::from_secs(10))
         {
             self.actions_asked = Some(Instant::now());
-            self.ship_actions = self.client.actions("vehicle/actions").ok();
+            let (tx, rx) = mpsc::channel();
+            let (client, ctx) = (self.client.clone(), self.cmd.ctx.clone());
+            std::thread::spawn(move || {
+                let list = client
+                    .actions("vehicle/actions")
+                    .ok()
+                    .filter(|l| !l.is_empty());
+                let _ = tx.send(list);
+                ctx.request_repaint();
+            });
+            self.actions_rx = Some(rx);
         }
     }
 
@@ -243,21 +282,7 @@ impl CoPilot {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            for (page, glyph, key) in [
-                (Page::Character, icon::USER, "page-character"),
-                (Page::Flight, icon::AIRPLANE_TILT, "page-flight"),
-                (Page::Ship, icon::ROCKET, "page-ship"),
-                (Page::Session, icon::LIST_BULLETS, "page-session"),
-            ] {
-                if self
-                    .tab(ui, self.page == page, glyph, &self.tr(key))
-                    .clicked()
-                {
-                    self.page = page;
-                    self.settings.page = page.key().into();
-                    settings::save(&self.settings);
-                }
-            }
+            self.screen_tabs(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self
                     .square(ui, icon::GEAR_SIX, &self.tr("settings"))
@@ -265,6 +290,24 @@ impl CoPilot {
                 {
                     self.draft = self.settings.clone();
                     self.show_settings = true;
+                }
+                if self
+                    .square(ui, icon::ARROW_SQUARE_OUT, &self.tr("screen-detach"))
+                    .clicked()
+                    && let Some(si) = self.shown_screen()
+                {
+                    self.apply_ops(vec![Op::Detach(si, true)]);
+                }
+                let edit_glyph = if self.editing {
+                    icon::CHECK
+                } else {
+                    icon::PENCIL_SIMPLE
+                };
+                if self
+                    .square(ui, edit_glyph, &self.tr("edit-layout"))
+                    .clicked()
+                {
+                    self.editing = !self.editing;
                 }
                 let fs_glyph = if self.fullscreen {
                     icon::CORNERS_IN
@@ -288,6 +331,129 @@ impl CoPilot {
                 self.channel_switch(ui);
             });
         });
+    }
+
+    /// The screen the main window shows: the chosen one, or the first not in its own window.
+    pub fn shown_screen(&self) -> Option<usize> {
+        let screens = &self.settings.layout.screens;
+        if screens.get(self.screen).is_some_and(|s| !s.detached) {
+            return Some(self.screen);
+        }
+        screens.iter().position(|s| !s.detached)
+    }
+
+    fn select_screen(&mut self, si: usize) {
+        if self.screen != si {
+            self.screen = si;
+            self.settings.page = self.settings.layout.screens[si].id.clone();
+            settings::save(&self.settings);
+        }
+    }
+
+    /// One tab per screen. A click shows it (or brings its window forward); dropping a dragged
+    /// block on a tab moves the block to that screen; right click: window, rename, delete.
+    fn screen_tabs(&mut self, ui: &mut egui::Ui) {
+        let mut ops = Vec::new();
+        let shown = self.shown_screen();
+        for si in 0..self.settings.layout.screens.len() {
+            let s = &self.settings.layout.screens[si];
+            let glyph = match s.id.as_str() {
+                "character" => icon::USER,
+                "flight" => icon::AIRPLANE_TILT,
+                "ship" => icon::ROCKET,
+                "session" => icon::LIST_BULLETS,
+                _ => icon::SQUARES_FOUR,
+            };
+            let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
+            let mut caption = self.screen_name(si);
+            if detached {
+                caption = format!("{caption}  {}", icon::ARROW_SQUARE_OUT);
+            }
+            let resp = self.tab(ui, shown == Some(si), glyph, &caption);
+            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &sid));
+            if resp.clicked() {
+                if detached {
+                    ui.ctx()
+                        .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+                } else {
+                    self.select_screen(si);
+                }
+            }
+            if resp.dnd_hover_payload::<Dragged>().is_some() {
+                ui.painter().rect_stroke(
+                    resp.rect.expand(2.0),
+                    4.0,
+                    Stroke::new(2.0, GLOW),
+                    StrokeKind::Outside,
+                );
+                if !detached {
+                    self.select_screen(si);
+                }
+            }
+            if let Some(d) = resp.dnd_release_payload::<Dragged>() {
+                ops.push(Op::Move(d.0.clone(), Target::Screen(si)));
+            }
+            resp.context_menu(|ui| {
+                let (glyph, key) = if detached {
+                    (icon::ARROW_SQUARE_IN, "screen-dock")
+                } else {
+                    (icon::ARROW_SQUARE_OUT, "screen-detach")
+                };
+                if ui.button(format!("{glyph}  {}", self.tr(key))).clicked() {
+                    ops.push(Op::Detach(si, !detached));
+                    ui.close();
+                }
+                ui.separator();
+                ui.label(
+                    RichText::new(self.tr("screen-rename"))
+                        .color(MUTED)
+                        .size(11.0),
+                );
+                // Keyed by the screen id: indices shift when a screen goes away.
+                if self.rename.as_ref().is_none_or(|(id, _)| *id != sid) {
+                    self.rename = Some((sid.clone(), self.screen_name(si)));
+                }
+                let mut commit = None;
+                if let Some((_, text)) = &mut self.rename {
+                    let r = ui.add(sc_ui::text_field(text).desired_width(180.0));
+                    if r.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        commit = Some(text.clone());
+                    }
+                }
+                if let Some(text) = commit {
+                    ops.push(Op::Rename(si, text));
+                    // Taken again from the (new) name the next time the menu opens.
+                    self.rename = None;
+                }
+                if !builtin {
+                    ui.separator();
+                    if ui
+                        .button(format!("{}  {}", icon::TRASH, self.tr("screen-delete")))
+                        .clicked()
+                    {
+                        ops.push(Op::RemoveScreen(si));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        // Renaming a built-in screen to its own name keeps it translated.
+        for op in &mut ops {
+            if let Op::Rename(si, name) = op
+                && let Some(k) = self
+                    .settings
+                    .layout
+                    .screens
+                    .get(*si)
+                    .and_then(|s| s.builtin_key())
+                && *name == self.tr(k)
+            {
+                name.clear();
+            }
+        }
+        if !ops.is_empty() {
+            self.apply_ops(ops);
+        }
     }
 
     fn tab(&self, ui: &mut egui::Ui, selected: bool, glyph: &str, caption: &str) -> egui::Response {
@@ -520,6 +686,8 @@ impl CoPilot {
             let reconnect =
                 self.draft.url != self.settings.url || self.draft.token != self.settings.token;
             let lang_changed = self.draft.language != self.settings.language;
+            self.draft.layout = self.settings.layout.clone();
+            self.draft.page = self.settings.page.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
             ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
@@ -543,6 +711,33 @@ impl CoPilot {
             }
             self.show_settings = false;
         }
+    }
+
+    /// Shown when every screen is in its own window.
+    fn all_detached(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.3);
+            ui.label(RichText::new(icon::BROWSERS).size(56.0).color(MUTED));
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(self.tr("screens-all-detached"))
+                    .size(20.0)
+                    .color(TEXT),
+            );
+            ui.add_space(12.0);
+            if ui
+                .button(format!(
+                    "{}  {}",
+                    icon::ARROW_SQUARE_IN,
+                    self.tr("screens-dock-all")
+                ))
+                .clicked()
+            {
+                for si in 0..self.settings.layout.screens.len() {
+                    ops.push(Op::Detach(si, false));
+                }
+            }
+        });
     }
 
     /// Shown while ScMon does not answer.
@@ -655,68 +850,32 @@ impl eframe::App for CoPilot {
         egui::Panel::bottom("bottom")
             .frame(bar)
             .show(root, |ui| self.bottom_bar(ui));
+        let mut ops = Vec::new();
+        if self.editing {
+            let tray = egui::Frame::new()
+                .fill(sc_ui::BG)
+                .inner_margin(egui::Margin::symmetric(10, 6));
+            egui::Panel::bottom("tray")
+                .frame(tray)
+                .show(root, |ui| self.tray(ui, &mut ops));
+        }
         let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(10);
+        let offline = !self.live.connected && self.live.values.is_empty();
         egui::CentralPanel::default().frame(page).show(root, |ui| {
-            if !self.live.connected && self.live.values.is_empty() {
+            if offline {
                 self.no_scmon(ui);
                 return;
             }
-            match self.page {
-                Page::Character => self.character_page(ui),
-                Page::Flight => self.flight_page(ui),
-                Page::Ship => self.ship_page(ui),
-                Page::Session => self.session_page(ui),
+            match self.shown_screen() {
+                Some(si) => self.screen_ui(ui, si, &mut ops),
+                None => self.all_detached(ui, &mut ops),
             }
         });
-        self.settings_window(&ctx);
-    }
-}
-
-/// Lays out `n` columns with the given width fractions and a gap; calls `f(i, ui)` in each.
-pub fn columns(
-    ui: &mut egui::Ui,
-    fractions: &[f32],
-    gap: f32,
-    mut f: impl FnMut(usize, &mut egui::Ui),
-) {
-    let h = ui.available_height();
-    let total = ui.available_width() - gap * (fractions.len() as f32 - 1.0);
-    let sum: f32 = fractions.iter().sum();
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (i, fr) in fractions.iter().enumerate() {
-            let w = total * fr / sum;
-            ui.allocate_ui_with_layout(
-                vec2(w, h),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.set_width(w);
-                    ui.set_max_height(h);
-                    f(i, ui);
-                },
-            );
+        self.apply_ops(ops);
+        if !offline {
+            self.detached_windows(&ctx);
         }
-    });
-}
-
-/// Splits the height into rows with the given fractions.
-pub fn rows(
-    ui: &mut egui::Ui,
-    fractions: &[f32],
-    gap: f32,
-    mut f: impl FnMut(usize, &mut egui::Ui),
-) {
-    let w = ui.available_width();
-    let total = ui.available_height() - gap * (fractions.len() as f32 - 1.0);
-    let sum: f32 = fractions.iter().sum();
-    ui.spacing_mut().item_spacing.y = gap;
-    for (i, fr) in fractions.iter().enumerate() {
-        let h = total * fr / sum;
-        ui.allocate_ui_with_layout(vec2(w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_min_size(vec2(w, h));
-            ui.set_max_height(h);
-            f(i, ui);
-        });
+        self.settings_window(&ctx);
     }
 }
 

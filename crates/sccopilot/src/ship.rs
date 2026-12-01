@@ -1,6 +1,6 @@
-//! SHIP: the MFD layout. POWER on the left (switches, status, fuel), the MFD in the middle
-//! (bezel buttons, ship views with shield faces, FLT/PWR/WPN pages), ANNUNCIATORS on the
-//! right (caution/warning, advisory, countermeasures), LANDING/DOCKING and EMERGENCY.
+//! SHIP blocks: POWER (switches, status), FUEL, the MFD (bezel buttons, ship views with shield
+//! faces, FLT/PWR/WPN pages), ANNUNCIATORS (caution/warning, advisory, countermeasures),
+//! LANDING/DOCKING and EMERGENCY.
 
 use std::time::{Duration, Instant};
 
@@ -9,14 +9,15 @@ use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK, TEXT, WARN, level_color
 use scmon_model::*;
 use serde_json::json;
 
-use crate::app::{CoPilot, MfdPage, cell_card, columns, rows};
+use crate::app::{CoPilot, MfdPage, cell_card};
 use crate::widgets::{self as w, Lamp};
 
 /// What a click asked for, handled after drawing.
-enum Do {
+pub(crate) enum Do {
     Patch(&'static str, &'static str, serde_json::Value),
     Post(&'static str, String, serde_json::Value),
-    Page(MfdPage),
+    /// A page key of the flight MFD (`true`) or of the ship MFD.
+    Page(bool, MfdPage),
 }
 
 fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
@@ -35,30 +36,19 @@ type Bezel = (Pos2, Pos2, Align2, &'static str, bool, Option<Do>);
 const HOLD: Duration = Duration::from_millis(1500);
 
 impl CoPilot {
-    pub fn ship_page(&mut self, ui: &mut egui::Ui) {
-        let mut todo: Vec<Do> = Vec::new();
-        columns(ui, &[0.24, 0.47, 0.29], 8.0, |col, ui| match col {
-            0 => rows(ui, &[0.8, 0.2], 8.0, |r, ui| match r {
-                0 => self.power_panel(ui, &mut todo),
-                _ => self.fuel_panel(ui),
-            }),
-            1 => self.mfd(ui, &mut todo),
-            _ => rows(ui, &[0.62, 0.2, 0.18], 8.0, |r, ui| match r {
-                0 => self.annunciators(ui, &mut todo),
-                1 => self.landing(ui, &mut todo),
-                _ => self.emergency(ui, &mut todo),
-            }),
-        });
+    /// Runs what the clicks asked for, after drawing.
+    pub(crate) fn apply(&mut self, todo: Vec<Do>) {
         for d in todo {
             match d {
                 Do::Patch(label, res, body) => self.cmd.patch(label, res, body),
                 Do::Post(label, path, body) => self.cmd.post(label, path, body),
-                Do::Page(p) => self.mfd = p,
+                Do::Page(true, p) => self.flight_mfd = p,
+                Do::Page(false, p) => self.mfd = p,
             }
         }
     }
 
-    fn readonly_tip(&self) -> String {
+    pub(crate) fn readonly_tip(&self) -> String {
         if self.writable() {
             String::new()
         } else {
@@ -66,7 +56,7 @@ impl CoPilot {
         }
     }
 
-    fn power_panel(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    pub(crate) fn power_panel(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         let power = self.live.data::<Power>("vehicle/power");
         let vehicle = self.live.data::<Vehicle>("vehicle");
         let writable = self.writable();
@@ -197,7 +187,7 @@ impl CoPilot {
         });
     }
 
-    fn fuel_panel(&self, ui: &mut egui::Ui) {
+    pub(crate) fn fuel_panel(&self, ui: &mut egui::Ui) {
         let fuel = self.live.data::<Fuel>("vehicle/fuel");
         cell_card(ui, "FUEL", ACCENT, |ui| {
             let h2 = fuel.map(|f| f.hydrogen_ratio);
@@ -207,28 +197,45 @@ impl CoPilot {
         });
     }
 
-    fn mfd(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    /// An MFD (bezel, buttons, screen): the ship one or the flight one (`flight`), each with its
+    /// own page.
+    pub(crate) fn mfd(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>, flight: bool) {
+        let page = if flight { self.flight_mfd } else { self.mfd };
         let writable = self.writable();
         let lights = self.live.data::<Lights>("vehicle/lights");
         let gear = self.live.data::<LandingGear>("vehicle/landing-gear");
         let hud = self.live.data::<Hud>("vehicle/hud");
         let doors = self.live.data::<Doors>("vehicle/doors");
         let shields = self.live.data::<Shields>("vehicle/shields");
-        let page = self.mfd;
-        cell_card(ui, "MFD · SHIP", ACCENT, |ui| {
+        cell_card(ui, &format!("MFD · {}", page.label()), ACCENT, |ui| {
             let rect = ui.available_rect_before_wrap();
             ui.allocate_rect(rect, egui::Sense::hover());
             let p = ui.painter().clone();
-            p.rect_filled(rect, 14.0, Color32::from_rgb(0x12, 0x19, 0x21));
+            // Everything scales with the block (1.0 at about 620 x 640 px); below a minimum the
+            // bezel would not fit at all.
+            let k = (rect.width() / 620.0)
+                .min(rect.height() / 640.0)
+                .clamp(0.35, 1.8);
+            if rect.width() < 150.0 || rect.height() < 150.0 {
+                p.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{}  {}", sc_ui::icon::ARROWS_OUT, self.tr("mfd-too-small")),
+                    FontId::proportional(13.0),
+                    MUTED,
+                );
+                return;
+            }
+            p.rect_filled(rect, 14.0 * k, Color32::from_rgb(0x12, 0x19, 0x21));
             p.rect_stroke(
                 rect,
                 14.0,
                 Stroke::new(1.5, Color32::from_rgb(0x2a, 0x34, 0x3e)),
                 StrokeKind::Inside,
             );
-            let screen = rect.shrink2(vec2(64.0, 62.0));
-            p.rect_filled(screen, 18.0, BG_DEEP);
-            p.rect_stroke(screen, 18.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            let screen = rect.shrink2(vec2(64.0, 62.0) * k);
+            p.rect_filled(screen, 18.0 * k, BG_DEEP);
+            p.rect_stroke(screen, 18.0 * k, Stroke::new(1.0, LINE), StrokeKind::Inside);
 
             let xs =
                 |n: usize, i: usize| screen.left() + screen.width() * (i as f32 + 0.5) / n as f32;
@@ -262,8 +269,8 @@ impl CoPilot {
             for (i, (label, active, act)) in top.into_iter().enumerate() {
                 let bx = xs(5, i);
                 buttons.push((
-                    pos2(bx, rect.top() + 30.0),
-                    pos2(bx, screen.top() + 16.0),
+                    pos2(bx, rect.top() + 30.0 * k),
+                    pos2(bx, screen.top() + 16.0 * k),
                     Align2::CENTER_CENTER,
                     label,
                     active,
@@ -300,8 +307,8 @@ impl CoPilot {
             for (i, (label, active, act)) in left.into_iter().enumerate() {
                 let by = ys(5, i);
                 buttons.push((
-                    pos2(rect.left() + 32.0, by),
-                    pos2(screen.left() + 12.0, by),
+                    pos2(rect.left() + 32.0 * k, by),
+                    pos2(screen.left() + 12.0 * k, by),
                     Align2::LEFT_CENTER,
                     label,
                     active,
@@ -348,8 +355,8 @@ impl CoPilot {
             for (i, (label, active, act)) in right.into_iter().enumerate() {
                 let by = ys(5, i);
                 buttons.push((
-                    pos2(rect.right() - 32.0, by),
-                    pos2(screen.right() - 12.0, by),
+                    pos2(rect.right() - 32.0 * k, by),
+                    pos2(screen.right() - 12.0 * k, by),
                     Align2::RIGHT_CENTER,
                     label,
                     active,
@@ -366,18 +373,18 @@ impl CoPilot {
             for (i, (label, pg)) in pages.into_iter().enumerate() {
                 let bx = xs(5, i);
                 buttons.push((
-                    pos2(bx, rect.bottom() - 30.0),
-                    pos2(bx, screen.bottom() - 16.0),
+                    pos2(bx, rect.bottom() - 30.0 * k),
+                    pos2(bx, screen.bottom() - 16.0 * k),
                     Align2::CENTER_CENTER,
                     label,
                     pg == Some(page),
-                    pg.map(Do::Page),
+                    pg.map(|p| Do::Page(flight, p)),
                 ));
             }
             for (bpos, lpos, align, label, active, act) in buttons {
-                let is_page = matches!(act, Some(Do::Page(_)));
+                let is_page = matches!(act, Some(Do::Page(..)));
                 let enabled = act.is_some() && (is_page || writable);
-                let resp = w::mfd_button(ui, bpos, enabled);
+                let resp = w::mfd_button(ui, bpos, 40.0 * k, enabled);
                 if !label.is_empty() {
                     let color = if active {
                         OK
@@ -386,10 +393,16 @@ impl CoPilot {
                     } else {
                         MUTED.gamma_multiply(0.5)
                     };
-                    let r = p.text(lpos, align, label, FontId::proportional(13.0), color);
+                    let r = p.text(
+                        lpos,
+                        align,
+                        label,
+                        FontId::proportional((13.0 * k).max(8.0)),
+                        color,
+                    );
                     if is_page && active {
                         p.rect_stroke(
-                            r.expand2(vec2(5.0, 3.0)),
+                            r.expand2(vec2(5.0, 3.0) * k),
                             1.0,
                             Stroke::new(1.0, GLOW),
                             StrokeKind::Outside,
@@ -409,7 +422,7 @@ impl CoPilot {
             }
 
             // The screen's content.
-            let inner = screen.shrink2(vec2(70.0, 34.0));
+            let inner = screen.shrink2(vec2(70.0, 34.0) * k);
             match page {
                 MfdPage::Ship => {
                     let faces = shields
@@ -435,72 +448,35 @@ impl CoPilot {
                 MfdPage::Wpn => self.mfd_weapons(ui, inner),
             }
             p.text(
-                rect.left_top() + vec2(18.0, 18.0),
+                rect.left_top() + vec2(18.0, 18.0) * k,
                 Align2::LEFT_CENTER,
                 "BIT",
-                FontId::proportional(10.0),
+                FontId::proportional((10.0 * k).max(7.0)),
                 MUTED,
             );
             p.text(
-                rect.right_top() + vec2(-18.0, 18.0),
+                rect.right_top() + vec2(-18.0, 18.0) * k,
                 Align2::RIGHT_CENTER,
                 if writable { "ON" } else { "RO" },
-                FontId::proportional(10.0),
+                FontId::proportional((10.0 * k).max(7.0)),
                 if writable { OK } else { WARN },
             );
         });
     }
 
+    /// FLT page: the primary flight display (or the drive display of a ground vehicle).
     fn mfd_flight(&self, ui: &mut egui::Ui, r: Rect) {
         let f = self.live.data::<Flight>("vehicle/flight");
-        let mm = self.live.data::<MasterMode>("vehicle/master-mode");
-        ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
-            let rows = [
-                ("SPD", f.as_ref().map(|f| format!("{:.0} m/s", f.speed_mps))),
-                (
-                    "ALT",
-                    f.as_ref()
-                        .and_then(|f| f.altitude_m)
-                        .map(|a| format!("{a:.0} m")),
-                ),
-                (
-                    "R-ALT",
-                    f.as_ref()
-                        .and_then(|f| f.radar_altitude_m)
-                        .map(|a| format!("{a:.0} m")),
-                ),
-                (
-                    "VSI",
-                    f.as_ref()
-                        .map(|f| format!("{:+.1} m/s", f.vertical_speed_mps)),
-                ),
-                (
-                    "HDG",
-                    f.as_ref()
-                        .map(|f| format!("{:03.0}°", f.heading_deg.rem_euclid(360.0))),
-                ),
-                (
-                    "G",
-                    f.as_ref().and_then(|f| f.g_load).map(|g| format!("{g:.1}")),
-                ),
-                ("MODE", mm.map(|m| format!("{:?}", m.mode).to_uppercase())),
-            ];
-            egui::Grid::new("mfd-flt")
-                .num_columns(2)
-                .spacing([30.0, 8.0])
-                .show(ui, |ui| {
-                    for (k, v) in rows {
-                        ui.label(RichText::new(k).color(MUTED).size(14.0));
-                        ui.label(
-                            RichText::new(v.unwrap_or_else(|| "—".into()))
-                                .color(GLOW)
-                                .size(18.0)
-                                .monospace(),
-                        );
-                        ui.end_row();
-                    }
-                });
-        });
+        let assists = self.live.data::<Assists>("vehicle/flight/assists");
+        let veh = self.live.data::<Vehicle>("vehicle");
+        let data = crate::pfd::PfdData {
+            flight: f.as_ref(),
+            assists: assists.as_ref(),
+            landed: veh.as_ref().and_then(|v| v.is_landed),
+            kind: veh.as_ref().map_or(VehicleKind::Unknown, |v| v.kind),
+        };
+        let t = ui.input(|i| i.time);
+        crate::pfd::pfd(ui, r, &data, t);
     }
 
     fn mfd_power(&self, ui: &mut egui::Ui, r: Rect) {
@@ -581,7 +557,7 @@ impl CoPilot {
         });
     }
 
-    fn annunciators(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    pub(crate) fn annunciators(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         let warn = self.live.data::<Warnings>("vehicle/warnings");
         let fuel = self.live.data::<Fuel>("vehicle/fuel");
         let boost = self.live.data::<Boost>("vehicle/flight/boost");
@@ -809,7 +785,7 @@ impl CoPilot {
         });
     }
 
-    fn landing(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    pub(crate) fn landing(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         let writable = self.writable();
         let actions: Vec<GameAction> = self
             .ship_actions
@@ -885,7 +861,7 @@ impl CoPilot {
         });
     }
 
-    fn emergency(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    pub(crate) fn emergency(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         let writable = self.writable();
         let mut fire: Option<&'static str> = None;
         let mut down_ids: Vec<&'static str> = Vec::new();
