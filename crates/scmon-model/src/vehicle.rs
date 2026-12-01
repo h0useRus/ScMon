@@ -158,6 +158,30 @@ pub struct Power {
     pub sensors: bool,
     pub shield_generators: bool,
     pub shield_emitters: bool,
+    /// Pips per system, as the game's power screen; `null` while the game does not report them
+    /// (no build sends them yet: the telemetry has only on/off per system).
+    pub pips: Option<PowerPips>,
+}
+
+/// Power pips of one system: given to it, and the most it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Pips {
+    pub used: u32,
+    pub capacity: u32,
+}
+
+/// Pips of the systems on the game's power screen; `null` for a system the ship lacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PowerPips {
+    pub weapons: Option<Pips>,
+    pub thrusters: Option<Pips>,
+    pub shields: Option<Pips>,
+    pub quantum_drive: Option<Pips>,
+    pub radar: Option<Pips>,
+    pub life_support: Option<Pips>,
+    pub coolers: Option<Pips>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
