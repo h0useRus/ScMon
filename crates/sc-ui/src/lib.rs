@@ -27,6 +27,10 @@ pub const WARN: Color32 = Color32::from_rgb(0xf2, 0xa9, 0x3b);
 /// Warning / emergency.
 pub const BAD: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
 pub const GRAY: Color32 = Color32::from_rgb(0x6b, 0x77, 0x85);
+/// Navigation markers the player sets (heading marker), purple like a mission marker.
+pub const MARKER: Color32 = Color32::from_rgb(0xb4, 0x6c, 0xff);
+/// The operator mode box of an MFD (QT, FLT, GUN...), cyan like a cockpit display's mode box.
+pub const MODE: Color32 = Color32::from_rgb(0x3c, 0xe0, 0xe8);
 
 pub const PALETTES: Palettes = Palettes {
     dark: Palette {
