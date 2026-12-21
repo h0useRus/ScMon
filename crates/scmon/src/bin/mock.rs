@@ -2,15 +2,19 @@
 //!
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
-//!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18]
+//!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
+//!            [--from SECONDS]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
 //! every N seconds. `--quantum-loop N` flies (gear up) and starts a quantum jump every N seconds
 //! (at least 35), every second one interrupted halfway, for looking at the quantum displays. `--passphrase` wants `authorization: Bearer <passphrase>` on every call, like 5.0:
 //! UNAUTHENTICATED without it, RESOURCE_EXHAUSTED for a second after three wrong ones.
-//! `--scenario area18` plays a scripted 205 s trip, in a loop: Everus Harbor to Area 18 by ship,
-//! then a ride in a ground vehicle to the warehouse.
+//! `--scenario area18` plays a scripted 220 s trip, in a loop: Everus Harbor to Area 18 by ship,
+//! then a ride in a ground vehicle to the warehouse and a walk; `--from N` starts it N seconds in.
+//! `--scenario onfoot` stays on foot in Area 18 with the vitals rising and falling (health,
+//! hydration, nutrition, body temperature, oxygen, radiation and intoxication each through low and critical), for the biometrics
+//! display.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -81,8 +85,10 @@ struct Mock {
     walk: Option<u64>,
     /// Start a quantum jump every N seconds by itself.
     quantum_loop: Option<u64>,
-    /// `--scenario area18`: the scripted flight instead of the loops.
-    scenario: bool,
+    /// `--scenario`: the scripted flight (or walk) instead of the loops.
+    scenario: Option<Scenario>,
+    /// `--from`: seconds into the scenario at the start.
+    from: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
     vehicle: pb::VehicleType,
     started: Instant,
@@ -622,15 +628,44 @@ impl Mock {
                 ],
             });
         }
-        if self.scenario {
-            fly_area18(&mut frame, t % AREA18_LOOP_S);
+        match self.scenario {
+            Some(Scenario::Area18) => fly_area18(&mut frame, (t + self.from) % AREA18_LOOP_S),
+            Some(Scenario::OnFoot) => walk_area18(&mut frame, t + self.from),
+            None => {}
         }
         frame
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Scenario {
+    Area18,
+    OnFoot,
+}
+
+/// `--scenario onfoot`: on foot in Area 18 after the trip, for as long as it runs. Health,
+/// hydration and nutrition rise and fall on their own slow cycles, each going through low and
+/// critical; the heart rate follows the health.
+fn walk_area18(f: &mut pb::TelemetryStreamResponse, t: f32) {
+    fly_area18(f, AREA18_LOOP_S - 1.0);
+    let cycle = |period: f32, lo: f32, hi: f32| lo + (hi - lo) * (0.5 + 0.5 * (t / period).cos());
+    if let Some(v) = f.actor.as_mut().and_then(|a| a.vitals.as_mut()) {
+        let health = cycle(9.0, 15.0, 100.0);
+        v.health = gauge(health, 100.0);
+        v.thirst = gauge(cycle(7.0, 12.0, 95.0), 100.0);
+        v.hunger = gauge(cycle(11.0, 18.0, 90.0), 100.0);
+        v.heart_rate = 62.0 + (100.0 - health) * 1.2 + 4.0 * (t * 0.7).sin();
+        v.body_temperature = gauge(cycle(13.0, 32.5, 40.5), 42.0);
+        v.oxygen = gauge(cycle(8.0, 15.0, 100.0), 100.0);
+        v.intoxication_level = cycle(15.0, -40.0, 90.0).max(0.0) as i32;
+    }
+    if let Some(e) = f.actor.as_mut().and_then(|a| a.environment.as_mut()) {
+        e.ambient_radiation_rate = cycle(10.0, 0.0, 0.8).max(0.01);
+    }
+}
+
 /// `--scenario area18`: one scripted flight, over and over.
-const AREA18_LOOP_S: f32 = 205.0;
+const AREA18_LOOP_S: f32 = 220.0;
 
 /// Linear between keyframes `(t, value)`, held before the first and after the last.
 fn keys(t: f32, k: &[(f32, f32)]) -> f32 {
@@ -1002,9 +1037,22 @@ fn fly_area18(f: &mut pb::TelemetryStreamResponse, t: f32) {
 }
 
 /// After the landing at Area 18: out of the ship on foot (155 s), then a ride in a ground
-/// vehicle through the city to the warehouse (160 s to 200 s), parked until the loop ends.
+/// vehicle through the city to the warehouse (160 s to 199 s), then on foot again from 201 s,
+/// thirsty after the trip, until the loop ends.
 fn drive_area18(f: &mut pb::TelemetryStreamResponse, t: f32) {
-    let riding = t >= 160.0;
+    let riding = (160.0..201.0).contains(&t);
+    if !riding && let Some(v) = f.actor.as_mut().and_then(|a| a.vitals.as_mut()) {
+        // Hydration running low on the walk to the warehouse (critical from about 212 s).
+        let thirst = if t < 160.0 {
+            48.0
+        } else {
+            keys(t, &[(201.0, 38.0), (220.0, 18.0)])
+        };
+        v.thirst = gauge(thirst, 100.0);
+        v.hunger = gauge(if t < 160.0 { 62.0 } else { 55.0 }, 100.0);
+        v.health = gauge(92.0, 100.0);
+        v.heart_rate = 82.0 + 6.0 * (t * 0.7).sin();
+    }
     if let Some(st) = f.actor.as_mut().and_then(|a| a.state.as_mut()) {
         st.locomotion = if riding {
             pb::ActorLocomotionState::Seated
@@ -1256,7 +1304,14 @@ async fn main() {
             .unwrap_or(18.0),
         walk: arg(&args, "--walk").and_then(|w| w.parse().ok()),
         quantum_loop,
-        scenario: arg(&args, "--scenario").as_deref() == Some("area18"),
+        scenario: match arg(&args, "--scenario").as_deref() {
+            Some("area18") => Some(Scenario::Area18),
+            Some("onfoot") => Some(Scenario::OnFoot),
+            _ => None,
+        },
+        from: arg(&args, "--from")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0.0),
         vehicle: match arg(&args, "--vehicle").as_deref() {
             Some("ground") => pb::VehicleType::Ground,
             Some("gravlev") => pb::VehicleType::Gravlev,
