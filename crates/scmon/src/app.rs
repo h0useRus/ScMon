@@ -54,6 +54,7 @@ pub struct ScMonApp {
     ports_text: String,
     headers_text: String,
     resources_text: String,
+    show_passphrase: bool,
     message: Option<(String, Color32)>,
 }
 
@@ -119,6 +120,7 @@ impl ScMonApp {
             ports_text: String::new(),
             headers_text: String::new(),
             resources_text: String::new(),
+            show_passphrase: false,
             message: None,
         };
         app.reset_texts();
@@ -312,12 +314,9 @@ impl ScMonApp {
                 .and_then(|p| crate::detect::channel_of(std::path::Path::new(p)))
                 .map(|(_, d)| d);
             match hint.as_str() {
-                "set_env_var" => {
-                    if ui.button(self.tr("fix-env-var")).clicked() {
-                        self.message = Some(match platform::set_telemetry_env() {
-                            Ok(()) => (self.tr("msg-env-set"), OK),
-                            Err(e) => (e, BAD),
-                        });
+                "enter_passphrase" => {
+                    if ui.button(self.tr("fix-passphrase")).clicked() {
+                        self.page = Page::Game;
                     }
                 }
                 "enable_user_cfg" | "enable_actions" => {
@@ -401,6 +400,29 @@ impl ScMonApp {
                 });
         });
         ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(self.tr("game-passphrase"));
+            ui.add(
+                sc_ui::text_field(&mut self.draft.game.passphrase)
+                    .password(!self.show_passphrase)
+                    .char_limit(crate::game::PASSPHRASE_MAX)
+                    .desired_width(260.0),
+            );
+            let (glyph, tip) = if self.show_passphrase {
+                (icon::EYE_SLASH, "game-passphrase-hide")
+            } else {
+                (icon::EYE, "game-passphrase-show")
+            };
+            if sc_ui::icon_button(ui, true, glyph, &self.tr(tip)).clicked() {
+                self.show_passphrase = !self.show_passphrase;
+            }
+        });
+        ui.label(
+            RichText::new(self.tr("game-passphrase-help"))
+                .small()
+                .color(MUTED),
+        );
+        ui.add_space(6.0);
         let label = self.tr("game-port-from-log");
         ui.add(sc_ui::switch(&mut self.draft.game.port_from_log, label));
         ui.horizontal(|ui| {
@@ -423,23 +445,27 @@ impl ScMonApp {
         ui.add_space(14.0);
         self.heading(ui, "game-enable");
         ui.label(RichText::new(self.tr("game-enable-help")).color(MUTED));
-        ui.horizontal(|ui| {
-            if ui.button(self.tr("fix-env-var")).clicked() {
-                self.message = Some(match platform::set_telemetry_env() {
-                    Ok(()) => (self.tr("msg-env-set"), OK),
-                    Err(e) => (e, BAD),
-                });
-            }
-            let env = platform::telemetry_env_set();
-            ui.label(
-                RichText::new(if env {
-                    icon::CHECK_CIRCLE
-                } else {
-                    icon::CIRCLE
-                })
-                .color(if env { OK } else { MUTED }),
-            );
-        });
+        let channel_dir = self
+            .hub
+            .client()
+            .exe_path
+            .and_then(|p| crate::detect::channel_of(std::path::Path::new(&p)))
+            .map(|(_, d)| d);
+        if let Some(dir) = channel_dir {
+            ui.horizontal(|ui| {
+                if ui.button(self.tr("fix-user-cfg")).clicked() {
+                    self.message = Some(match crate::detect::enable_user_cfg(&dir) {
+                        Ok(()) => (self.tr("msg-cfg-set"), OK),
+                        Err(e) => (e, BAD),
+                    });
+                }
+                let on = crate::detect::user_cfg_enabled(&dir);
+                ui.label(
+                    RichText::new(if on { icon::CHECK_CIRCLE } else { icon::CIRCLE })
+                        .color(if on { OK } else { MUTED }),
+                );
+            });
+        }
     }
 
     fn api_page(&mut self, ui: &mut egui::Ui) {

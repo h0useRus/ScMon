@@ -48,8 +48,8 @@ impl IntoResponse for Fail {
             `<resource>/stream` (e.g. `/api/v1/vehicle/flight/stream?rate_hz=10&changes_only=true`); \
             `/stream?resources=a,b` multiplexes several; `/ws` is a two-way WebSocket \
             (subscribe, get, patch, invoke).\n\n\
-            **Changes** (game 5.x): PATCH/PUT the wanted state; ScMon sends only the game \
-            actions that make a difference. 4.10 is read-only: changes answer 501 \
+            **Changes:** PATCH/PUT the wanted state; ScMon sends only the game \
+            actions that make a difference. With Game Telemetry Actions off, changes answer 501 \
             `actions_unsupported`.",
         version = env!("SCMON_VERSION"),
     ),
@@ -62,6 +62,7 @@ impl IntoResponse for Fail {
         (name = "Contracts", description = "Tracked contract"),
         (name = "Vehicle", description = "The vehicle the player sits in"),
         (name = "Weapons", description = "Weapons and countermeasures"),
+        (name = "Navigation", description = "Markers set through the API (heading)"),
         (name = "Events", description = "Game and derived events"),
         (name = "Actions", description = "Raw game actions (5.x)"),
         (name = "Streams", description = "SSE and WebSocket"),

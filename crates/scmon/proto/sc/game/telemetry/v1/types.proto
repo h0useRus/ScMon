@@ -1,5 +1,6 @@
 // Telemetry frame sections. Field names and tags follow the schema extracted from
-// PTU builds 13273298 / 13284307; older builds send a subset.
+// PTU builds 13273298 / 13284307 and match the official SDK 5.0.4 types.proto (Perforce
+// change 13267051); older builds send a subset.
 syntax = "proto3";
 
 package sc.game.telemetry.v1;

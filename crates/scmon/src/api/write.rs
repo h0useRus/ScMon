@@ -6,7 +6,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use scmon_model::*;
 use serde_json::Value;
 use utoipa::OpenApi;
@@ -32,7 +32,7 @@ macro_rules! writes {
                 responses(
                     (status = 202, description = "Actions sent", body = CommandResult),
                     (status = 400, body = ApiError), (status = 409, description = "`confirm_required`", body = ApiError),
-                    (status = 501, description = "`actions_unsupported` (4.10)", body = ApiError),
+                    (status = 501, description = "`actions_unsupported` (game actions off)", body = ApiError),
                     (status = 503, description = "`game_unavailable`", body = ApiError)))]
             pub async fn $name(State(c): State<Ctx>, Json(body): Json<Value>) -> Changed {
                 change(&c, $path, body).await
@@ -42,7 +42,7 @@ macro_rules! writes {
         #[derive(OpenApi)]
         #[openapi(paths($($name,)* quantum_engage, radar_ping, flashlight_toggle, eject,
             emergency_exit, actions, vehicle_actions, player_actions, invoke, get_config,
-            put_config, patch_forwarding))]
+            put_config, patch_forwarding, put_heading_marker, delete_heading_marker))]
         pub struct WriteDoc;
 
         pub fn routes() -> Router<Ctx> {
@@ -61,6 +61,10 @@ macro_rules! writes {
                 .route("/player/actions/{name}", post(invoke))
                 .route("/system/config", get(get_config).put(put_config))
                 .route("/system/forwarding", patch(patch_forwarding))
+                .route(
+                    "/navigation/heading-marker",
+                    put(put_heading_marker).delete(delete_heading_marker),
+                )
         }
     };
 }
@@ -255,6 +259,36 @@ pub async fn patch_forwarding(
     }
     crate::apply_settings(&c.hub, s.clone()).map_err(Fail::bad_request)?;
     Ok(Json(s))
+}
+
+/// Sets the heading marker; streams send it to every dashboard.
+#[utoipa::path(put, path = "/navigation/heading-marker", tag = "Navigation",
+    description = "`{\"heading_deg\": 245, \"label\": \"Outpost\"}`: show a marker at this heading (degrees on the game's compass, modulo 360; label at most 40 characters). Replaces the one set before.",
+    request_body = HeadingMarker,
+    responses((status = 200, body = Envelope<HeadingMarker>), (status = 400, body = ApiError)))]
+pub async fn put_heading_marker(
+    State(c): State<Ctx>,
+    Json(m): Json<HeadingMarker>,
+) -> Result<Json<Envelope<HeadingMarker>>, Fail> {
+    let m = m
+        .normalized()
+        .ok_or_else(|| Fail::bad_request("heading_deg must be a number".to_string()))?;
+    *c.hub
+        .heading_marker
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = Some((m, crate::now_ms()));
+    Ok(Json(crate::resources::View::new(&c.hub).heading_marker()))
+}
+
+/// Clears the heading marker.
+#[utoipa::path(delete, path = "/navigation/heading-marker", tag = "Navigation",
+    responses((status = 204, description = "Cleared (also when none was set)")))]
+pub async fn delete_heading_marker(State(c): State<Ctx>) -> StatusCode {
+    *c.hub
+        .heading_marker
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    StatusCode::NO_CONTENT
 }
 
 #[cfg(test)]

@@ -25,18 +25,17 @@ status-version = Версия
 status-port = Порт телеметрии
 status-caps = Возможности
 caps-control = Чтение и управление
-caps-read = Только чтение (4.10)
+caps-read = Только чтение (действия в игре выключены)
 status-rate = Частота кадров
 status-frames = Получено кадров
 status-open = Открыть
 
-hint-set-env-var = В этом клиенте телеметрия выключена. Задайте переменную GRPC_CLIENT_SERVER_ENABLED=true для пользователя и перезапустите лаунчер RSI.
 hint-enable-user-cfg = Телеметрия выключена. Добавьте server.game.telemetry.enabled=1 в user.cfg этого канала и перезапустите игру.
 hint-spawn-character = Ждём телеметрию: игра включает её после появления персонажа.
 hint-enable-actions = Действия в игре выключены. Добавьте server.game.telemetry.trigger.actions.enabled=1 в user.cfg.
-fix-env-var = Задать GRPC_CLIENT_SERVER_ENABLED
+hint-enter-passphrase = Игра не приняла пароль телеметрии. Скопируйте его в игре: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase — и вставьте на странице «Игра».
 fix-user-cfg = Добавить строки в user.cfg
-msg-env-set = Переменная задана. Перезапустите лаунчер RSI и игру.
+fix-passphrase = Ввести пароль
 msg-cfg-set = user.cfg обновлён. Перезапустите игру.
 msg-saved = Сохранено
 msg-unknown-resource = Неизвестный ресурс
@@ -45,12 +44,16 @@ game-title = Клиент игры
 game-channel = Какой клиент
 channel-auto = Авто (запущенный)
 game-port-from-log = Брать порт телеметрии из Game.log
+game-passphrase = Пароль телеметрии
+game-passphrase-show = Показать пароль
+game-passphrase-hide = Скрыть пароль
+game-passphrase-help = Скопируйте его в игре: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase. Пусто — берётся из user.cfg (server.game.telemetry.passphrase). Передаётся без шифрования, поэтому оставьте Local Services Access в режиме Local Only.
 game-ports = Порты для попыток
 game-ports-help = Если в Game.log порта нет. Известные: 2942, 29420.
 game-assume = Считать, что игра запущена
 game-assume-help = Для разработки со scmon-mock: подключаться без процесса StarCitizen.exe.
-game-enable = Включить телеметрию (4.10 LIVE)
-game-enable-help = В 4.10 телеметрия включается переменной окружения пользователя, которую лаунчер RSI передаёт игре. В 5.x вместо неё используется user.cfg.
+game-enable = Включить телеметрию
+game-enable-help = Включается в игре: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry (для команд — ещё Game Telemetry Actions). Или добавьте строки в user.cfg запущенного канала.
 
 api-title = Локальный API
 api-port = Порт

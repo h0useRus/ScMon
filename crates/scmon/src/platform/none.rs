@@ -31,16 +31,6 @@ pub fn set_autostart(_enabled: bool, _arg: &str) -> Result<(), String> {
     Err("autostart is only available on Windows".into())
 }
 
-pub const TELEMETRY_ENV: &str = "GRPC_CLIENT_SERVER_ENABLED";
-
-pub fn telemetry_env_set() -> bool {
-    std::env::var(TELEMETRY_ENV).is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
-}
-
-pub fn set_telemetry_env() -> Result<(), String> {
-    Err("only available on Windows".into())
-}
-
 pub fn open(_target: &str) {}
 
 pub fn system_language() -> &'static str {

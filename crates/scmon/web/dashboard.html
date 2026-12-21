@@ -112,12 +112,12 @@ function setStatus(s) {
 function setClient(c) {
   const el = document.getElementById("client");
   if (!c.running) { el.textContent = "Star Citizen is not running."; return; }
-  const caps = c.capabilities.actions === true ? "read & control" : c.capabilities.actions === false ? "read-only" : "probing";
+  const caps = c.capabilities.actions === true ? "read & control" : c.capabilities.actions === false ? "read-only (actions off)" : "probing";
   const hints = {
-    set_env_var: "Telemetry is off: set GRPC_CLIENT_SERVER_ENABLED=true for your user and restart the RSI Launcher (ScMon settings can do it).",
     enable_user_cfg: "Telemetry is off: add server.game.telemetry.enabled=1 to user.cfg of this channel (ScMon settings can do it).",
     spawn_character: "Waiting for telemetry: the game starts it once your character has spawned.",
-    enable_actions: "Actions are off: add server.game.telemetry.trigger.actions.enabled=1 to user.cfg.",
+    enable_actions: "Actions are off: turn on Game Telemetry Actions in the game's options, or add server.game.telemetry.trigger.actions.enabled=1 to user.cfg.",
+    enter_passphrase: "The game refused the telemetry passphrase: copy it from Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase into ScMon settings (Game).",
   };
   el.innerHTML = `<b>${esc(c.channel ?? "?")}</b> ${esc(c.version ?? "")}${c.build ? "." + esc(c.build) : ""}` +
     ` · gRPC port ${esc(c.grpc_port ?? "—")} · ${caps}` + (c.hint ? `<br><span style="color:var(--warn)">${esc(hints[c.hint] ?? c.hint)}</span>` : "");

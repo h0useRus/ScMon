@@ -41,7 +41,7 @@ reads! {
     system_status: "/system/status", "System", SystemStatus, system_status,
         "Tray state (gray: game not running, blue: no telemetry, green: telemetry flows, red: error), frame rate, uptime.";
     system_client: "/system/client", "System", ClientInfo, system_client,
-        "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `set_env_var` (4.10: set GRPC_CLIENT_SERVER_ENABLED=true and restart the RSI Launcher), `enable_user_cfg` (5.x: add server.game.telemetry.enabled=1 to user.cfg), `spawn_character`, `enable_actions`.";
+        "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `enable_user_cfg` (Game Telemetry in the game's options, or server.game.telemetry.enabled=1 in user.cfg), `enter_passphrase` (5.0+: the game refused the passphrase; copy it from Options > Comms, FOIP, VR & Head Tracking into ScMon's Game settings), `spawn_character`, `enable_actions`.";
     system_forwarding: "/system/forwarding", "System", ForwardingStatus, system_forwarding,
         "Forwarding to a remote site and OSC: counters and the last error.";
     session: "/session", "Session", Session, session, "Game state, menu, game mode, shard.";
@@ -90,6 +90,8 @@ reads! {
     turret: "/vehicle/turret", "Vehicle", Turret, turret, "Turret night vision.";
     haptics: "/vehicle/haptics", "Vehicle", Haptics, haptics,
         "Force feedback the game asks for: resistance and damping per axis, gunfire, stick shaker.";
+    heading_marker: "/navigation/heading-marker", "Navigation", HeadingMarker, heading_marker,
+        "A heading to fly (degrees on the game's compass) with an optional label, set with PUT; dashboards show it on their heading scale. Not available until set.";
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

@@ -52,7 +52,8 @@ pub fn now_ms() -> i64 {
 }
 
 /// Checks, saves and applies new settings (the window, `/system/config`).
-pub fn apply_settings(hub: &Hub, next: scmon_model::Settings) -> Result<(), String> {
+pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), String> {
+    next.game.passphrase = game::parse_passphrase(&next.game.passphrase)?.unwrap_or_default();
     if next.api.port == 0 {
         return Err("the API port cannot be 0".into());
     }

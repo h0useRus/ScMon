@@ -36,10 +36,9 @@ impl LogInfo {
         static BRANCH: OnceLock<Regex> = OnceLock::new();
         static BUILD: OnceLock<Regex> = OnceLock::new();
         let port = re(
-            // "Local services server is running on 127.0.0.1:2942" (5.x), and 4.10 LIVE's
-            // "<GRPC Server> Services configured" list: "[sc.game.telemetry.v1.GameTelemetryService]:
-            // 127.0.0.1:2942 [Insecure]".
-            r"(?:(?:server is running|listening) on|GameTelemetryService\]:)\s*127\.0\.0\.1:(\d{2,5})",
+            // 5.0: "[sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2942 [Insecure]"
+            // (0.0.0.0 with grpc.client.server.external=1); older wording kept as well.
+            r"(?:(?:server is running|listening) on\s*|GameTelemetryService\]:\s*)(?:127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})",
             &PORT,
         );
         let enabled = re(r"server\.game\.telemetry\.enabled\s*=\s*(\w+)", &ENABLED);
@@ -88,16 +87,45 @@ pub fn channel_of(exe: &Path) -> Option<(String, PathBuf)> {
     Some((name, root.to_path_buf()))
 }
 
+/// The value of console variable `key` in user.cfg text (`name = value`, the last one wins;
+/// `;` and `--` start comments).
+pub fn cfg_value(text: &str, key: &str) -> Option<String> {
+    text.lines().rev().find_map(|l| {
+        let l = l.trim();
+        if l.starts_with(';') || l.starts_with("--") {
+            return None;
+        }
+        let (name, value) = l.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case(key)
+            .then(|| value.trim().to_string())
+    })
+}
+
+/// The value of console variable `key` in the channel's user.cfg.
+pub fn user_cfg_value(channel_dir: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(channel_dir.join("user.cfg")).ok()?;
+    cfg_value(&text, key)
+}
+
 /// `server.game.telemetry.enabled=1` is in the channel's user.cfg.
 pub fn user_cfg_enabled(channel_dir: &Path) -> bool {
-    std::fs::read_to_string(channel_dir.join("user.cfg")).is_ok_and(|t| {
-        t.lines().any(|l| {
-            let l = l.trim().replace(' ', "");
-            !l.starts_with(';')
-                && (l.eq_ignore_ascii_case("server.game.telemetry.enabled=1")
-                    || l.eq_ignore_ascii_case("server.game.telemetry.enabled=true"))
-        })
-    })
+    user_cfg_value(channel_dir, "server.game.telemetry.enabled")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+/// The passphrase set in the channel's user.cfg (`server.game.telemetry.passphrase`); none when
+/// the game generated it (it is then only in the player's profile and the game's options).
+pub fn user_cfg_passphrase(channel_dir: &Path) -> Option<String> {
+    user_cfg_value(channel_dir, "server.game.telemetry.passphrase").filter(|p| !p.is_empty())
+}
+
+/// The service port set in the channel's user.cfg (`grpc.client.server.port`, 1024..65535).
+pub fn user_cfg_port(channel_dir: &Path) -> Option<u16> {
+    user_cfg_value(channel_dir, "grpc.client.server.port")?
+        .parse()
+        .ok()
+        .filter(|p| *p >= 1024)
 }
 
 /// Adds the 5.x telemetry and action switches to the channel's user.cfg.
@@ -144,31 +172,21 @@ pub fn enable_user_cfg(channel_dir: &Path) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Major version 5 or later (or not LIVE when the version is unknown).
-fn is_v5(channel: Option<&str>, version: Option<&str>) -> bool {
-    match version.and_then(|v| v.split('.').next()?.parse::<u32>().ok()) {
-        Some(major) => major >= 5,
-        None => channel.is_some_and(|c| c != "LIVE"),
-    }
-}
-
 /// Hint code for the UI when telemetry does not flow (see the API docs for `hint`).
 pub fn hint(
-    channel: Option<&str>,
     channel_dir: Option<&Path>,
     log: &LogInfo,
     connected: bool,
     actions: Option<bool>,
+    auth_rejected: bool,
 ) -> Option<String> {
-    let v5 = is_v5(channel, log.version.as_deref());
-    if connected {
-        return (v5 && actions == Some(false)).then(|| "enable_actions".into());
+    if auth_rejected {
+        return Some("enter_passphrase".into());
     }
-    if !v5 {
-        if !crate::platform::telemetry_env_set() {
-            return Some("set_env_var".into());
-        }
-    } else if log.telemetry_enabled != Some(true) && !channel_dir.is_some_and(user_cfg_enabled) {
+    if connected {
+        return (actions == Some(false)).then(|| "enable_actions".into());
+    }
+    if log.telemetry_enabled != Some(true) && !channel_dir.is_some_and(user_cfg_enabled) {
         return Some("enable_user_cfg".into());
     }
     Some("spawn_character".into())
@@ -211,11 +229,11 @@ pub async fn run(hub: Arc<Hub>) {
                     None => (None, None),
                 };
                 let hint = hint(
-                    channel.as_deref(),
                     dir.as_deref(),
                     &info,
                     link.connected,
                     actions,
+                    link.auth_rejected,
                 );
                 hub.update_client(|c| {
                     c.running = true;
@@ -314,24 +332,24 @@ mod tests {
         let mut info = LogInfo::default();
         info.feed(
             "<2026-11-26T10:00:00.000Z> Log started on Thu Nov 26\n\
-             <2026-11-26T10:00:00.001Z> FileVersion: 4.10.3.13220821\n\
+             <2026-11-26T10:00:00.001Z> FileVersion: 5.0.205.13468618\n\
              <2026-11-26T10:00:01.000Z> [User CFG ] server.game.telemetry.enabled=true\n\
              <2026-11-26T10:01:00.000Z> <GameTelemetry> Local services server is running on 127.0.0.1:2942\n",
         );
-        assert_eq!(info.version.as_deref(), Some("4.10.3"));
-        assert_eq!(info.build.as_deref(), Some("13220821"));
+        assert_eq!(info.version.as_deref(), Some("5.0.205"));
+        assert_eq!(info.build.as_deref(), Some("13468618"));
         assert_eq!(info.port, Some(2942));
         assert_eq!(info.telemetry_enabled, Some(true));
     }
 
     #[test]
-    fn grpc_server_list_410() {
-        // 4.10.201 LIVE.
+    fn port_from_live_5_0_log() {
         let mut info = LogInfo::default();
         info.feed(
-            "<2026-12-01T09:19:55.628Z>    Endpoint '127.0.0.1:2942' Secured: False\n\
-             <2026-12-01T09:19:55.631Z> [Notice] <GRPC Server> Services configured: 1 [Team_OnlineTech][gRPC]\n\
-             <2026-12-01T09:19:55.631Z>    [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2943 [Insecure]\n",
+            "<2026-12-19T06:09:00.541Z> [Notice] <Register Service> Service 'sc.game.telemetry.v1.GameTelemetryService' registered [Team_OnlineTech][gRPC]\n\
+             <2026-12-19T06:09:00.541Z>    Endpoint '127.0.0.1:2943' Secured: False\n\
+             <2026-12-19T06:09:00.545Z>    [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2943 [Insecure]\n\
+             <2026-12-19T06:09:00.545Z>    127.0.0.1/8 Loopback\n",
         );
         assert_eq!(info.port, Some(2943));
     }
@@ -379,9 +397,35 @@ mod tests {
     }
 
     #[test]
-    fn version_split() {
-        assert!(is_v5(Some("LIVE"), Some("5.0.202")));
-        assert!(!is_v5(Some("PTU"), Some("4.10.3")));
-        assert!(is_v5(Some("PTU"), None));
+    fn user_cfg_values() {
+        let text = "; server.game.telemetry.passphrase = commented\r\n\
+                    Server.Game.Telemetry.Passphrase =  pilot-vanguard \r\n\
+                    grpc.client.server.port=2950\r\n\
+                    server.game.telemetry.enabled = 1\r\n";
+        assert_eq!(
+            cfg_value(text, "server.game.telemetry.passphrase").as_deref(),
+            Some("pilot-vanguard")
+        );
+        assert_eq!(
+            cfg_value(text, "grpc.client.server.port").as_deref(),
+            Some("2950")
+        );
+        assert_eq!(
+            cfg_value(text, "server.game.telemetry.debug.displayinfo"),
+            None
+        );
+        assert_eq!(cfg_value("a = 1\na = 2", "a").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn passphrase_hint_first() {
+        let log = LogInfo {
+            version: Some("5.0.4".into()),
+            ..LogInfo::default()
+        };
+        let h = |connected, auth| hint(None, &log, connected, None, auth);
+        assert_eq!(h(false, true).as_deref(), Some("enter_passphrase"));
+        assert_eq!(h(true, false), None);
+        assert_eq!(h(false, false).as_deref(), Some("enable_user_cfg"));
     }
 }

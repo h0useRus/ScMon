@@ -1,5 +1,5 @@
 //! Win32: single instance (named mutex + event), the main window in the tray, autostart (the
-//! registry's Run key), and the user environment variable that turns on telemetry in 4.10.
+//! registry's Run key).
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND};
 use windows::Win32::System::Threading::{
@@ -195,30 +195,6 @@ fn set_value(key: &str, name: &str, value: Option<&str>) -> Result<(), String> {
     }
 }
 
-fn get_value(key: &str, name: &str) -> Option<String> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    let (k, n) = (HSTRING::from(key), HSTRING::from(name));
-    let mut buf = [0u16; 512];
-    let mut size = (buf.len() * 2) as u32;
-    // SAFETY: reads at most `size` bytes into `buf`.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &k,
-            &n,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&raw mut size),
-        )
-    };
-    if status.is_err() {
-        return None;
-    }
-    let len = (size as usize / 2).saturating_sub(1);
-    Some(String::from_utf16_lossy(&buf[..len.min(buf.len())]))
-}
-
 /// Starts ScMon with `arg` at logon, or stops doing so.
 pub fn set_autostart(enabled: bool, arg: &str) -> Result<(), String> {
     let command = match enabled {
@@ -229,39 +205,6 @@ pub fn set_autostart(enabled: bool, arg: &str) -> Result<(), String> {
         false => None,
     };
     set_value(RUN_KEY, "ScMon", command.as_deref())
-}
-
-/// The 4.10 switch: the user environment variable the RSI Launcher passes on to the game.
-pub const TELEMETRY_ENV: &str = "GRPC_CLIENT_SERVER_ENABLED";
-
-/// Whether `GRPC_CLIENT_SERVER_ENABLED=true` is set for the user.
-pub fn telemetry_env_set() -> bool {
-    get_value("Environment", TELEMETRY_ENV)
-        .or_else(|| std::env::var(TELEMETRY_ENV).ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
-}
-
-/// Sets the variable for the user (like `setx`) and tells running programs; the RSI Launcher
-/// must be restarted to pick it up.
-pub fn set_telemetry_env() -> Result<(), String> {
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
-    };
-    set_value("Environment", TELEMETRY_ENV, Some("true"))?;
-    // SAFETY: broadcast with a static string; the result is not needed.
-    unsafe {
-        let _ = SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            WPARAM(0),
-            LPARAM(w!("Environment").as_ptr() as isize),
-            SMTO_ABORTIFHUNG,
-            2000,
-            None,
-        );
-    }
-    Ok(())
 }
 
 /// Opens a file or URL with its default program.

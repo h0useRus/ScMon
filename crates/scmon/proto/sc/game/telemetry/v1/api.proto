@@ -1,7 +1,14 @@
-// Star Citizen local game telemetry service (gRPC, plaintext HTTP/2 on 127.0.0.1).
-// Reconstructed from the field lists published by community projects
-// (zolij/verse-data-gateway, Sokren/sc-telemetry-deck); not an official SDK.
-// 4.10 LIVE serves TelemetryStream only; the action RPCs answer UNIMPLEMENTED there.
+// Star Citizen local game telemetry service (gRPC, plaintext HTTP/2 on 127.0.0.1:2942).
+// Our own schema, first reconstructed from community projects (zolij/verse-data-gateway,
+// Sokren/sc-telemetry-deck). Checked against the official Star Citizen SDK 5.0.4
+// (developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/): same messages, field numbers and
+// enum values, so the wire format is identical; the SDK nests a few enums in their messages.
+//
+// 5.0+: every call sends the metadata "authorization: Bearer <passphrase>" ("Bearer " is
+// case-sensitive); the passphrase is in Options > Comms, FOIP, VR & Head Tracking or
+// server.game.telemetry.passphrase. UNAUTHENTICATED: missing or wrong (also closes open
+// streams when the player regenerates it). RESOURCE_EXHAUSTED: up to 1 s after a burst of
+// wrong ones. UNAVAILABLE: the game has no passphrase yet.
 syntax = "proto3";
 
 package sc.game.telemetry.v1;

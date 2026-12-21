@@ -27,8 +27,9 @@ impl Fail {
         Self::new(
             501,
             "actions_unsupported",
-            "the running game client does not accept actions (4.10 is read-only; 5.x needs \
-             server.game.telemetry.trigger.actions.enabled=1 in user.cfg)",
+            "the running game client does not accept actions (turn on Game Telemetry Actions \
+             in the game's options, or add server.game.telemetry.trigger.actions.enabled=1 to \
+             user.cfg)",
         )
     }
     pub fn unavailable(message: impl Into<String>) -> Self {

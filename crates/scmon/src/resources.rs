@@ -14,6 +14,7 @@ pub struct View {
     pub status: SystemStatus,
     pub client: ClientInfo,
     pub forwarding: ForwardingStatus,
+    pub heading_marker: Option<(HeadingMarker, i64)>,
 }
 
 impl View {
@@ -25,6 +26,11 @@ impl View {
             client: hub.client(),
             forwarding: hub
                 .forwarding
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            heading_marker: hub
+                .heading_marker
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
@@ -77,17 +83,7 @@ impl View {
     }
     pub fn session(&self) -> Envelope<Session> {
         let header = self.snap.header.as_ref().map(|h| &h.value);
-        let mut e = self.sec(&self.snap.game, |g| Some(map::session(Some(g), header)));
-        if e.data.is_none() && self.snap.actor.as_ref().is_some_and(|a| a.fresh()) {
-            // 4.10 sends no game section: in game while the actor section flows.
-            e = self.sec(&self.snap.actor, |_| {
-                Some(Session {
-                    state: GameState::InGame,
-                    ..map::session(None, header)
-                })
-            });
-        }
-        e
+        self.sec(&self.snap.game, |g| Some(map::session(Some(g), header)))
     }
     pub fn session_performance(&self) -> Envelope<Performance> {
         self.sec(&self.snap.game, |g| g.debug.as_ref().map(map::performance))
@@ -174,6 +170,22 @@ impl View {
     pub fn turret(&self) -> Envelope<Turret> {
         self.sec(&self.snap.turret, |t| Some(map::turret(t)))
     }
+    /// ScMon's own, always writable; `updated_at_ms` is when it was set (streams send it once).
+    pub fn heading_marker(&self) -> Envelope<HeadingMarker> {
+        match &self.heading_marker {
+            Some((m, at)) => Envelope {
+                data: Some(m.clone()),
+                meta: Meta {
+                    available: true,
+                    stale: false,
+                    age_ms: Some((crate::now_ms() - at).max(0) as u64),
+                    updated_at_ms: Some(*at),
+                    writable: true,
+                },
+            },
+            None => Envelope::unavailable(true),
+        }
+    }
     pub fn haptics(&self) -> Envelope<Haptics> {
         self.sec(&self.snap.force_feedback, |f| Some(map::haptics(f)))
     }
@@ -215,6 +227,7 @@ impl View {
             "vehicle/countermeasures" => j(self.countermeasures()),
             "vehicle/turret" => j(self.turret()),
             "vehicle/haptics" => j(self.haptics()),
+            "navigation/heading-marker" => j(self.heading_marker()),
             _ => None,
         }
     }

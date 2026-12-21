@@ -266,7 +266,7 @@ fn state(v: &pb::VehicleFrame) -> Option<&pb::VehicleState> {
 
 pub fn vehicle(v: &pb::VehicleFrame) -> Option<m::Vehicle> {
     let s = state(v)?;
-    // 4.10 sends the entity name (`DRAK_Corsair_932094968882`) and no manufacturer.
+    // Without a class name, fall back on the entity name (`DRAK_Corsair_932094968882`).
     let class = if s.class_name.is_empty() {
         strip_id(&s.name)
     } else {
