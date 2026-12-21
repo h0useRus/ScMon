@@ -6,10 +6,12 @@
 mod app;
 mod character;
 mod flight;
+mod gpws;
 mod layout;
 mod pfd;
 mod platform;
 mod power;
+mod qtd;
 mod screens;
 mod session;
 mod settings;

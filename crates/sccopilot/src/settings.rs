@@ -14,6 +14,8 @@ pub struct Settings {
     /// UI language code; empty: the system's.
     pub language: String,
     pub always_on_top: bool,
+    /// Spoken ground proximity warnings (TERRAIN, PULL UP).
+    pub terrain_warning: bool,
     /// UI zoom (1.0 = 100 %).
     pub zoom: f32,
     pub window: Option<[f32; 4]>,
@@ -30,6 +32,7 @@ impl Default for Settings {
             token: String::new(),
             language: String::new(),
             always_on_top: false,
+            terrain_warning: true,
             zoom: 1.0,
             window: None,
             page: "character".into(),
@@ -48,6 +51,18 @@ fn dir() -> Option<PathBuf> {
         return exe_dir;
     }
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("ScCoPilot"))
+}
+
+/// Folders searched for the warning clips (`pull_up.wav`, ...): the settings folder's and the exe's `sounds`.
+pub fn sound_dirs() -> Vec<PathBuf> {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    [dir(), exe]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("sounds"))
+        .collect()
 }
 
 fn path() -> Option<PathBuf> {

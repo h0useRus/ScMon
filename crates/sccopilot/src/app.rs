@@ -17,6 +17,9 @@ use crate::layout::{Op, Target};
 use crate::screens::Dragged;
 use crate::settings::{self, Settings};
 
+/// The game's own frame rate (20 Hz): the flight display eases between frames.
+const STREAM_HZ: f32 = 20.0;
+
 /// Every resource the pages read.
 const RESOURCES: &[&str] = &[
     "system/status",
@@ -46,6 +49,7 @@ const RESOURCES: &[&str] = &[
     "vehicle/hud",
     "vehicle/weapons",
     "vehicle/countermeasures",
+    "navigation/heading-marker",
 ];
 
 /// Centre of the MFD.
@@ -118,10 +122,18 @@ pub struct CoPilot {
     pub client: Client,
     pub live: Live,
     pub cmd: Commander,
+    /// Ground proximity warnings (own thread and stream).
+    pub gpws: crate::gpws::Gpws,
     /// The screen shown in the main window (index in the layout).
     pub screen: usize,
     /// The layout editor is on.
     pub editing: bool,
+    /// Drawing a block alone in its own window (the MFDs then fill it, without a card).
+    pub bare: bool,
+    /// Own windows by title: whether they are drawn borderless now (pinned ones are).
+    pub borderless: std::collections::HashMap<String, bool>,
+    /// The own windows drawn this frame (a closed one forgets its border state).
+    pub windows_shown: std::collections::HashSet<String>,
     /// A screen being renamed and the text so far.
     rename: Option<(String, String)>,
     /// MFD pages of the SHIP and FLIGHT pages.
@@ -158,8 +170,9 @@ impl CoPilot {
         i18n.set_language(&lang);
         let client = Client::new(&settings.url, Some(&settings.token));
         let ctx = cc.egui_ctx.clone();
-        let live = Live::start(&client, RESOURCES, 10.0, move || ctx.request_repaint());
+        let live = Live::start(&client, RESOURCES, STREAM_HZ, move || ctx.request_repaint());
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
+        let gpws = crate::gpws::Gpws::start(&client, settings.terrain_warning, cc.egui_ctx.clone());
         let mut settings = settings;
         settings.layout.normalize();
         let screen = settings
@@ -171,6 +184,9 @@ impl CoPilot {
         Self {
             screen,
             editing: false,
+            bare: false,
+            borderless: Default::default(),
+            windows_shown: Default::default(),
             rename: None,
             draft: settings.clone(),
             settings,
@@ -178,6 +194,7 @@ impl CoPilot {
             client,
             live,
             cmd,
+            gpws,
             mfd: MfdPage::Ship,
             flight_mfd: MfdPage::Flt,
             dismissed: HashSet::new(),
@@ -208,8 +225,12 @@ impl CoPilot {
     fn reconnect(&mut self, ctx: &egui::Context) {
         self.client = Client::new(&self.settings.url, Some(&self.settings.token));
         let c = ctx.clone();
-        self.live = Live::start(&self.client, RESOURCES, 10.0, move || c.request_repaint());
+        self.live = Live::start(&self.client, RESOURCES, STREAM_HZ, move || {
+            c.request_repaint()
+        });
         self.cmd = Commander::new(self.client.clone(), ctx.clone());
+        self.gpws =
+            crate::gpws::Gpws::start(&self.client, self.settings.terrain_warning, ctx.clone());
         self.ship_actions = None;
         self.actions_rx = None;
     }
@@ -654,6 +675,9 @@ impl CoPilot {
                     });
                 let label = self.i18n.tr("set-on-top");
                 ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
+                let label = self.i18n.tr("set-terrain-warning");
+                ui.add(sc_ui::switch(&mut self.draft.terrain_warning, label))
+                    .on_hover_text(self.i18n.tr("set-terrain-warning-hint"));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
@@ -690,6 +714,10 @@ impl CoPilot {
             self.draft.page = self.settings.page.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
+            self.gpws.enabled.store(
+                self.settings.terrain_warning,
+                std::sync::atomic::Ordering::Relaxed,
+            );
             ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
                 if self.settings.always_on_top {
@@ -821,8 +849,9 @@ impl CoPilot {
 impl eframe::App for CoPilot {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
-        // Animations (ECG, scan line, flashing lamps) and the clock.
-        ctx.request_repaint_after(Duration::from_millis(50));
+        // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)
+        // at the screen's rate, about 60 per second; nothing is drawn while minimized.
+        ctx.request_repaint_after(Duration::from_millis(16));
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
             self.fullscreen = !self.fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
@@ -874,6 +903,9 @@ impl eframe::App for CoPilot {
         self.apply_ops(ops);
         if !offline {
             self.detached_windows(&ctx);
+            self.floating_windows(&ctx);
+            let shown = std::mem::take(&mut self.windows_shown);
+            self.borderless.retain(|t, _| shown.contains(t));
         }
         self.settings_window(&ctx);
     }

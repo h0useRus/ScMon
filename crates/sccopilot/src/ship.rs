@@ -207,15 +207,34 @@ impl CoPilot {
         let hud = self.live.data::<Hud>("vehicle/hud");
         let doors = self.live.data::<Doors>("vehicle/doors");
         let shields = self.live.data::<Shields>("vehicle/shields");
-        cell_card(ui, &format!("MFD · {}", page.label()), ACCENT, |ui| {
-            let rect = ui.available_rect_before_wrap();
-            ui.allocate_rect(rect, egui::Sense::hover());
+        // The display's warning area (red border, messages in its top half): missile lock and proximity.
+        let warnings: Vec<(&str, bool)> = self
+            .live
+            .data::<Warnings>("vehicle/warnings")
+            .map(|w| {
+                [(w.misl, "MISSILE"), (w.prox, "PROXIMITY")]
+                    .into_iter()
+                    .filter(|(l, _)| l.is_major() || l.is_minor())
+                    .map(|(l, text)| (text, l.is_flashing()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let op_mode = self
+            .live
+            .data::<Player>("player")
+            .and_then(|p| p.operator_mode)
+            .and_then(mode_label);
+        let bare = self.bare;
+        let title = format!("MFD · {}", page.label());
+        let body = |ui: &mut egui::Ui| {
+            let area = ui.available_rect_before_wrap();
+            ui.allocate_rect(area, egui::Sense::hover());
+            // Always square: the largest square that fits the block, centred; it scales only as
+            // a square (1.0 at 640 px); below a minimum the bezel would not fit at all.
+            let side = area.width().min(area.height());
+            let rect = Rect::from_center_size(area.center(), vec2(side, side));
             let p = ui.painter().clone();
-            // Everything scales with the block (1.0 at about 620 x 640 px); below a minimum the
-            // bezel would not fit at all.
-            let k = (rect.width() / 620.0)
-                .min(rect.height() / 640.0)
-                .clamp(0.35, 1.8);
+            let k = (side / 640.0).clamp(0.35, 1.8);
             if rect.width() < 150.0 || rect.height() < 150.0 {
                 p.text(
                     rect.center(),
@@ -226,14 +245,16 @@ impl CoPilot {
                 );
                 return;
             }
-            p.rect_filled(rect, 14.0 * k, Color32::from_rgb(0x12, 0x19, 0x21));
+            // Square corners, like a cockpit MFD (alone in its window it fills it edge to edge).
+            let corner = 0.0;
+            p.rect_filled(rect, corner, Color32::from_rgb(0x12, 0x19, 0x21));
             p.rect_stroke(
                 rect,
-                14.0,
+                corner,
                 Stroke::new(1.5, Color32::from_rgb(0x2a, 0x34, 0x3e)),
                 StrokeKind::Inside,
             );
-            let screen = rect.shrink2(vec2(64.0, 62.0) * k);
+            let screen = rect.shrink(63.0 * k);
             p.rect_filled(screen, 18.0 * k, BG_DEEP);
             p.rect_stroke(screen, 18.0 * k, Stroke::new(1.0, LINE), StrokeKind::Inside);
 
@@ -422,7 +443,15 @@ impl CoPilot {
             }
 
             // The screen's content.
-            let inner = screen.shrink2(vec2(70.0, 34.0) * k);
+            let mut inner = screen.shrink2(vec2(70.0, 34.0) * k);
+            // The operator mode, boxed in the display's top left like a cockpit MFD's mode: the
+            // flight display places it itself, the other pages start below it.
+            if page != MfdPage::Flt
+                && let Some(m) = op_mode
+            {
+                let b = crate::pfd::mode_box(&p, inner.min, m, (13.0 * k).max(8.0));
+                inner.min.y = b.bottom() + 6.0 * k;
+            }
             match page {
                 MfdPage::Ship => {
                     let faces = shields
@@ -443,10 +472,19 @@ impl CoPilot {
                         ["TOP", "BOTTOM"],
                     );
                 }
-                MfdPage::Flt => self.mfd_flight(ui, inner),
+                MfdPage::Flt => self.mfd_flight(ui, inner, op_mode),
                 MfdPage::Pwr => self.mfd_power(ui, inner),
                 MfdPage::Wpn => self.mfd_weapons(ui, inner),
             }
+            let t = ui.input(|i| i.time);
+            crate::pfd::warning_area(
+                &p,
+                screen.shrink2(vec2(64.0, 28.0) * k),
+                inner,
+                &warnings,
+                (13.0 * k).max(8.0),
+                t,
+            );
             p.text(
                 rect.left_top() + vec2(18.0, 18.0) * k,
                 Align2::LEFT_CENTER,
@@ -461,19 +499,46 @@ impl CoPilot {
                 FontId::proportional((10.0 * k).max(7.0)),
                 if writable { OK } else { WARN },
             );
-        });
+        };
+        // In its own window the MFD is the whole window: no card around it.
+        if bare {
+            body(ui);
+        } else {
+            cell_card(ui, &title, ACCENT, body);
+        }
     }
 
     /// FLT page: the primary flight display (or the drive display of a ground vehicle).
-    fn mfd_flight(&self, ui: &mut egui::Ui, r: Rect) {
+    fn mfd_flight(&self, ui: &mut egui::Ui, r: Rect, op_mode: Option<&'static str>) {
         let f = self.live.data::<Flight>("vehicle/flight");
         let assists = self.live.data::<Assists>("vehicle/flight/assists");
         let veh = self.live.data::<Vehicle>("vehicle");
+        let quantum = self.live.data::<Quantum>("vehicle/quantum");
+        let fuel = self.live.data::<Fuel>("vehicle/fuel");
+        let marker = self.live.data::<HeadingMarker>("navigation/heading-marker");
+        let boost = self.live.data::<Boost>("vehicle/flight/boost");
+        let shields = self.live.data::<Shields>("vehicle/shields");
+        let power = self.live.data::<Power>("vehicle/power");
+        let qt_mode = self
+            .live
+            .data::<Player>("player")
+            .and_then(|p| p.operator_mode)
+            == Some(OperatorMode::QuantumNavigation);
         let data = crate::pfd::PfdData {
             flight: f.as_ref(),
             assists: assists.as_ref(),
             landed: veh.as_ref().and_then(|v| v.is_landed),
             kind: veh.as_ref().map_or(VehicleKind::Unknown, |v| v.kind),
+            quantum: quantum.as_ref(),
+            quantum_fuel: fuel.as_ref().and_then(|f| f.quantum_ratio),
+            hydrogen_fuel: fuel.map(|f| f.hydrogen_ratio),
+            qt_mode,
+            marker: marker.as_ref(),
+            gpws: self.gpws.active(),
+            op_mode,
+            boost: boost.as_ref(),
+            shields: shields.as_ref(),
+            engines: power.map(|p| p.powerplants && p.engines),
         };
         let t = ui.input(|i| i.time);
         crate::pfd::pfd(ui, r, &data, t);
@@ -934,5 +999,34 @@ fn done(id: &str) -> &'static str {
         "eject-done"
     } else {
         "exit-done"
+    }
+}
+
+/// The operator mode as an MFD shows it: NAV has QT, FLT, SCN; SCM has GUN, MSL, SCN.
+pub fn mode_label(m: OperatorMode) -> Option<&'static str> {
+    Some(match m {
+        OperatorMode::QuantumNavigation => "QT",
+        OperatorMode::Flight => "FLT",
+        OperatorMode::Scanning => "SCN",
+        OperatorMode::Combat => "GUN",
+        OperatorMode::Missile => "MSL",
+        OperatorMode::Mining => "MIN",
+        OperatorMode::Salvage => "SALV",
+        OperatorMode::Refuel => "REF",
+        OperatorMode::Turret => "TUR",
+        OperatorMode::Inactive | OperatorMode::Unknown => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_labels() {
+        assert_eq!(mode_label(OperatorMode::QuantumNavigation), Some("QT"));
+        assert_eq!(mode_label(OperatorMode::Combat), Some("GUN"));
+        assert_eq!(mode_label(OperatorMode::Missile), Some("MSL"));
+        assert_eq!(mode_label(OperatorMode::Inactive), None);
     }
 }

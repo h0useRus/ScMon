@@ -100,6 +100,19 @@ pub struct Screen {
     pub detached: bool,
     /// That window: x, y, width, height.
     pub window: Option<[f32; 4]>,
+    /// That window above all others; `None`: as the settings' always on top.
+    pub on_top: Option<bool>,
+}
+
+/// A block shown in its own window; its place on the screen waits for it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Floating {
+    pub id: String,
+    /// The window: x, y, width, height.
+    pub window: Option<[f32; 4]>,
+    /// Above all other windows; `None`: as the settings' always on top.
+    pub on_top: Option<bool>,
 }
 
 impl Screen {
@@ -131,6 +144,8 @@ pub struct Layout {
     pub screens: Vec<Screen>,
     /// Blocks on no screen (the tray of the layout editor).
     pub hidden: Vec<String>,
+    /// Blocks in their own windows.
+    pub floating: Vec<Floating>,
 }
 
 fn row(height: f32, blocks: &[&str]) -> Row {
@@ -231,6 +246,7 @@ impl Default for Layout {
                 ),
             ],
             hidden: Vec::new(),
+            floating: Vec::new(),
         }
     }
 }
@@ -269,6 +285,12 @@ pub enum Op {
     RemoveScreen(usize),
     Rename(usize, String),
     Detach(usize, bool),
+    /// A block in its own window, or back in its place.
+    Float(String, bool),
+    /// Screen `s`'s own window above all others.
+    ScreenOnTop(usize, bool),
+    /// A block's own window above all others.
+    BlockOnTop(String, bool),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -327,6 +349,17 @@ impl Layout {
         if self.screens.is_empty() {
             *self = Layout::default();
         }
+        // Only blocks on a screen float, each once.
+        let mut once = std::collections::HashSet::new();
+        let floating = std::mem::take(&mut self.floating);
+        self.floating = floating
+            .into_iter()
+            .filter(|f| self.find(&f.id).is_some() && once.insert(f.id.clone()))
+            .collect();
+    }
+
+    pub fn floating(&self, id: &str) -> bool {
+        self.floating.iter().any(|f| f.id == id)
     }
 
     pub fn find(&self, id: &str) -> Option<Place> {
@@ -439,6 +472,26 @@ impl Layout {
                     sc.detached = on;
                 }
             }
+            Op::Float(id, on) => {
+                if !on {
+                    self.floating.retain(|f| f.id != id);
+                } else if self.find(&id).is_some() && !self.floating(&id) {
+                    self.floating.push(Floating {
+                        id,
+                        ..Default::default()
+                    });
+                }
+            }
+            Op::ScreenOnTop(s, on) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.on_top = Some(on);
+                }
+            }
+            Op::BlockOnTop(id, on) => {
+                if let Some(f) = self.floating.iter_mut().find(|f| f.id == id) {
+                    f.on_top = Some(on);
+                }
+            }
         }
         *self != before
     }
@@ -526,6 +579,7 @@ impl Layout {
             Target::Tray => {
                 self.take(id);
                 self.hidden.push(id.to_string());
+                self.floating.retain(|f| f.id != id);
             }
         }
     }
@@ -700,6 +754,29 @@ mod tests {
     }
 
     #[test]
+    fn floating_blocks() {
+        let mut l = Layout::default();
+        assert!(l.apply(Op::Float("mfd".into(), true)));
+        assert!(!l.apply(Op::Float("mfd".into(), true)), "once");
+        assert!(l.floating("mfd"));
+        assert!(l.find("mfd").is_some(), "keeps its place");
+        assert!(l.apply(Op::BlockOnTop("mfd".into(), true)));
+        assert_eq!(l.floating[0].on_top, Some(true));
+        // Hidden blocks do not float.
+        l.apply(Op::Move("mfd".into(), Target::Tray));
+        assert!(!l.floating("mfd"));
+        assert!(!l.apply(Op::Float("mfd".into(), true)));
+        // Unknown or unplaced ones are dropped when loaded.
+        l.floating.push(Floating {
+            id: "nonsense".into(),
+            ..Default::default()
+        });
+        l.normalize();
+        assert!(l.floating.is_empty());
+        every_block_once(&l);
+    }
+
+    #[test]
     fn saves_and_loads() {
         #[derive(Serialize, Deserialize)]
         struct Wrap {
@@ -708,6 +785,8 @@ mod tests {
         let mut l = Layout::default();
         l.apply(Op::AddScreen("Mine".into()));
         l.apply(Op::Detach(1, true));
+        l.apply(Op::ScreenOnTop(1, true));
+        l.apply(Op::Float("pulse".into(), true));
         let text = toml::to_string_pretty(&Wrap { layout: l.clone() }).unwrap();
         let back: Wrap = toml::from_str(&text).unwrap();
         assert_eq!(back.layout, l);

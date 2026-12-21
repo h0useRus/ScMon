@@ -575,6 +575,7 @@ fn event_look(k: EventKind) -> (&'static str, Color32) {
         ActorEnterSeat | VehicleChanged => (icon::AIRPLANE_TILT, GLOW),
         ActorLeaveSeat | VehicleLeft => (icon::SIGN_OUT, MUTED),
         QuantumStarted | QuantumArrived => (icon::LIGHTNING, GLOW),
+        QuantumInterrupted => (icon::LIGHTNING, BAD),
         ContractChanged | ObjectiveChanged => (icon::CHECK, OK),
         MasterModeChanged => (icon::SWAP, ACCENT),
         TelemetryConnected => (icon::PLUGS_CONNECTED, OK),

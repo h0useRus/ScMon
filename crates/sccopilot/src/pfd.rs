@@ -8,12 +8,14 @@
 //!
 //! Ground vehicles, grav-lev bikes and boats get a drive display instead: G, speed in km/h, a
 //! compass rose with the grade of the slope, and the elevation.
+//!
+//! While the quantum drive aligns or travels, the quantum display (crate::qtd) takes the page.
 
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MUTED, OK, TEXT, WARN};
-use scmon_model::{Assist, Assists, Flight, VehicleKind};
+use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MARKER, MUTED, OK, TEXT, WARN};
+use scmon_model::{Assist, Assists, Boost, Flight, HeadingMarker, Quantum, Shields, VehicleKind};
 
 use crate::flight::fmt_dist;
 
@@ -23,7 +25,49 @@ pub struct PfdData<'a> {
     pub assists: Option<&'a Assists>,
     pub landed: Option<bool>,
     pub kind: VehicleKind,
+    /// Aligning or traveling: the quantum display replaces the flight display (crate::qtd).
+    pub quantum: Option<&'a Quantum>,
+    pub quantum_fuel: Option<f32>,
+    /// Hydrogen (flight) fuel 0..1, in the mode row outside quantum travel.
+    pub hydrogen_fuel: Option<f32>,
+    /// The player is in the QT operator mode (the quantum UI shows over the flight display).
+    pub qt_mode: bool,
+    /// The heading marker set through ScMon's API (purple diamond on the heading tape).
+    pub marker: Option<&'a HeadingMarker>,
+    /// Ground proximity warning in force (crate::gpws).
+    pub gpws: Option<crate::gpws::Callout>,
+    /// The operator mode's short name (QT, FLT, GUN...), the first cell of the mode row.
+    pub op_mode: Option<&'static str>,
+    /// In space: boost reserve and shields.
+    pub boost: Option<&'a Boost>,
+    pub shields: Option<&'a Shields>,
+    /// Power plant and engines on; landed with them off is standby.
+    pub engines: Option<bool>,
 }
+
+fn mode_box_size(p: &Painter, label: &str, fs: f32) -> egui::Vec2 {
+    let g = p.layout_no_wrap(label.to_string(), font(fs), sc_ui::MODE);
+    g.size() + vec2(fs * 0.8, fs * 0.3)
+}
+
+/// The operator mode boxed in cyan, its top left corner at `at`, like a cockpit MFD's mode.
+/// Returns the box.
+pub fn mode_box(p: &Painter, at: egui::Pos2, label: &str, fs: f32) -> Rect {
+    let g = p.layout_no_wrap(label.to_string(), font(fs), sc_ui::MODE);
+    let b = Rect::from_min_size(at, mode_box_size(p, label, fs));
+    p.rect_filled(b, 2.0, BG_DEEP);
+    p.rect_stroke(
+        b,
+        2.0,
+        Stroke::new(1.5, sc_ui::MODE),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(b.center() - g.size() / 2.0, g, sc_ui::MODE);
+    b
+}
+
+/// The mode row's background.
+const ROW_FILL: Color32 = Color32::from_black_alpha(80);
 
 fn font(size: f32) -> FontId {
     FontId::proportional(size)
@@ -107,7 +151,23 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     let f = d.flight;
     let ground_view = is_ground(d.kind);
 
-    let fma = Rect::from_min_size(rect.min, vec2(rect.width(), fs * 2.0));
+    let mut fma = Rect::from_min_size(rect.min, vec2(rect.width(), fs * 2.0));
+    // The mode row's background; the operator mode is its first cell (cyan), the strip's cells
+    // (flight or quantum) after it.
+    p.rect_filled(fma, 4.0, ROW_FILL);
+    if let Some(m) = d.op_mode {
+        let cell = Rect::from_min_size(fma.min, vec2(fma.width() / 6.0, fma.height()));
+        // Boxed in cyan, centred in its cell: always in the same place.
+        mode_box(&p, cell.center() - mode_box_size(&p, m, fs) / 2.0, m, fs);
+        p.line_segment(
+            [
+                pos2(cell.right(), cell.top() + 4.0),
+                pos2(cell.right(), cell.bottom() - 4.0),
+            ],
+            Stroke::new(1.0, LINE),
+        );
+        fma.min.x = cell.right();
+    }
     let hdg_h = if ground_view { 0.0 } else { fs * 3.4 };
     let mid = Rect::from_min_max(
         pos2(rect.left(), fma.bottom() + 6.0),
@@ -139,11 +199,96 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     let alt = col(alt_right - alt_w, alt_right);
     let centre = col(spd.right() + gap, alt.left() - gap);
 
+    let ctx = ui.ctx().clone();
+    // The telemetry comes 20 times a second; the readouts glide between frames.
+    let speed = f
+        .map(|f| f.speed_mps)
+        .filter(|s| s.is_finite())
+        .map(|v| smooth(&ctx, "spd", v, false));
+    let heading_deg = f
+        .map(|f| f.heading_deg)
+        .filter(|h| h.is_finite())
+        .map(|v| smooth(&ctx, "hdg", v, true));
+    let hdg = Rect::from_min_max(
+        pos2(centre.left(), rect.bottom() - hdg_h),
+        pos2(centre.right(), rect.bottom()),
+    );
+    // Right of the heading tape: the fuel readout.
+    let fuel_r = Rect::from_min_max(
+        pos2(hdg.right(), hdg.top()),
+        pos2(rect.right(), hdg.bottom()),
+    );
+    // The quantum display fades in over the flight display (and out after the jump).
+    let q_live = d
+        .quantum
+        .filter(|q| !ground_view && crate::qtd::active(Some(q)));
+    let q_shown = crate::qtd::remember(&ctx, q_live);
+    // An interrupted jump stays on screen a few seconds after the drive drops out.
+    let watch = crate::qtd::watch(&ctx, q_live, speed, t);
+    let hold = watch.holding(t);
+    let interrupted = watch.interrupted() && (hold || q_live.is_some());
+    let fade = ctx.animate_bool_with_time(
+        egui::Id::unique("sccopilot-pfd-qtd-fade"),
+        q_live.is_some() || hold,
+        0.6,
+    );
+    let q_full = q_live.cloned().or_else(|| q_shown.clone().filter(|_| hold));
+    if fade >= 1.0
+        && let Some(q) = q_full.as_ref()
+    {
+        crate::qtd::draw(ui, &p, fma, mid, centre, q, interrupted, speed, fs, t);
+        heading(&p, hdg, heading_deg, d.marker, fs);
+        fuel_readout(&p, fuel_r, d, fs);
+        return;
+    }
+    if q_live.is_none() {
+        crate::qtd::reset(&ctx);
+    }
+    let overlay = |ui: &egui::Ui, p: &Painter| {
+        if fade > 0.0
+            && let Some(q) = q_shown.as_ref()
+        {
+            let mut qp = p.clone();
+            qp.multiply_opacity(fade);
+            qp.rect_filled(fma.union(mid), 0.0, BG_DEEP);
+            qp.rect_filled(fma, 0.0, ROW_FILL);
+            crate::qtd::draw(ui, &qp, fma, mid, centre, q, interrupted, speed, fs, t);
+        }
+    };
+
     mode_strip(&p, fma, d, fs);
+
+    let altitude = f
+        .and_then(|f| f.altitude_m)
+        .filter(|a| a.is_finite())
+        .map(|v| smooth(&ctx, "alt", v, false));
+    // In space (no altitude, flying): the nav ball with readouts round it instead of the tapes.
+    let space = !ground_view && f.is_some() && altitude.is_none() && d.landed != Some(true);
+    if space {
+        // The climb or descent (against the nearest body, when the game gives one) tilts the
+        // ball; level without it.
+        let vs = f
+            .map(|f| f.vertical_speed_mps)
+            .filter(|v| v.is_finite())
+            .map(|v| smooth(&ctx, "vs", v, false));
+        let pitch = speed.zip(vs).map_or(0.0, |(s, v)| path_angle_deg(s, v));
+        navball(&p, mid, d, speed, heading_deg, pitch, fs);
+        if let Some(q) = d
+            .quantum
+            .filter(|q| crate::qtd::spooling(Some(q), d.qt_mode))
+        {
+            let rad = (mid.height() * 0.5 - fs * 0.9).min(mid.width() * 0.5 - fs);
+            let ball = Rect::from_center_size(mid.center(), vec2(rad * 2.0, rad * 2.0));
+            crate::qtd::spool_rings(&p, mid, ball, q, false, true, fs, t);
+        }
+        heading(&p, hdg, heading_deg, d.marker, fs);
+        fuel_readout(&p, fuel_r, d, fs);
+        overlay(ui, &p);
+        return;
+    }
     g_gauge(&p, g_r, f, fs, t);
 
     // Speed tape (km/h on the ground) and trend arrow.
-    let speed = f.map(|f| f.speed_mps).filter(|s| s.is_finite());
     let acc = speed.map_or(0.0, |s| speed_trend(ui.ctx(), t, s));
     let (unit, title) = if ground_view {
         (3.6, "SPD km/h")
@@ -152,6 +297,20 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     };
     let shown = speed.map(|s| s * unit);
     tape(&p, spd, shown, Side::Speed, fs, None, title, 10.0);
+    // The speed limiter on: SPD boxed in cyan under the speed tape (the game may send it active
+    // without enabled).
+    if d.assists
+        .and_then(|a| a.speed_limiter)
+        .is_some_and(|x| x.active)
+    {
+        let size = mode_box_size(&p, "SPD", fs);
+        let y = if ground_view {
+            spd.bottom() - size.y - 4.0
+        } else {
+            hdg.center().y - size.y / 2.0
+        };
+        mode_box(&p, pos2(spd.center().x - size.x / 2.0, y), "SPD", fs);
+    }
     if let Some(s) = shown {
         let step = nice_step(s, 10.0);
         let ppu = (spd.height() - fs * 1.5) / (7.0 * step);
@@ -170,10 +329,10 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     }
 
     // Altitude tape with the ground under it (elevation on the ground).
-    let altitude = f.and_then(|f| f.altitude_m).filter(|a| a.is_finite());
     let radar = f
         .and_then(|f| f.radar_altitude_m)
-        .filter(|a| a.is_finite() && *a >= 0.0);
+        .filter(|a| a.is_finite() && *a >= 0.0)
+        .map(|v| smooth(&ctx, "radar", v, false));
     let terrain = if ground_view {
         None
     } else {
@@ -191,8 +350,10 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         20.0,
     );
 
-    let vs = f.map(|f| f.vertical_speed_mps).filter(|v| v.is_finite());
-    let heading_deg = f.map(|f| f.heading_deg).filter(|h| h.is_finite());
+    let vs = f
+        .map(|f| f.vertical_speed_mps)
+        .filter(|v| v.is_finite())
+        .map(|v| smooth(&ctx, "vs", v, false));
     if ground_view {
         let slope = speed.zip(vs).map(|(s, v)| path_angle_deg(s, v));
         ground_panel(&p, centre, heading_deg, slope, radar, d.kind, fs);
@@ -203,20 +364,74 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         (Some(s), Some(v), Some(_)) => Some(path_angle_deg(s, v)),
         _ => None,
     };
-    attitude(&p, centre, pitch, radar, fs, d.landed == Some(true));
-    let hdg = Rect::from_min_max(
-        pos2(centre.left(), rect.bottom() - hdg_h),
-        pos2(centre.right(), rect.bottom()),
-    );
-    heading(&p, hdg, heading_deg, fs);
+    // Landed with the engines off: standby.
+    let label = match (d.landed == Some(true), d.engines) {
+        (true, Some(false)) => "STANDBY",
+        (true, _) => "LANDED",
+        _ => "NO HORIZON",
+    };
+    attitude(&p, centre, pitch, radar, fs, label);
+    if let Some(q) = d
+        .quantum
+        .filter(|q| crate::qtd::spooling(Some(q), d.qt_mode))
+    {
+        crate::qtd::spool_rings(&p, mid, centre, q, d.landed == Some(true), false, fs, t);
+    }
+    if let Some(c) = d.gpws {
+        gpws_box(&p, centre, c, fs);
+    }
+    heading(&p, hdg, heading_deg, d.marker, fs);
+    fuel_readout(&p, fuel_r, d, fs);
+    overlay(ui, &p);
+}
+
+/// A readout eased toward the latest telemetry value (time constant 60 ms), kept in egui's
+/// memory per `key`. `wrap`: degrees, eased the short way round. Jumps (a new vehicle, a
+/// teleport) are taken at once.
+fn smooth(ctx: &egui::Context, key: &str, target: f32, wrap: bool) -> f32 {
+    let id = egui::Id::unique(("sccopilot-pfd-smooth", key));
+    let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
+    let prev = ctx.data(|d| d.get_temp::<f32>(id));
+    let next = match prev {
+        Some(v) if v.is_finite() => {
+            let mut diff = target - v;
+            if wrap {
+                diff = (diff + 540.0).rem_euclid(360.0) - 180.0;
+            }
+            if diff.abs() > target.abs().max(100.0) * 2.0 && !wrap {
+                target
+            } else {
+                let k = 1.0 - (-dt / 0.06).exp();
+                let v = v + diff * k;
+                if wrap { v.rem_euclid(360.0) } else { v }
+            }
+        }
+        _ => target,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, next));
+    next
+}
+
+/// The ground proximity warning in the lower half of the attitude: red PULL UP, amber caution.
+fn gpws_box(p: &Painter, r: Rect, c: crate::gpws::Callout, fs: f32) {
+    let color = if c.is_warning() { BAD } else { WARN };
+    let size = fs * 1.6;
+    let galley = p.layout_no_wrap(c.label().to_string(), font(size), color);
+    let at = pos2(r.center().x, r.top() + r.height() * 0.72);
+    let b = Rect::from_center_size(at, galley.size() + vec2(size * 0.9, size * 0.45));
+    p.rect_filled(b, 3.0, BG_DEEP);
+    p.rect_stroke(b, 3.0, Stroke::new(2.0, color), StrokeKind::Inside);
+    p.galley(b.center() - galley.size() / 2.0, galley, color);
 }
 
 /// Mode strip. Flight: coupling, ESP, G-safe, cruise / speed limiter, landed. Ground: the kind
 /// of vehicle and the assists it has. Green active, gray off.
+/// The mode row's cells in `r` (`pfd` draws the row's background).
 fn mode_strip(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
-    p.rect_filled(r, 4.0, Color32::from_black_alpha(80));
     let a = d.assists;
-    let on = |x: Option<Assist>| x.filter(|x| x.enabled).map(|x| x.active);
+    // The game may send an assist active without enabled (the speed limiter does): active means
+    // the vehicle has it.
+    let on = |x: Option<Assist>| x.filter(|x| x.enabled || x.active).map(|x| x.active);
     let flag = |x: Option<Assist>, name: &'static str| match on(x) {
         Some(true) => (name, OK),
         _ => (name, LINE_STRONG),
@@ -275,6 +490,68 @@ fn mode_strip(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
             font(fs * 0.95),
             *c,
         );
+    }
+}
+
+/// Both fuels in small text right of the heading tape, always: hydrogen above, quantum below.
+fn fuel_readout(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
+    if r.width() < fs * 3.0 {
+        return;
+    }
+    let line = |label: &str, v: Option<f32>| match v.filter(|f| f.is_finite()) {
+        Some(f) => (format!("{label} {:.0} %", f * 100.0), fuel_color(f)),
+        None => (format!("{label} —"), MUTED),
+    };
+    // The icons of the power page: a fuel pump for hydrogen, the atom for the quantum drive.
+    let rows = [
+        line(sc_ui::icon::GAS_PUMP, d.hydrogen_fuel),
+        line(sc_ui::icon::ATOM, d.quantum_fuel),
+    ];
+    let size = fs + 1.0;
+    let x = r.left() + fs * 0.6;
+    for (i, (text, c)) in rows.into_iter().enumerate() {
+        let y = r.center().y + (i as f32 - 0.5) * size * 1.3;
+        p.text(pos2(x, y), Align2::LEFT_CENTER, text, font(size), c);
+    }
+}
+
+/// The warning area of a display: a bold red border around `display` and the warnings in red
+/// boxes in the top half of `area` (one under another; flashing ones blink). Empty: nothing.
+pub fn warning_area(
+    p: &Painter,
+    display: Rect,
+    area: Rect,
+    warnings: &[(&str, bool)],
+    fs: f32,
+    t: f64,
+) {
+    if warnings.is_empty() {
+        return;
+    }
+    p.rect_stroke(display, 4.0, Stroke::new(3.0, BAD), StrokeKind::Outside);
+    let blink_off = (t * 2.5).fract() > 0.6;
+    let size = fs * 1.4;
+    let mut y = area.top() + area.height() * 0.22;
+    for (text, flashing) in warnings {
+        let g = p.layout_no_wrap(text.to_string(), font(size), BAD);
+        let b = Rect::from_center_size(pos2(area.center().x, y), g.size() + vec2(size, size * 0.5));
+        if !(*flashing && blink_off) {
+            p.rect_filled(b, 3.0, Color32::from_black_alpha(200));
+            p.rect_stroke(b, 3.0, Stroke::new(2.0, BAD), StrokeKind::Inside);
+            p.galley(b.center() - g.size() / 2.0, g, BAD);
+        }
+        y += b.height() + size * 0.4;
+    }
+}
+
+/// A fuel level's colour: red below 10 %, amber below 25 %, else green.
+pub fn fuel_color(f: f32) -> Color32 {
+    if f < 0.1 {
+        BAD
+    } else if f < 0.25 {
+        WARN
+    } else {
+        OK
     }
 }
 
@@ -764,7 +1041,7 @@ fn vertical_speed(p: &Painter, r: Rect, vs: Option<f32>, radar: Option<f32>, fs:
 
 /// Attitude: sky over ground split by the horizon at the flight path angle, pitch ladder,
 /// aircraft symbol, radar altitude when close to the ground.
-fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f32, landed: bool) {
+fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f32, label: &str) {
     let clip = p.with_clip_rect(r);
     let sky = ACCENT.gamma_multiply(0.42);
     let earth = WARN.gamma_multiply(0.30);
@@ -829,7 +1106,6 @@ fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f3
         }
         None => {
             clip.rect_filled(r, 0.0, sky.gamma_multiply(0.5));
-            let label = if landed { "LANDED" } else { "NO HORIZON" };
             let pos = pos2(c.x, r.top() + r.height() * 0.3);
             let g = p.layout_no_wrap(label.into(), font(fs * 1.1), WARN);
             let b = Rect::from_center_size(pos, g.size() + vec2(12.0, 6.0));
@@ -839,8 +1115,351 @@ fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f3
         }
     }
     p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    wings(p, r, fs);
 
-    // Aircraft symbol: amber wings with a dark outline, center square.
+    // Radar altitude below 750 m: green, amber below 30 m.
+    if let Some(ra) = radar.filter(|a| *a < 750.0) {
+        let color = if ra < 30.0 { WARN } else { OK };
+        p.text(
+            pos2(r.center().x, r.bottom() - fs * 1.6),
+            Align2::CENTER_CENTER,
+            format!("{ra:.0}"),
+            font(fs * 1.6),
+            color,
+        );
+    }
+}
+
+/// A readout box: its title small above the value.
+fn readout(p: &Painter, r: Rect, title: &str, value: String, color: Color32, fs: f32) {
+    p.rect_filled(r, 4.0, BG_DEEP);
+    p.rect_stroke(r, 4.0, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
+    p.text(
+        pos2(r.center().x, r.top() + r.height() * 0.3),
+        Align2::CENTER_CENTER,
+        title,
+        font(fs * 0.75),
+        MUTED,
+    );
+    p.text(
+        pos2(r.center().x, r.top() + r.height() * 0.68),
+        Align2::CENTER_CENTER,
+        value,
+        font(fs * 1.25),
+        color,
+    );
+}
+
+/// Speed in m/s, in km/s from 1 km/s.
+pub fn fmt_speed(s: f32) -> String {
+    if s >= 1000.0 {
+        format!("{:.2} km/s", s / 1000.0)
+    } else {
+        format!("{s:.0} m/s")
+    }
+}
+
+/// Where a point of the ball (heading `lon`, elevation `lat`, degrees) shows when the nose
+/// points at heading `hdg` and elevation `pitch`: the nose is the middle of the ball, so the
+/// ball turns under it. Returns the offset from the centre and the depth (> 0: the front side).
+pub fn ball_point(lon: f32, lat: f32, hdg: f32, pitch: f32, radius: f32) -> (egui::Vec2, f32) {
+    let (rel, lat, p) = (
+        (lon - hdg).to_radians(),
+        lat.to_radians(),
+        pitch.to_radians(),
+    );
+    let (x, y, z) = (rel.sin() * lat.cos(), lat.sin(), rel.cos() * lat.cos());
+    // Turn the ball down by the pitch: the nose's point comes to the middle.
+    let (y2, z2) = (y * p.cos() - z * p.sin(), y * p.sin() + z * p.cos());
+    (vec2(x, -y2) * radius, z2)
+}
+
+/// A line over the ball through `pts` (heading, elevation), only its front side (broken where
+/// it goes round the back).
+fn ball_line(
+    p: &Painter,
+    c: Pos2,
+    pts: impl Iterator<Item = (f32, f32)>,
+    hdg: f32,
+    pitch: f32,
+    rad: f32,
+    stroke: Stroke,
+) {
+    let mut run: Vec<Pos2> = Vec::new();
+    for (lon, lat) in pts {
+        let (v, z) = ball_point(lon, lat, hdg, pitch, rad);
+        if z > 0.0 {
+            run.push(c + v);
+        } else if run.len() > 1 {
+            p.add(Shape::line(std::mem::take(&mut run), stroke));
+        } else {
+            run.clear();
+        }
+    }
+    if run.len() > 1 {
+        p.add(Shape::line(run, stroke));
+    }
+}
+
+/// Space: a nav ball in the middle that turns under the ship's nose (heading round the
+/// equator, the climb or descent up and down it; the telemetry has no roll), the heading boxed
+/// on top, and speed, G load, boost reserve and shields in the corners.
+fn navball(
+    p: &Painter,
+    r: Rect,
+    d: &PfdData,
+    speed: Option<f32>,
+    heading: Option<f32>,
+    pitch: f32,
+    fs: f32,
+) {
+    let bw = (r.width() * 0.25).max(fs * 6.0);
+    let bh = fs * 3.0;
+    let c = r.center();
+    let rad = (r.height() * 0.5 - fs * 0.9).min(r.width() * 0.5 - fs);
+    let h = heading.unwrap_or(0.0);
+    let pitch = pitch.clamp(-89.0, 89.0);
+    // Opaque (one is drawn over the other).
+    let sky = BG_DEEP.blend(ACCENT.gamma_multiply(0.42));
+    let ground = BG_DEEP.blend(WARN.gamma_multiply(0.30));
+
+    // Sky and ground split by the horizon (the equator seen from the nose): the disk in the
+    // colour below the nose's side, the other side as one convex shape over it.
+    let horizon: Vec<Pos2> = (0..=48)
+        .map(|i| {
+            let lon = h - 90.0 + 180.0 * i as f32 / 48.0;
+            c + ball_point(lon, 0.0, h, pitch, rad).0
+        })
+        .collect();
+    let rim = |from: f32, to: f32| -> Vec<Pos2> {
+        (0..=48)
+            .map(|i| {
+                let a = (from + (to - from) * i as f32 / 48.0).to_radians();
+                c + vec2(a.cos(), a.sin()) * rad
+            })
+            .collect()
+    };
+    if pitch >= 0.0 {
+        // Nose up: the horizon bends down; the sky above it.
+        p.circle_filled(c, rad, ground);
+        let mut sky_shape = horizon.clone();
+        sky_shape.extend(rim(0.0, -180.0));
+        p.add(Shape::convex_polygon(sky_shape, sky, Stroke::NONE));
+    } else {
+        p.circle_filled(c, rad, sky);
+        let mut ground_shape = horizon.clone();
+        ground_shape.extend(rim(0.0, 180.0));
+        p.add(Shape::convex_polygon(ground_shape, ground, Stroke::NONE));
+    }
+    for k in 0..8 {
+        let w = rad * 0.025;
+        p.circle_stroke(
+            c,
+            rad - w * (k as f32 + 0.5),
+            Stroke::new(w, Color32::from_black_alpha(90 - k * 11)),
+        );
+    }
+    // Lines of heading every 10° (stronger every 30°), elevation every 10°.
+    for lon in (0..360).step_by(10) {
+        let lon = lon as f32;
+        let major = lon % 30.0 == 0.0;
+        let stroke = Stroke::new(
+            if major { 1.4 } else { 1.0 },
+            TEXT.gamma_multiply(if major { 0.55 } else { 0.22 }),
+        );
+        ball_line(
+            p,
+            c,
+            (-18..=18).map(|j| (lon, j as f32 * 5.0)),
+            h,
+            pitch,
+            rad,
+            stroke,
+        );
+        let (v, z) = ball_point(lon, -6.0, h, pitch, rad);
+        if major && z > 0.3 {
+            let deg = lon as i32 % 360;
+            let text = match deg {
+                0 => "N".to_string(),
+                90 => "E".into(),
+                180 => "S".into(),
+                270 => "W".into(),
+                _ => format!("{deg:03}"),
+            };
+            p.text(
+                c + v,
+                Align2::CENTER_CENTER,
+                text,
+                font(fs * 0.85),
+                TEXT.gamma_multiply(z),
+            );
+        }
+    }
+    for lat in (-80i32..=80).step_by(10) {
+        let lat_f = lat as f32;
+        let stroke = if lat == 0 {
+            Stroke::new(2.0, TEXT)
+        } else {
+            Stroke::new(1.0, TEXT.gamma_multiply(0.22))
+        };
+        ball_line(
+            p,
+            c,
+            (0..=72).map(|j| (h - 180.0 + j as f32 * 5.0, lat_f)),
+            h,
+            pitch,
+            rad,
+            stroke,
+        );
+        // Elevations written a little left of the nose's heading.
+        let (v, z) = ball_point(h - 14.0, lat_f, h, pitch, rad);
+        if lat != 0 && z > 0.3 {
+            p.text(
+                c + v,
+                Align2::CENTER_CENTER,
+                format!("{}", lat.abs()),
+                font(fs * 0.7),
+                TEXT.gamma_multiply(0.5 * z),
+            );
+        }
+    }
+    p.circle_stroke(c, rad, Stroke::new(2.0, LINE_STRONG));
+    // Marks left and right at the nose's level.
+    for s in [-1.0f32, 1.0] {
+        let x = c.x + s * (rad + 2.0);
+        p.add(Shape::convex_polygon(
+            vec![
+                pos2(x, c.y),
+                pos2(x + s * fs * 0.7, c.y - fs * 0.45),
+                pos2(x + s * fs * 0.7, c.y + fs * 0.45),
+            ],
+            WARN,
+            Stroke::NONE,
+        ));
+    }
+
+    // The heading marker set through the API: a purple diamond on the horizon at its heading;
+    // behind the ball an outline on the rim, on the side to turn to.
+    if let Some(m) = d.marker {
+        let off = marker_offset(h, m.heading_deg);
+        let s = fs * 0.6;
+        let (v, z) = ball_point(m.heading_deg, 0.0, h, pitch, rad);
+        let (at, filled) = if z > 0.17 {
+            (c + v, true)
+        } else {
+            (c + vec2(off.signum() * (rad - s * 1.5), v.y), false)
+        };
+        let pts = vec![
+            at + vec2(0.0, -s),
+            at + vec2(s, 0.0),
+            at + vec2(0.0, s),
+            at + vec2(-s, 0.0),
+        ];
+        if filled {
+            p.add(Shape::convex_polygon(
+                pts,
+                MARKER,
+                Stroke::new(1.0, BG_DEEP),
+            ));
+        } else {
+            p.add(Shape::closed_line(pts, Stroke::new(2.0, MARKER)));
+        }
+    }
+
+    // The ship: wings fixed in the middle, the nose marker on them with the heading and the
+    // elevation under it.
+    wings(p, Rect::from_center_size(c, vec2(rad * 2.0, rad * 2.0)), fs);
+    nose_marker(p, c, fs);
+    if let Some(hd) = heading {
+        p.text(
+            c + vec2(0.0, fs * 2.2),
+            Align2::CENTER_CENTER,
+            format!("{:03.0}° {pitch:+.0}°", hd.rem_euclid(360.0)),
+            font(fs * 0.9),
+            OK,
+        );
+    }
+
+    // Heading boxed on the top of the ball.
+    let hb = Rect::from_center_size(pos2(c.x, c.y - rad), vec2(fs * 5.2, fs * 1.9));
+    p.rect_filled(hb, 4.0, BG_DEEP);
+    p.rect_stroke(hb, 4.0, Stroke::new(1.5, TEXT), StrokeKind::Inside);
+    p.text(
+        hb.center(),
+        Align2::CENTER_CENTER,
+        heading.map_or("—".into(), |h| format!("{:05.1}°", h.rem_euclid(360.0))),
+        font(fs * 1.2),
+        OK,
+    );
+
+    // The corners.
+    let corner = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), vec2(bw, bh));
+    let (left, right, top, bottom) = (r.left(), r.right() - bw, r.top(), r.bottom() - bh);
+    readout(
+        p,
+        corner(left, top),
+        "SPEED",
+        speed.map_or("—".into(), fmt_speed),
+        TEXT,
+        fs,
+    );
+    let g = d.flight.and_then(|f| f.g_load).filter(|g| g.is_finite());
+    readout(
+        p,
+        corner(right, top),
+        "G LOAD",
+        g.map_or("—".into(), |g| format!("{g:.1} g")),
+        TEXT,
+        fs,
+    );
+    let (boost, bc) = match d.boost {
+        Some(b) => (
+            format!("{:.0} %", b.reserves_ratio * 100.0),
+            if b.critical {
+                BAD
+            } else if b.engaged {
+                GLOW
+            } else {
+                TEXT
+            },
+        ),
+        None => ("—".into(), MUTED),
+    };
+    readout(p, corner(left, bottom), "BOOST", boost, bc, fs);
+    let (shld, sc) = match d.shields {
+        Some(s) => (
+            format!("{:.0} %", s.level_ratio * 100.0),
+            fuel_color(s.level_ratio * 0.5),
+        ),
+        None => ("—".into(), MUTED),
+    };
+    readout(p, corner(right, bottom), "SHIELDS", shld, sc, fs);
+    // The speed limiter on: SPD boxed in cyan under the speed.
+    if d.assists
+        .and_then(|a| a.speed_limiter)
+        .is_some_and(|x| x.active)
+    {
+        mode_box(p, pos2(left + fs * 0.3, top + bh + fs * 0.4), "SPD", fs);
+    }
+}
+
+/// The nose marker: a green circle with three prongs (up, left, right), outlined in black.
+fn nose_marker(p: &Painter, at: Pos2, fs: f32) {
+    let r = fs * 0.65;
+    let prong = fs * 0.6;
+    for (w, col) in [(4.5, Color32::BLACK), (2.2, OK)] {
+        let s = Stroke::new(w, col);
+        p.circle_stroke(at, r, s);
+        p.line_segment([at + vec2(0.0, -r), at + vec2(0.0, -r - prong)], s);
+        p.line_segment([at + vec2(-r, 0.0), at + vec2(-r - prong, 0.0)], s);
+        p.line_segment([at + vec2(r, 0.0), at + vec2(r + prong, 0.0)], s);
+    }
+    p.circle_filled(at, 2.0, OK);
+}
+
+/// Aircraft symbol in the middle of `r`: amber wings with a dark outline, centre square.
+fn wings(p: &Painter, r: Rect, fs: f32) {
+    let c = r.center();
     let wing = r.width() * 0.2;
     let gap = r.width() * 0.09;
     let drop = fs * 1.1;
@@ -856,22 +1475,12 @@ fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f3
     let sq = Rect::from_center_size(c, vec2(7.0, 7.0));
     p.rect_filled(sq.expand(1.5), 0.0, Color32::BLACK);
     p.rect_filled(sq, 0.0, WARN);
-
-    // Radar altitude below 750 m: green, amber below 30 m.
-    if let Some(ra) = radar.filter(|a| *a < 750.0) {
-        let color = if ra < 30.0 { WARN } else { OK };
-        p.text(
-            pos2(c.x, r.bottom() - fs * 1.6),
-            Align2::CENTER_CENTER,
-            format!("{ra:.0}"),
-            font(fs * 1.6),
-            color,
-        );
-    }
 }
 
-/// Heading tape: ±35°, labels every 10° (N, E, S, W at the cardinal points).
-fn heading(p: &Painter, r: Rect, hdg: Option<f32>, fs: f32) {
+/// Heading tape: ±35°, labels every 10° (N, E, S, W at the cardinal points); the heading marker
+/// as a filled purple diamond (an outline on the edge with an arrow the short way when off the
+/// tape).
+fn heading(p: &Painter, r: Rect, hdg: Option<f32>, marker: Option<&HeadingMarker>, fs: f32) {
     p.rect_filled(r, 2.0, Color32::from_black_alpha(90));
     p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
     let Some(h) = hdg else {
@@ -907,6 +1516,9 @@ fn heading(p: &Painter, r: Rect, hdg: Option<f32>, fs: f32) {
         }
         d += 5.0;
     }
+    if let Some(m) = marker {
+        heading_marker(p, r, h, ppd, m, fs);
+    }
     // Lubber line and readout.
     let c = r.center().x;
     let lub = [pos2(c, r.top()), pos2(c, base + fs * 0.9)];
@@ -926,9 +1538,61 @@ fn heading(p: &Painter, r: Rect, hdg: Option<f32>, fs: f32) {
     p.galley(b.center() - g.size() / 2.0, g, GLOW);
 }
 
+/// Where the marker sits from the heading `h`: degrees the short way round, -180..180.
+pub fn marker_offset(h: f32, marker: f32) -> f32 {
+    (marker - h + 540.0).rem_euclid(360.0) - 180.0
+}
+
+/// The purple diamond at the marker's heading (no text).
+fn heading_marker(p: &Painter, r: Rect, h: f32, ppd: f32, m: &HeadingMarker, fs: f32) {
+    let off = marker_offset(h, m.heading_deg);
+    let s = fs * 0.55;
+    let y = r.top() + s + 2.0;
+    let edge = r.width() / 2.0 - s - 3.0;
+    let dx = off * ppd;
+    let diamond = |x: f32| {
+        vec![
+            pos2(x, y - s),
+            pos2(x + s, y),
+            pos2(x, y + s),
+            pos2(x - s, y),
+        ]
+    };
+    // On the tape: filled. Off the tape: an outline on the edge, with an arrow the short way.
+    let x = r.center().x + dx.clamp(-edge, edge);
+    if dx.abs() <= edge {
+        p.add(Shape::convex_polygon(
+            diamond(x),
+            MARKER,
+            Stroke::new(1.0, BG_DEEP),
+        ));
+    } else {
+        p.add(Shape::closed_line(diamond(x), Stroke::new(1.5, MARKER)));
+        let dir = off.signum();
+        let tip = pos2(x + dir * (s + 1.0), y);
+        p.add(Shape::convex_polygon(
+            vec![
+                tip + vec2(dir * s * 0.8, 0.0),
+                tip + vec2(0.0, -s * 0.6),
+                tip + vec2(0.0, s * 0.6),
+            ],
+            MARKER,
+            Stroke::NONE,
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker_short_way() {
+        assert_eq!(marker_offset(350.0, 10.0), 20.0);
+        assert_eq!(marker_offset(10.0, 350.0), -20.0);
+        assert_eq!(marker_offset(90.0, 90.0), 0.0);
+        assert_eq!(marker_offset(0.0, 200.0), -160.0);
+    }
 
     #[test]
     fn path_angle() {

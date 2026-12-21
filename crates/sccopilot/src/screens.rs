@@ -141,7 +141,25 @@ impl CoPilot {
                             .layout(egui::Layout::top_down(egui::Align::Min)),
                     );
                     child.set_clip_rect(brect.intersect(ui.clip_rect()));
-                    self.block(id, &mut child, &mut todo);
+                    if self.settings.layout.floating(id) {
+                        self.floating_place(ui, brect, id, ops);
+                    } else {
+                        // Under the block's own widgets: a right click on its free space.
+                        ui.interact(
+                            brect,
+                            Id::unique(("block-menu", id.as_str())),
+                            Sense::click(),
+                        )
+                        .context_menu(|ui| {
+                            let text =
+                                format!("{}  {}", icon::ARROW_SQUARE_OUT, self.tr("block-detach"));
+                            if ui.button(text).clicked() {
+                                ops.push(Op::Float(id.clone(), true));
+                                ui.close();
+                            }
+                        });
+                        self.block(id, &mut child, &mut todo);
+                    }
                     if editing {
                         self.edit_overlay(ui, brect, id, ops);
                     }
@@ -222,6 +240,27 @@ impl CoPilot {
             FontId::proportional(12.5),
             TEXT,
         );
+        // Its own window (or back), top right.
+        let floating = self.settings.layout.floating(id);
+        let b = Rect::from_min_size(r.right_top() + vec2(-30.0, 6.0), vec2(24.0, 24.0));
+        let (glyph, key) = if floating {
+            (icon::ARROW_SQUARE_IN, "block-dock")
+        } else {
+            (icon::ARROW_SQUARE_OUT, "block-detach")
+        };
+        let br = ui
+            .interact(b, Id::unique(("block-float", id)), Sense::click())
+            .on_hover_text(self.tr(key));
+        p.text(
+            b.center(),
+            Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(16.0),
+            if br.hovered() { TEXT } else { GLOW },
+        );
+        if br.clicked() {
+            ops.push(Op::Float(id.to_string(), !floating));
+        }
         if resp.drag_started() || dragging_me {
             resp.dnd_set_drag_payload(Dragged(id.to_string()));
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -245,6 +284,54 @@ impl CoPilot {
         if let Some(d) = release {
             ops.push(Op::Move(d.0.clone(), target));
         }
+    }
+
+    /// The place of a block that is in its own window: a click brings the window forward.
+    fn floating_place(&self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
+        let resp = ui
+            .interact(r, Id::unique(("block-away", id)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        let p = ui.painter();
+        p.rect_filled(r, 4.0, Color32::from_black_alpha(40));
+        p.rect_stroke(
+            r,
+            4.0,
+            Stroke::new(1.0, if resp.hovered() { ACCENT } else { LINE }),
+            StrokeKind::Inside,
+        );
+        let c = r.center();
+        p.text(
+            c - vec2(0.0, 22.0),
+            Align2::CENTER_CENTER,
+            icon::ARROW_SQUARE_OUT,
+            FontId::proportional(20.0),
+            MUTED,
+        );
+        p.text(
+            c,
+            Align2::CENTER_CENTER,
+            self.block_name(id).to_uppercase(),
+            FontId::proportional(12.5),
+            TEXT,
+        );
+        p.text(
+            c + vec2(0.0, 18.0),
+            Align2::CENTER_CENTER,
+            self.tr("block-floating"),
+            FontId::proportional(11.5),
+            MUTED,
+        );
+        if resp.clicked() {
+            ui.ctx()
+                .send_viewport_cmd_to(block_viewport(id), egui::ViewportCommand::Focus);
+        }
+        resp.context_menu(|ui| {
+            let text = format!("{}  {}", icon::ARROW_SQUARE_IN, self.tr("block-dock"));
+            if ui.button(text).clicked() {
+                ops.push(Op::Float(id.to_string(), false));
+                ui.close();
+            }
+        });
     }
 
     fn empty_column(
@@ -389,23 +476,28 @@ impl CoPilot {
                 continue;
             }
             let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
+            let title = format!("ScCoPilot · {}", self.screen_name(si));
             let mut b = egui::ViewportBuilder::default()
-                .with_title(format!("ScCoPilot · {}", self.screen_name(si)))
+                .with_title(title.clone())
                 .with_min_inner_size([420.0, 300.0])
                 .with_icon(crate::window_icon());
             b = match s.window {
                 Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w, h]),
                 None => b.with_inner_size([1100.0, 720.0]),
             };
-            if self.settings.always_on_top {
-                b = b.with_window_level(egui::WindowLevel::AlwaysOnTop);
-            }
+            let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
+            b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             let saved = s.window;
+            let pin_tip = self.tr("window-on-top");
             ctx.show_viewport_immediate(vid, b, |root, _| {
                 let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(10);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
+                    drag_window(ui, on_top, ("drag-screen", si));
                     self.screen_ui(ui, si, &mut ops);
                 });
+                if pin(root, ("pin-screen", si), on_top, &pin_tip) {
+                    ops.push(Op::ScreenOnTop(si, !on_top));
+                }
                 // Position of the outer frame, size of the inside: what the builder takes back
                 // (an outer size given as the inner one grows the window by its frame each run).
                 let (close, fullscreen, f11, outer, inner, released) = root.input(|i| {
@@ -433,6 +525,7 @@ impl CoPilot {
                     }
                 }
             });
+            self.window_border(&title, on_top);
         }
         for (si, w) in moved {
             if let Some(s) = self.settings.layout.screens.get_mut(si) {
@@ -442,6 +535,225 @@ impl CoPilot {
         }
         self.apply_ops(ops);
     }
+
+    /// A pinned window without the thin border Windows draws around it; once per change (and
+    /// until the window exists).
+    fn window_border(&mut self, title: &str, on_top: bool) {
+        self.windows_shown.insert(title.to_string());
+        if self.borderless.get(title) != Some(&on_top) && crate::platform::borderless(title, on_top)
+        {
+            self.borderless.insert(title.to_string(), on_top);
+        }
+    }
+
+    /// The blocks shown in their own windows; closing one puts it back in its place.
+    pub fn floating_windows(&mut self, ctx: &egui::Context) {
+        let mut ops = Vec::new();
+        let mut moved: Vec<(String, [f32; 4])> = Vec::new();
+        let mut todo = Vec::new();
+        for f in self.settings.layout.floating.clone() {
+            let title = format!("ScCoPilot · {}", self.block_name(&f.id));
+            let mut b = egui::ViewportBuilder::default()
+                .with_title(title.clone())
+                .with_min_inner_size([220.0, 160.0])
+                .with_icon(crate::window_icon());
+            b = match f.window {
+                Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w, h]),
+                None => b.with_inner_size(block_size(&f.id)),
+            };
+            let on_top = f.on_top.unwrap_or(self.settings.always_on_top);
+            b = b.with_window_level(level(on_top)).with_decorations(!on_top);
+            let pin_tip = self.tr("window-on-top");
+            ctx.show_viewport_immediate(block_viewport(&f.id), b, |root, _| {
+                let bare = matches!(f.id.as_str(), "mfd" | "mfd-flight");
+                let margin = if bare { 0 } else { 6 };
+                let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(margin);
+                egui::CentralPanel::default().frame(page).show(root, |ui| {
+                    drag_window(ui, on_top, ("drag-block", f.id.as_str()));
+                    let r = ui.available_rect_before_wrap();
+                    ui.allocate_rect(r, Sense::hover());
+                    let mut child = ui.new_child(
+                        UiBuilder::new()
+                            .id_salt(("floating", f.id.as_str()))
+                            .max_rect(r)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    child.set_clip_rect(r);
+                    self.bare = bare;
+                    self.block(&f.id, &mut child, &mut todo);
+                    self.bare = false;
+                });
+                if pin(root, ("pin-block", f.id.as_str()), on_top, &pin_tip) {
+                    ops.push(Op::BlockOnTop(f.id.clone(), !on_top));
+                }
+                let (close, fullscreen, f11, outer, inner, released) = root.input(|i| {
+                    (
+                        i.viewport().close_requested(),
+                        i.viewport().fullscreen.unwrap_or(false),
+                        i.key_pressed(egui::Key::F11),
+                        i.viewport().outer_rect,
+                        i.viewport().inner_rect,
+                        i.pointer.any_released(),
+                    )
+                });
+                if close {
+                    ops.push(Op::Float(f.id.clone(), false));
+                }
+                // An MFD window stays square: once a resize ends, it takes its shorter side.
+                if bare
+                    && !fullscreen
+                    && let Some(r) = inner
+                    && (r.width() - r.height()).abs() > 1.0
+                    && !root.input(|i| i.pointer.any_down())
+                {
+                    let side = r.width().min(r.height());
+                    root.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(side, side)));
+                    if let Some(o) = outer {
+                        moved.push((f.id.clone(), [o.min.x, o.min.y, side, side]));
+                    }
+                }
+                if f11 {
+                    root.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
+                }
+                if let Some((o, r)) = outer.zip(inner) {
+                    let w = [o.min.x, o.min.y, r.width(), r.height()];
+                    if f.window != Some(w) && !fullscreen && released {
+                        moved.push((f.id.clone(), w));
+                    }
+                }
+            });
+            self.window_border(&title, on_top);
+        }
+        self.apply(todo);
+        if !moved.is_empty() {
+            for (id, w) in moved {
+                if let Some(f) = self
+                    .settings
+                    .layout
+                    .floating
+                    .iter_mut()
+                    .find(|f| f.id == id)
+                {
+                    f.window = Some(w);
+                }
+            }
+            settings::save(&self.settings);
+        }
+        self.apply_ops(ops);
+    }
+}
+
+fn block_viewport(id: &str) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("sccopilot-block", id))
+}
+
+/// A block's first window size: the displays square, the rest a card.
+fn block_size(id: &str) -> [f32; 2] {
+    match id {
+        "mfd" | "mfd-flight" => [520.0, 520.0],
+        "journal" | "conditions" | "annunciators" | "power" => [460.0, 520.0],
+        _ => [380.0, 320.0],
+    }
+}
+
+fn level(on_top: bool) -> egui::WindowLevel {
+    if on_top {
+        egui::WindowLevel::AlwaysOnTop
+    } else {
+        egui::WindowLevel::Normal
+    }
+}
+
+/// The always-on-top pin in a window's top right corner; returns whether it was clicked.
+/// A pinned window has no title bar: it moves by dragging it anywhere (see [drag_window]),
+/// a grip in the bottom right corner resizes it.
+fn pin(
+    ctx: &egui::Context,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    on: bool,
+    tip: &str,
+) -> bool {
+    // Only while the mouse is over the window: a pinned display stays clean.
+    if !ctx.input(|i| i.pointer.has_pointer()) {
+        return false;
+    }
+    let mut clicked = false;
+    let id = Id::unique(key);
+    egui::Area::new(id)
+        .anchor(Align2::RIGHT_TOP, vec2(-4.0, 4.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                clicked = pin_button(ui, on, tip);
+            });
+        });
+    if on {
+        egui::Area::new(id.with("grip"))
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-2.0, -2.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::drag());
+                let resp = resp.on_hover_cursor(CursorIcon::ResizeNwSe);
+                if resp.drag_started() {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                            egui::viewport::ResizeDirection::SouthEast,
+                        ));
+                }
+                let c = if resp.hovered() { TEXT } else { MUTED };
+                for d in [4.0, 9.0, 14.0] {
+                    ui.painter().line_segment(
+                        [
+                            pos2(r.right() - d, r.bottom()),
+                            pos2(r.right(), r.bottom() - d),
+                        ],
+                        Stroke::new(1.0, c),
+                    );
+                }
+            });
+    }
+    clicked
+}
+
+/// In a pinned window, without a title bar: dragging anywhere the content does not take moves
+/// it. Call before drawing the content, so its own widgets stay on top.
+fn drag_window(ui: &mut egui::Ui, on: bool, key: impl std::hash::Hash + std::fmt::Debug) {
+    if on {
+        let resp = ui.interact(ui.max_rect(), Id::unique(key), Sense::drag());
+        if resp.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+    }
+}
+
+fn pin_button(ui: &mut egui::Ui, on: bool, tip: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    let resp = resp.on_hover_text(tip);
+    let hot = resp.hovered();
+    if on || hot {
+        ui.painter().rect_filled(r, 3.0, BG_DEEP);
+    }
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        if on {
+            icon::PUSH_PIN
+        } else {
+            icon::PUSH_PIN_SLASH
+        },
+        FontId::proportional(14.0),
+        if on {
+            GLOW
+        } else if hot {
+            TEXT
+        } else {
+            MUTED.gamma_multiply(0.6)
+        },
+    );
+    resp.clicked()
 }
 
 /// Which part of block `r` the pointer is over: edges place beside or around, the middle swaps.
