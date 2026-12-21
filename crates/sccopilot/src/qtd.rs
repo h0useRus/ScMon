@@ -66,6 +66,45 @@ pub fn reset(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<f64>(start_id()));
 }
 
+/// Forgets everything kept about the jump when the flight display was not drawn for a while
+/// (another MFD page, minimized): the jump seen then may have ended and another begun. The same
+/// jump still under way (traveling to the same destination) keeps its progress. `q`: the quantum
+/// state shown now.
+pub fn forget_if_unseen(ctx: &egui::Context, q: Option<&Quantum>, t: f64) {
+    let seen = egui::Id::unique("sccopilot-qtd-seen");
+    let last = ctx.data(|d| d.get_temp::<f64>(seen));
+    let kept = ctx.data(|d| d.get_temp::<Quantum>(last_id()));
+    let same_jump = match (kept.as_ref(), q) {
+        (Some(k), Some(q)) => {
+            k.state == QuantumState::Traveling
+                && q.state == QuantumState::Traveling
+                && k.destination == q.destination
+        }
+        _ => false,
+    };
+    ctx.data_mut(|d| {
+        d.insert_temp(seen, t);
+        if !same_jump && last.is_some_and(|l| t - l > 1.0) {
+            d.remove::<f64>(start_id());
+            d.remove::<f64>(jump_id());
+            d.remove::<JumpWatch>(watch_id());
+            d.remove::<Quantum>(last_id());
+        }
+    });
+}
+
+fn jump_id() -> egui::Id {
+    egui::Id::unique("sccopilot-qtd-jump")
+}
+
+fn watch_id() -> egui::Id {
+    egui::Id::unique("sccopilot-qtd-watch")
+}
+
+fn last_id() -> egui::Id {
+    egui::Id::unique("sccopilot-qtd-last")
+}
+
 /// Draws the display in the `body` part of the FLT page (the heading tape is drawn by the
 /// flight display below it). `attitude`: the flight display's centre column (the rings fit it,
 /// as they do while spooling). `speed` in m/s.
@@ -123,7 +162,7 @@ const SPOOL_TUNNEL: f32 = 0.25;
 
 /// When this jump began (egui time), kept in egui's memory while traveling.
 fn jump_time(ctx: &egui::Context, traveling: bool, t: f64) -> Option<f64> {
-    let id = egui::Id::unique("sccopilot-qtd-jump");
+    let id = jump_id();
     if !traveling {
         ctx.data_mut(|d| d.remove::<f64>(id));
         return None;
@@ -277,7 +316,7 @@ impl JumpWatch {
 
 /// The jump watch, fed each frame and kept in egui's memory.
 pub fn watch(ctx: &egui::Context, q: Option<&Quantum>, speed: Option<f32>, t: f64) -> JumpWatch {
-    let id = egui::Id::unique("sccopilot-qtd-watch");
+    let id = watch_id();
     let mut w = ctx
         .data(|d| d.get_temp::<JumpWatch>(id))
         .unwrap_or_default();
@@ -290,7 +329,7 @@ pub fn watch(ctx: &egui::Context, q: Option<&Quantum>, speed: Option<f32>, t: f6
 /// The last quantum state that showed the quantum display, kept in egui's memory so that the
 /// display can fade out after the jump.
 pub fn remember(ctx: &egui::Context, q: Option<&Quantum>) -> Option<Quantum> {
-    let id = egui::Id::unique("sccopilot-qtd-last");
+    let id = last_id();
     match q {
         Some(q) => {
             ctx.data_mut(|d| d.insert_temp(id, q.clone()));

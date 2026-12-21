@@ -493,6 +493,15 @@ impl Layout {
                 }
             }
         }
+        // A block that left every screen (its screen removed, swapped out to the tray) stops
+        // floating.
+        let placed: Vec<bool> = self
+            .floating
+            .iter()
+            .map(|f| self.find(&f.id).is_some())
+            .collect();
+        let mut placed = placed.into_iter();
+        self.floating.retain(|_| placed.next().unwrap_or(false));
         *self != before
     }
 
@@ -774,6 +783,13 @@ mod tests {
         l.normalize();
         assert!(l.floating.is_empty());
         every_block_once(&l);
+        // A removed screen's blocks stop floating.
+        l.apply(Op::AddScreen("Mine".into()));
+        let s = l.screens.len() - 1;
+        l.apply(Op::Move("pulse".into(), Target::Column(s, 0)));
+        assert!(l.apply(Op::Float("pulse".into(), true)));
+        assert!(l.apply(Op::RemoveScreen(s)));
+        assert!(!l.floating("pulse"));
     }
 
     #[test]

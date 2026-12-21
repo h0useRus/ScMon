@@ -45,7 +45,7 @@ pub struct PfdData<'a> {
     pub engines: Option<bool>,
 }
 
-fn mode_box_size(p: &Painter, label: &str, fs: f32) -> egui::Vec2 {
+pub(crate) fn mode_box_size(p: &Painter, label: &str, fs: f32) -> egui::Vec2 {
     let g = p.layout_no_wrap(label.to_string(), font(fs), sc_ui::MODE);
     g.size() + vec2(fs * 0.8, fs * 0.3)
 }
@@ -67,7 +67,7 @@ pub fn mode_box(p: &Painter, at: egui::Pos2, label: &str, fs: f32) -> Rect {
 }
 
 /// The mode row's background.
-const ROW_FILL: Color32 = Color32::from_black_alpha(80);
+pub(crate) const ROW_FILL: Color32 = Color32::from_black_alpha(80);
 
 fn font(size: f32) -> FontId {
     FontId::proportional(size)
@@ -222,6 +222,7 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     let q_live = d
         .quantum
         .filter(|q| !ground_view && crate::qtd::active(Some(q)));
+    crate::qtd::forget_if_unseen(&ctx, q_live, t);
     let q_shown = crate::qtd::remember(&ctx, q_live);
     // An interrupted jump stays on screen a few seconds after the drive drops out.
     let watch = crate::qtd::watch(&ctx, q_live, speed, t);
@@ -1131,7 +1132,7 @@ fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f3
 }
 
 /// A readout box: its title small above the value.
-fn readout(p: &Painter, r: Rect, title: &str, value: String, color: Color32, fs: f32) {
+pub(crate) fn readout(p: &Painter, r: Rect, title: &str, value: String, color: Color32, fs: f32) {
     p.rect_filled(r, 4.0, BG_DEEP);
     p.rect_stroke(r, 4.0, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
     p.text(

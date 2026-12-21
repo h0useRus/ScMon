@@ -552,7 +552,9 @@ impl CoPilot {
         let mut moved: Vec<(String, [f32; 4])> = Vec::new();
         let mut todo = Vec::new();
         for f in self.settings.layout.floating.clone() {
-            let title = format!("ScCoPilot · {}", self.block_name(&f.id));
+            // Not "ScCoPilot · <name>" like a screen's window: a block and a screen may share a
+            // name (Session), and the border is found by the window's title.
+            let title = format!("{} · ScCoPilot", self.block_name(&f.id));
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
                 .with_min_inner_size([220.0, 160.0])
