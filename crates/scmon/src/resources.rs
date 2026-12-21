@@ -266,12 +266,18 @@ pub fn split_path(path: &str) -> Option<(&'static str, &str)> {
         .map(|r| (*r, path[r.len()..].trim_start_matches(['/', '.'])))
 }
 
-/// Only what scripts care about when asking for changes: data and availability, not the age.
+/// Only what scripts care about when asking for changes: data, availability and staleness (the
+/// game stopped sending it), not the age.
 pub fn change_key(env: &serde_json::Value) -> String {
     let data = env.get("data").cloned().unwrap_or_default();
     let meta = env.get("meta");
     let flag = |k: &str| meta.and_then(|m| m.get(k)).and_then(|v| v.as_bool());
-    format!("{data}|{:?}|{:?}", flag("available"), flag("writable"))
+    format!(
+        "{data}|{:?}|{:?}|{:?}",
+        flag("available"),
+        flag("writable"),
+        flag("stale")
+    )
 }
 
 #[cfg(test)]
