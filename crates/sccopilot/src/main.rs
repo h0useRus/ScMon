@@ -3,6 +3,7 @@
 //! ScCoPilot: a Star Citizen telemetry dashboard in the game's colors. It reads everything
 //! from ScMon's API (one SSE stream) and sends changes back through it.
 
+mod actions;
 mod app;
 mod bio;
 mod character;

@@ -48,6 +48,16 @@ pub fn segments(on: Option<bool>, pips: Option<Pips>, powered: bool) -> (u32, u3
 
 impl CoPilot {
     pub fn power_pips_block(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+        cell_card(ui, &self.tr("block-power-pips"), ACCENT, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            ui.allocate_rect(rect, Sense::hover());
+            self.power_pips(ui, rect, 1.0, todo);
+        });
+    }
+
+    /// The power distribution in `rect` (the POWER block, the MFD's POWER page), sizes scaled
+    /// by `z`.
+    pub fn power_pips(&self, ui: &egui::Ui, rect: Rect, z: f32, todo: &mut Vec<Do>) {
         let power = self.live.data::<Power>("vehicle/power");
         let mm = self.live.data::<MasterMode>("vehicle/master-mode");
         let writable = self.writable();
@@ -108,17 +118,15 @@ impl CoPilot {
         let plant = on(|p| p.powerplants);
         let powered = plant == Some(true);
 
-        cell_card(ui, &self.tr("block-power-pips"), ACCENT, |ui| {
-            let rect = ui.available_rect_before_wrap();
-            ui.allocate_rect(rect, Sense::hover());
+        {
             let p = ui.painter().clone();
-            let bar_h = 46.0f32.min(rect.height() * 0.2);
+            let bar_h = (46.0 * z).min(rect.height() * 0.2);
             let bar = Rect::from_min_max(pos2(rect.left(), rect.bottom() - bar_h), rect.max);
-            let area = Rect::from_min_max(rect.min, pos2(rect.right(), bar.top() - 14.0));
+            let area = Rect::from_min_max(rect.min, pos2(rect.right(), bar.top() - 14.0 * z));
             p.line_segment(
                 [
-                    pos2(rect.left(), bar.top() - 7.0),
-                    pos2(rect.right(), bar.top() - 7.0),
+                    pos2(rect.left(), bar.top() - 7.0 * z),
+                    pos2(rect.right(), bar.top() - 7.0 * z),
                 ],
                 Stroke::new(1.0, LINE),
             );
@@ -126,10 +134,10 @@ impl CoPilot {
             // Columns: pips, then the glyph and the state under them.
             let n = systems.len() as f32;
             let cw = area.width() / n;
-            let pip_w = (cw * 0.62).clamp(14.0, 64.0);
-            let glyph_h = (cw * 0.42).clamp(16.0, 34.0);
-            let label_h = 16.0;
-            let num_h = 20.0;
+            let pip_w = (cw * 0.62).clamp(14.0 * z, 64.0 * z);
+            let glyph_h = (cw * 0.42).clamp(16.0 * z, 34.0 * z);
+            let label_h = 16.0 * z;
+            let num_h = 20.0 * z;
             let stack = Rect::from_min_max(
                 pos2(area.left(), area.top() + num_h),
                 pos2(area.right(), area.bottom() - glyph_h - label_h - 10.0),
@@ -187,7 +195,7 @@ impl CoPilot {
                         pos2(cx, cy),
                         Align2::CENTER_CENTER,
                         px.used.to_string(),
-                        FontId::proportional((seg_h * 0.75).clamp(9.0, 17.0)),
+                        FontId::proportional((seg_h * 0.75).clamp(9.0 * z, 17.0 * z)),
                         if used > 0 { BG_DEEP } else { MUTED },
                     );
                 } else if !known {
@@ -195,7 +203,7 @@ impl CoPilot {
                         pos2(cx, stack.bottom() - seg_h * 1.5),
                         Align2::CENTER_CENTER,
                         "—",
-                        FontId::proportional(15.0),
+                        FontId::proportional(15.0 * z),
                         MUTED,
                     );
                 }
@@ -225,7 +233,7 @@ impl CoPilot {
                     pos2(cx, gy + glyph_h / 2.0 + label_h / 2.0 + 2.0),
                     Align2::CENTER_CENTER,
                     state,
-                    FontId::proportional(10.5),
+                    FontId::proportional(10.5 * z),
                     if on_now { OK } else { MUTED },
                 );
                 // Click to switch the system; the name and state in the tooltip.
@@ -266,7 +274,7 @@ impl CoPilot {
                 } else {
                     self.tr("no-vehicle")
                 };
-                let g = p.layout_no_wrap(msg, FontId::proportional(14.0), BAD);
+                let g = p.layout_no_wrap(msg, FontId::proportional(14.0 * z), BAD);
                 let b = Rect::from_center_size(
                     pos2(area.center().x, stack.top() + stack.height() * 0.3),
                     g.size() + vec2(18.0, 10.0),
@@ -278,7 +286,7 @@ impl CoPilot {
 
             // Bottom bar: SCM / NAV on the left, the power plant on the right.
             let mode = mm.map(|m| m.mode);
-            let seg_w = (bar.width() * 0.22).clamp(70.0, 130.0);
+            let seg_w = (bar.width() * 0.22).clamp(70.0 * z, 130.0 * z);
             let sw = Rect::from_min_size(bar.min, vec2(seg_w * 2.0 + 6.0, bar.height()));
             p.rect_filled(sw, 6.0, BG_DEEP);
             for (j, (label, kind)) in [
@@ -311,7 +319,7 @@ impl CoPilot {
                     r.center(),
                     Align2::CENTER_CENTER,
                     label,
-                    FontId::proportional(12.5),
+                    FontId::proportional(12.5 * z),
                     if active { TEXT } else { MUTED },
                 );
                 if resp.on_hover_text(self.readonly_tip()).clicked() && !active {
@@ -327,7 +335,7 @@ impl CoPilot {
                     ));
                 }
             }
-            let pw = (bar.width() * 0.24).clamp(90.0, 150.0);
+            let pw = (bar.width() * 0.24).clamp(90.0 * z, 150.0 * z);
             let pr = Rect::from_min_size(
                 pos2(bar.right() - pw, bar.top() + 3.0),
                 vec2(pw, bar.height() - 6.0),
@@ -361,7 +369,7 @@ impl CoPilot {
                         None => "—",
                     }
                 ),
-                FontId::proportional(13.0),
+                FontId::proportional(13.0 * z),
                 c,
             );
             if resp.on_hover_text(self.readonly_tip()).clicked()
@@ -373,7 +381,7 @@ impl CoPilot {
                 }
                 todo.push(Do::Patch("PWR PLANT", "vehicle/power", body));
             }
-        });
+        }
     }
 }
 

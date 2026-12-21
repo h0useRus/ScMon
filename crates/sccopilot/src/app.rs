@@ -52,34 +52,49 @@ const RESOURCES: &[&str] = &[
     "navigation/heading-marker",
 ];
 
-/// Centre of the MFD.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// An MFD's page; the arrows under the display (or a right click on it) turn them round.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MfdPage {
-    Flt,
-    Pwr,
-    Ship,
-    Wpn,
+    /// The primary flight display (the drive display in a ground vehicle, the biometrics on
+    /// foot).
+    Navigation,
+    /// The ship: its top view in the shield, armour and hull rings, its systems.
+    Status,
+    /// Power distribution.
+    Power,
+    Weapons,
 }
 
 impl MfdPage {
-    /// The page's name, in the card title.
+    pub const ALL: [MfdPage; 4] = [
+        MfdPage::Navigation,
+        MfdPage::Status,
+        MfdPage::Power,
+        MfdPage::Weapons,
+    ];
+
+    /// The page's name, under the display.
     pub fn label(self) -> &'static str {
         match self {
-            MfdPage::Flt => "FLT",
-            MfdPage::Pwr => "PWR",
-            MfdPage::Ship => "SHIP",
-            MfdPage::Wpn => "WPN",
+            MfdPage::Navigation => "NAVIGATION",
+            MfdPage::Status => "STATUS",
+            MfdPage::Power => "POWER",
+            MfdPage::Weapons => "WEAPONS",
         }
     }
 
-    /// The next page, in the order of the bottom keys (FLT, PWR, SHIP, WPN), round.
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    /// The next page, round.
     pub fn next(self) -> Self {
-        match self {
-            MfdPage::Flt => MfdPage::Pwr,
-            MfdPage::Pwr => MfdPage::Ship,
-            MfdPage::Ship => MfdPage::Wpn,
-            MfdPage::Wpn => MfdPage::Flt,
-        }
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+
+    /// The previous page, round.
+    pub fn prev(self) -> Self {
+        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
     }
 }
 
@@ -146,9 +161,8 @@ pub struct CoPilot {
     pub windows_shown: std::collections::HashSet<String>,
     /// A screen being renamed and the text so far.
     rename: Option<(String, String)>,
-    /// MFD pages of the SHIP and FLIGHT pages.
-    pub mfd: MfdPage,
-    pub flight_mfd: MfdPage,
+    /// The page each MFD block shows (absent: its default, see [crate::actions::default_page]).
+    pub mfd_pages: std::collections::HashMap<&'static str, MfdPage>,
     /// Journal entries removed by the user (event seq), and everything up to a "clear".
     /// Journal entries closed by the user: (seq, time), as seq starts over with ScMon.
     pub dismissed: HashSet<(u64, i64)>,
@@ -210,8 +224,7 @@ impl CoPilot {
             live,
             cmd,
             gpws,
-            mfd: MfdPage::Ship,
-            flight_mfd: MfdPage::Flt,
+            mfd_pages: Default::default(),
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
             ship_actions: None,
@@ -401,6 +414,7 @@ impl CoPilot {
                 "character" => icon::USER,
                 "flight" => icon::AIRPLANE_TILT,
                 "ship" => icon::ROCKET,
+                "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
                 "session" => icon::LIST_BULLETS,
                 _ => icon::SQUARES_FOUR,
             };

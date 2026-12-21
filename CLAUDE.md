@@ -42,11 +42,14 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - crates/sccopilot     the dashboard: app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops,
   saved in settings), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate viewports),
   character/flight/ship/power/session.rs the blocks (`*_block` methods), widgets.rs painter widgets,
-  pfd.rs the primary flight display on the MFD's FLT page (horizon from the flight path angle: no pitch/roll in
-  the telemetry; ground vehicles get a drive display).
-  bio.rs the biometrics display that takes the FLT page on foot or in EVA (the page key reads BIO).
-  shipview.rs the SHIP page: the ship's top view (assets/ships, embedded by build.rs) in rings, outside in: shield
-  faces, armour (empty until the game sends it), hull.
+  MFDs (ship.rs `mfd`): blocks mfd-flight, mfd, mfd-1, mfd-2 (the MFD screen), each with its own page
+  (NAVIGATION, STATUS, POWER, WEAPONS) turned by the arrows of the bar under it or a right click.
+  actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
+  pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
+  the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
+  shipview.rs the STATUS page: the manufacturer and name, the ship's top view (assets/ships, embedded by build.rs)
+  in rings, outside in: shield faces, armour (empty until the game sends it), hull. POWER page = power.rs `power_pips`.
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).

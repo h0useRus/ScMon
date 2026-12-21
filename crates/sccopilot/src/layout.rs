@@ -1,6 +1,6 @@
 //! The user's screens: which blocks (cards) sit where. A screen is columns of rows of blocks;
 //! blocks move between screens, hide in a tray, and screens open in their own windows. Saved
-//! in the settings; the defaults are the four classic pages.
+//! in the settings; the defaults are the four classic pages and the MFD screen (two MFDs).
 
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,8 @@ pub const BLOCKS: &[(&str, &str)] = &[
     ("annunciators", "block-annunciators"),
     ("landing", "block-landing"),
     ("controls", "block-controls"),
+    ("mfd-1", "block-mfd-1"),
+    ("mfd-2", "block-mfd-2"),
     ("emergency", "block-emergency"),
     ("player", "player"),
     ("location", "location"),
@@ -124,6 +126,7 @@ impl Screen {
             "flight" => Some("page-flight"),
             "ship" => Some("page-ship"),
             "session" => Some("page-session"),
+            "mfds" => Some("page-mfds"),
             _ => None,
         }
     }
@@ -234,6 +237,13 @@ impl Default for Layout {
                                 row(0.12, &["emergency"]),
                             ],
                         ),
+                    ],
+                ),
+                screen(
+                    "mfds",
+                    vec![
+                        col(0.5, vec![row(1.0, &["mfd-1"])]),
+                        col(0.5, vec![row(1.0, &["mfd-2"])]),
                     ],
                 ),
                 screen(
@@ -718,6 +728,19 @@ mod tests {
         l.hidden.push("network".into());
         l.normalize();
         assert!(!l.screens.iter().any(|s| s.id == "session"));
+        every_block_once(&l);
+    }
+
+    #[test]
+    fn mfd_screen_added_to_an_old_layout() {
+        // A layout saved before the MFD screen: it comes with its two MFDs, the others stay.
+        let mut l = Layout::default();
+        l.screens.retain(|s| s.id != "mfds");
+        l.normalize();
+        let s = l.screens.iter().position(|s| s.id == "mfds").unwrap();
+        assert_eq!(l.find("mfd-1").unwrap().0, s);
+        assert_eq!(l.find("mfd-2").unwrap().1, 1);
+        assert_ne!(l.find("mfd").unwrap().0, s);
         every_block_once(&l);
     }
 

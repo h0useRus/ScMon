@@ -1,5 +1,5 @@
-//! SHIP blocks: POWER (switches, status), FUEL, the MFD (the display alone, a right click turns
-//! its page: FLT/BIO, PWR, SHIP, WPN), ANNUNCIATORS (caution/warning, advisory, countermeasures),
+//! SHIP blocks: POWER (switches, status), FUEL, the MFDs (the display, the arrows under it or a
+//! right click on it turn its page: NAVIGATION, STATUS, POWER, WEAPONS), ANNUNCIATORS (caution/warning, advisory, countermeasures),
 //! LANDING/DOCKING and EMERGENCY.
 
 use std::time::{Duration, Instant};
@@ -9,6 +9,7 @@ use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK, TEXT, WARN, level_color
 use scmon_model::*;
 use serde_json::json;
 
+use crate::actions::Action;
 use crate::app::{CoPilot, MfdPage, cell_card};
 use crate::widgets::{self as w, Lamp};
 
@@ -16,8 +17,8 @@ use crate::widgets::{self as w, Lamp};
 pub(crate) enum Do {
     Patch(&'static str, &'static str, serde_json::Value),
     Post(&'static str, String, serde_json::Value),
-    /// A page key of the flight MFD (`true`) or of the ship MFD.
-    Page(bool, MfdPage),
+    /// An action ([crate::actions]): an MFD's page.
+    Action(Action),
 }
 
 /// The ship's systems for the SHIP page, most important first: lit green while on, amber or red
@@ -73,8 +74,7 @@ impl CoPilot {
             match d {
                 Do::Patch(label, res, body) => self.cmd.patch(label, res, body),
                 Do::Post(label, path, body) => self.cmd.post(label, path, body),
-                Do::Page(true, p) => self.flight_mfd = p,
-                Do::Page(false, p) => self.mfd = p,
+                Do::Action(a) => self.run_action(a),
             }
         }
     }
@@ -228,10 +228,13 @@ impl CoPilot {
         });
     }
 
-    /// An MFD (the display alone): the ship one or the flight one (`flight`), each with its
-    /// own page.
-    pub(crate) fn mfd(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>, flight: bool) {
-        let page = if flight { self.flight_mfd } else { self.mfd };
+    /// An MFD (one of [crate::actions::MFDS]): the square display, its page's name between two
+    /// arrows under it.
+    pub(crate) fn mfd(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>, id: &'static str) {
+        let page = self.mfd_page(id);
+        // The NAVIGATION page has the operator mode and the warnings; the others are displays
+        // of their own.
+        let nav = page == MfdPage::Navigation;
         let shields = self.live.data::<Shields>("vehicle/shields");
         // The display's warning area (red border, messages in its top half): missile lock and proximity.
         let warnings: Vec<(&str, bool)> = self
@@ -268,32 +271,30 @@ impl CoPilot {
         let on_foot = player
             .as_ref()
             .is_some_and(|p| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva));
-        let flt_label = if on_foot { "BIO" } else { "FLT" };
+        let label = if nav && on_foot {
+            "BIOMETRICS"
+        } else {
+            page.label()
+        };
         // Getting into a seat or out of it: CONNECTING for a moment, like a suit or cockpit
         // display handing over.
         let connecting = linked
             && seat_change(
                 ui.ctx(),
-                flight,
+                id,
                 player.as_ref().map(|_| on_foot),
                 ui.input(|i| i.time),
             );
         let bare = self.bare;
-        let title = format!(
-            "MFD · {}",
-            if page == MfdPage::Flt {
-                flt_label
-            } else {
-                page.label()
-            }
-        );
+        let title = format!("{} · {label}", self.block_name(id));
         let mut body = |ui: &mut egui::Ui| {
             let area = ui.available_rect_before_wrap();
             ui.allocate_rect(area, egui::Sense::hover());
-            // Always square: the largest square that fits the block, centred; it scales only as
-            // a square (1.0 at 640 px).
-            let side = area.width().min(area.height());
-            let rect = Rect::from_center_size(area.center(), vec2(side, side));
+            // Always square: the largest square that fits the block with the bar under it,
+            // centred; it scales only as a square (1.0 at 640 px).
+            let side = area.width().min(area.height() / (1.0 + MFD_BAR));
+            let all = Rect::from_center_size(area.center(), vec2(side, side * (1.0 + MFD_BAR)));
+            let rect = Rect::from_min_size(all.min, vec2(side, side));
             let p = ui.painter().clone();
             let k = (side / 640.0).clamp(0.35, 1.8);
             if rect.width() < 150.0 || rect.height() < 150.0 {
@@ -306,32 +307,24 @@ impl CoPilot {
                 );
                 return;
             }
-            // The display alone, square corners like a cockpit MFD: a right click turns to the
-            // next page.
+            // The display, square corners like a cockpit MFD: a right click turns to the next
+            // page. Under it the page's name between the arrows.
             p.rect_filled(rect, 0.0, BG_DEEP);
             p.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
             let resp = ui.interact(
                 rect,
-                egui::Id::unique(("mfd-next-page", flight)),
+                egui::Id::unique(("mfd-next-page", id)),
                 egui::Sense::click(),
             );
             if resp.secondary_clicked() {
-                todo.push(Do::Page(flight, page.next()));
+                todo.push(Do::Action(Action::MfdNext(id)));
             }
+            let bar = Rect::from_min_max(pos2(all.left(), rect.bottom() + 4.0 * k), all.max);
+            page_bar(ui, bar, id, label, k, todo);
 
             // The content inside.
             let display = rect;
-            let mut inner = display.shrink(6.0 * k);
-            // The operator mode, boxed in the display's top left like a cockpit MFD's mode: the
-            // flight display places it itself, the other pages start below it. The ship MFD is a
-            // display of its own: no mode, no warnings.
-            if flight
-                && page != MfdPage::Flt
-                && let Some(m) = op_mode
-            {
-                let b = crate::pfd::mode_box(&p, inner.min, m, (13.0 * k).max(8.0));
-                inner.min.y = b.bottom() + 6.0 * k;
-            }
+            let inner = display.shrink(6.0 * k);
             // No telemetry (ScMon unreachable, not linked to the game, no named player yet):
             // every page gives way to NO CONNECTION.
             let t = ui.input(|i| i.time);
@@ -342,7 +335,7 @@ impl CoPilot {
             }
             match page {
                 _ if !linked || connecting => {}
-                MfdPage::Ship => {
+                MfdPage::Status => {
                     let veh = self.live.data::<Vehicle>("vehicle");
                     let power = self.live.data::<Power>("vehicle/power");
                     let ann = self.live.data::<Warnings>("vehicle/warnings");
@@ -350,6 +343,7 @@ impl CoPilot {
                     let status = ship_status(power.as_ref(), ann.as_ref(), quantum.is_some());
                     let data = crate::shipview::ShipData {
                         name: veh.as_ref().map_or("", |v| v.name.as_str()),
+                        maker: veh.as_ref().map_or("", |v| v.manufacturer.as_str()),
                         image: veh
                             .as_ref()
                             .and_then(|v| crate::shipview::find(&v.class_name, &v.name)),
@@ -360,12 +354,12 @@ impl CoPilot {
                     };
                     crate::shipview::ship_page(ui, inner, &data, (13.0 * k).max(8.0), t);
                 }
-                MfdPage::Flt if on_foot => self.mfd_bio(ui, inner),
-                MfdPage::Flt => self.mfd_flight(ui, inner, op_mode.filter(|_| flight)),
-                MfdPage::Pwr => self.mfd_power(ui, inner),
-                MfdPage::Wpn => self.mfd_weapons(ui, inner),
+                MfdPage::Navigation if on_foot => self.mfd_bio(ui, inner),
+                MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
+                MfdPage::Power => self.power_pips(ui, inner.shrink(6.0 * k), k, todo),
+                MfdPage::Weapons => self.mfd_weapons(ui, inner),
             }
-            if flight && linked && !connecting {
+            if nav && linked && !connecting {
                 crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
             }
         };
@@ -438,42 +432,6 @@ impl CoPilot {
             };
             resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
         }
-    }
-
-    fn mfd_power(&self, ui: &mut egui::Ui, r: Rect) {
-        let p = self.live.data::<Power>("vehicle/power");
-        ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
-            let Some(p) = p else {
-                ui.label(RichText::new(self.tr("no-data")).color(MUTED));
-                return;
-            };
-            let items = [
-                ("POWER PLANT", p.powerplants),
-                ("ENGINES", p.engines),
-                ("WEAPONS", p.weapons),
-                ("SHIELD GEN", p.shield_generators),
-                ("SHIELD EMIT", p.shield_emitters),
-                ("COOLERS", p.coolers),
-                ("LIFE SUPPORT", p.life_support),
-                ("GRAVITY GEN", p.gravity_generators),
-                ("SENSORS", p.sensors),
-            ];
-            egui::Grid::new("mfd-pwr")
-                .num_columns(2)
-                .spacing([30.0, 6.0])
-                .show(ui, |ui| {
-                    for (k, on) in items {
-                        ui.label(RichText::new(k).color(TEXT).size(14.0));
-                        ui.label(
-                            RichText::new(if on { "ON" } else { "OFF" })
-                                .color(if on { OK } else { MUTED })
-                                .size(14.0)
-                                .monospace(),
-                        );
-                        ui.end_row();
-                    }
-                });
-        });
     }
 
     fn mfd_weapons(&self, ui: &mut egui::Ui, r: Rect) {
@@ -993,8 +951,8 @@ const CONNECTING_S: f64 = 2.0;
 /// Whether an MFD (`flight` or the ship one) shows CONNECTING: for [`CONNECTING_S`] after the
 /// player went from on foot to a seat or back (`on_foot` None while the game does not say).
 /// Asks for repaints while it shows.
-fn seat_change(ctx: &egui::Context, flight: bool, on_foot: Option<bool>, t: f64) -> bool {
-    let id = egui::Id::unique(("sccopilot-mfd-seat", flight));
+fn seat_change(ctx: &egui::Context, mfd: &str, on_foot: Option<bool>, t: f64) -> bool {
+    let id = egui::Id::unique(("sccopilot-mfd-seat", mfd));
     // (last known on foot, time of the last change)
     let (last, since) = ctx
         .data(|d| d.get_temp::<(Option<bool>, f64)>(id))
@@ -1009,6 +967,65 @@ fn seat_change(ctx: &egui::Context, flight: bool, on_foot: Option<bool>, t: f64)
         ctx.request_repaint();
     }
     on
+}
+
+/// The bar under an MFD as a share of its side.
+pub const MFD_BAR: f32 = 0.08;
+
+/// Under an MFD: the page's name between the arrows that turn the pages (a click or a touch).
+fn page_bar(ui: &egui::Ui, bar: Rect, mfd: &'static str, label: &str, k: f32, todo: &mut Vec<Do>) {
+    let p = ui.painter();
+    p.rect_filled(bar, 0.0, BG_DEEP);
+    p.rect_stroke(bar, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    let fs = (bar.height() * 0.45).max(9.0);
+    p.text(
+        bar.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(fs),
+        ACCENT,
+    );
+    let key_w = (bar.height() * 2.2).min(bar.width() * 0.3);
+    for (left, action, glyph) in [
+        (true, Action::MfdPrev(mfd), sc_ui::icon::CARET_LEFT),
+        (false, Action::MfdNext(mfd), sc_ui::icon::CARET_RIGHT),
+    ] {
+        let r = if left {
+            Rect::from_min_size(bar.min, vec2(key_w, bar.height()))
+        } else {
+            Rect::from_min_size(
+                pos2(bar.right() - key_w, bar.top()),
+                vec2(key_w, bar.height()),
+            )
+        }
+        .shrink(3.0 * k);
+        let resp = ui.interact(
+            r,
+            egui::Id::unique(("mfd-page-key", mfd, left)),
+            egui::Sense::click(),
+        );
+        let lit = resp.is_pointer_button_down_on();
+        let c = if lit || resp.hovered() { GLOW } else { MUTED };
+        if lit {
+            p.rect_filled(r, 2.0, GLOW.gamma_multiply(0.18));
+        }
+        p.rect_stroke(
+            r,
+            2.0,
+            Stroke::new(1.0, c.gamma_multiply(0.6)),
+            StrokeKind::Inside,
+        );
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(fs * 1.2),
+            c,
+        );
+        if resp.clicked() {
+            todo.push(Do::Action(action));
+        }
+    }
 }
 
 /// The display while it connects: CONNECTING in green, pulsing.

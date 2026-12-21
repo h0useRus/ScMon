@@ -26,6 +26,8 @@ const HIT_WINDOW_S: f64 = 0.5;
 pub struct ShipData<'a> {
     /// Display name, for the title.
     pub name: &'a str,
+    /// The manufacturer, before the name in the title.
+    pub maker: &'a str,
     /// The top view's image (see [`find`]).
     pub image: Option<&'static str>,
     pub hull: Option<f32>,
@@ -209,18 +211,44 @@ fn hits(ctx: &egui::Context, faces: &[f32], t: f64) -> Vec<bool> {
 }
 
 /// Draws the page in `r` (the display below the mode box); `fs` the MFD's text size.
+/// The manufacturer and the name on one line at the top of `r`, as large as 1.5 `fs` allows.
+fn title(p: &egui::Painter, r: Rect, maker: &str, name: &str, fs: f32) {
+    let name = name.to_uppercase();
+    let maker = maker.trim().to_uppercase();
+    // A name that already starts with the manufacturer keeps it alone.
+    let maker = if maker.is_empty() || name.starts_with(&maker) {
+        String::new()
+    } else {
+        maker
+    };
+    let gap = if maker.is_empty() { "" } else { "  " };
+    let mut size = fs * 1.5;
+    let line = |size: f32| {
+        let mut job = egui::text::LayoutJob::default();
+        let f = |c| egui::TextFormat::simple(FontId::proportional(size), c);
+        job.append(&maker, 0.0, f(MUTED));
+        job.append(gap, 0.0, f(MUTED));
+        job.append(&name, 0.0, f(TEXT));
+        p.layout_job(job)
+    };
+    let mut g = line(size);
+    if g.size().x > r.width() && g.size().x > 0.0 {
+        size = (size * r.width() / g.size().x).max(fs * 0.7);
+        g = line(size);
+    }
+    let at = pos2(
+        r.center().x - g.size().x / 2.0,
+        r.top() + fs * 0.8 - g.size().y / 2.0,
+    );
+    p.galley(at, g, TEXT);
+}
+
 pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
     let p = ui.painter_at(r);
     let font = |k: f32| FontId::proportional(fs * k);
 
-    // Title.
-    p.text(
-        pos2(r.center().x, r.top() + fs * 0.8),
-        Align2::CENTER_CENTER,
-        d.name.to_uppercase(),
-        font(1.5),
-        TEXT,
-    );
+    // Title: the manufacturer (dimmer) and the name, smaller when they do not fit.
+    title(&p, r, d.maker, d.name, fs);
 
     // The ship's systems along the bottom, most important first, in two rows.
     let lamp_h = fs * 2.0;

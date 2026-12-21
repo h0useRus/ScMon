@@ -88,13 +88,15 @@ impl CoPilot {
             "vehicle" => self.vehicle_block(ui),
             "gear-mode" => self.gear_mode_block(ui),
             "boost-fuel" => self.boost_fuel_block(ui),
-            "mfd-flight" => self.mfd(ui, todo, true),
+            "mfd-flight" => self.mfd(ui, todo, "mfd-flight"),
             "shields" => self.shields_block(ui),
             "quantum" => self.quantum_block(ui),
             "power" => self.power_panel(ui, todo),
             "power-pips" => self.power_pips_block(ui, todo),
             "fuel" => self.fuel_panel(ui),
-            "mfd" => self.mfd(ui, todo, false),
+            "mfd" => self.mfd(ui, todo, "mfd"),
+            "mfd-1" => self.mfd(ui, todo, "mfd-1"),
+            "mfd-2" => self.mfd(ui, todo, "mfd-2"),
             "annunciators" => self.annunciators(ui, todo),
             "landing" => self.landing(ui, todo),
             "controls" => self.controls(ui, todo),
@@ -629,7 +631,7 @@ impl CoPilot {
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             let pin_tip = self.tr("window-on-top");
             ctx.show_viewport_immediate(block_viewport(&f.id), b, |root, _| {
-                let bare = matches!(f.id.as_str(), "mfd" | "mfd-flight");
+                let bare = crate::actions::is_mfd(&f.id);
                 let margin = if bare { 0 } else { 6 };
                 let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(margin);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
@@ -663,18 +665,21 @@ impl CoPilot {
                 if close {
                     ops.push(Op::Float(f.id.clone(), false));
                 }
-                // An MFD window stays square: once a resize ends, it takes its shorter side.
+                // An MFD window keeps its shape (the square display, the page bar under it):
+                // once a resize ends, it fits the shorter side.
+                let tall = 1.0 + crate::ship::MFD_BAR;
                 if bare
                     && !fullscreen
                     && let Some(r) = inner
-                    && (r.width() - r.height()).abs() > 1.0
+                    && (r.width() * tall - r.height()).abs() > 1.0
                     && !root.input(|i| i.pointer.any_down())
                 {
-                    let side = r.width().min(r.height());
+                    let side = r.width().min(r.height() / tall);
+                    let size = vec2(side, (side * tall).round());
                     root.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(side, side)));
+                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
                     if let Some(o) = outer {
-                        moved.push((f.id.clone(), [o.min.x, o.min.y, side, side]));
+                        moved.push((f.id.clone(), [o.min.x, o.min.y, size.x, size.y]));
                     }
                 }
                 if f11 {
@@ -716,7 +721,7 @@ fn block_viewport(id: &str) -> egui::ViewportId {
 /// A block's first window size: the displays square, the rest a card.
 fn block_size(id: &str) -> [f32; 2] {
     match id {
-        "mfd" | "mfd-flight" => [520.0, 520.0],
+        id if crate::actions::is_mfd(id) => [520.0, (520.0 * (1.0 + crate::ship::MFD_BAR)).round()],
         "journal" | "conditions" | "annunciators" | "power" => [460.0, 520.0],
         _ => [380.0, 320.0],
     }
