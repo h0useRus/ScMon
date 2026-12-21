@@ -219,13 +219,30 @@ impl CoPilot {
                     .collect()
             })
             .unwrap_or_default();
-        let op_mode = self
-            .live
-            .data::<Player>("player")
+        let linked = self.live.connected
+            && self
+                .live
+                .data::<SystemStatus>("system/status")
+                .is_some_and(|s| s.telemetry_connected);
+        let player = self.live.data::<Player>("player");
+        let op_mode = player
+            .as_ref()
             .and_then(|p| p.operator_mode)
             .and_then(mode_label);
+        // On foot or in EVA the FLT page shows the biometrics display instead (BIO).
+        let on_foot = player
+            .as_ref()
+            .is_some_and(|p| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva));
+        let flt_label = if on_foot { "BIO" } else { "FLT" };
         let bare = self.bare;
-        let title = format!("MFD · {}", page.label());
+        let title = format!(
+            "MFD · {}",
+            if page == MfdPage::Flt {
+                flt_label
+            } else {
+                page.label()
+            }
+        );
         let body = |ui: &mut egui::Ui| {
             let area = ui.available_rect_before_wrap();
             ui.allocate_rect(area, egui::Sense::hover());
@@ -385,7 +402,7 @@ impl CoPilot {
                 ));
             }
             let pages: [(&'static str, Option<MfdPage>); 5] = [
-                ("FLT", Some(MfdPage::Flt)),
+                (flt_label, Some(MfdPage::Flt)),
                 ("PWR", Some(MfdPage::Pwr)),
                 ("SHIP", Some(MfdPage::Ship)),
                 ("CAM", None),
@@ -452,7 +469,14 @@ impl CoPilot {
                 let b = crate::pfd::mode_box(&p, inner.min, m, (13.0 * k).max(8.0));
                 inner.min.y = b.bottom() + 6.0 * k;
             }
+            // No telemetry (ScMon unreachable or not linked to the game): every page gives way
+            // to NO CONNECTION.
+            let display = screen.shrink2(vec2(64.0, 28.0) * k);
+            if !linked {
+                no_connection(&p, display, k);
+            }
             match page {
+                _ if !linked => {}
                 MfdPage::Ship => {
                     let faces = shields
                         .as_ref()
@@ -472,19 +496,15 @@ impl CoPilot {
                         ["TOP", "BOTTOM"],
                     );
                 }
+                MfdPage::Flt if on_foot => self.mfd_bio(ui, inner),
                 MfdPage::Flt => self.mfd_flight(ui, inner, op_mode),
                 MfdPage::Pwr => self.mfd_power(ui, inner),
                 MfdPage::Wpn => self.mfd_weapons(ui, inner),
             }
             let t = ui.input(|i| i.time);
-            crate::pfd::warning_area(
-                &p,
-                screen.shrink2(vec2(64.0, 28.0) * k),
-                inner,
-                &warnings,
-                (13.0 * k).max(8.0),
-                t,
-            );
+            if linked {
+                crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
+            }
             p.text(
                 rect.left_top() + vec2(18.0, 18.0) * k,
                 Align2::LEFT_CENTER,
@@ -542,6 +562,30 @@ impl CoPilot {
         };
         let t = ui.input(|i| i.time);
         crate::pfd::pfd(ui, r, &data, t);
+    }
+
+    /// FLT page on foot or in EVA: the biometrics display.
+    fn mfd_bio(&self, ui: &mut egui::Ui, r: Rect) {
+        let vitals = self.live.data::<Vitals>("player/vitals");
+        let env = self.live.data::<Environment>("player/environment");
+        let locomotion = self
+            .live
+            .data::<Player>("player")
+            .map_or(Locomotion::OnFoot, |p| p.locomotion);
+        let data = crate::bio::BioData {
+            vitals: vitals.as_ref(),
+            environment: env.as_ref(),
+            locomotion,
+        };
+        let t = ui.input(|i| i.time);
+        let (resp, part) = crate::bio::bio(ui, r, &data, t);
+        if let Some(part) = part {
+            let state = match vitals.as_ref().and_then(|v| v.injuries.as_ref()) {
+                Some(i) => self.injury_name(i.get(part)),
+                None => self.tr("injury-unknown"),
+            };
+            resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
+        }
     }
 
     fn mfd_power(&self, ui: &mut egui::Ui, r: Rect) {
@@ -1003,6 +1047,37 @@ fn done(id: &str) -> &'static str {
 }
 
 /// The operator mode as an MFD shows it: NAV has QT, FLT, SCN; SCM has GUN, MSL, SCN.
+/// The display without telemetry: red diagonal hatching, a red border and NO CONNECTION in two
+/// lines.
+fn no_connection(p: &egui::Painter, display: Rect, k: f32) {
+    p.rect_filled(display, 4.0, BG_DEEP);
+    let clip = p.with_clip_rect(display);
+    let step = (18.0 * k).max(8.0);
+    let stroke = Stroke::new((5.0 * k).max(2.0), BAD.gamma_multiply(0.12));
+    let mut x = display.left() - display.height();
+    while x < display.right() {
+        clip.line_segment(
+            [
+                pos2(x, display.bottom()),
+                pos2(x + display.height(), display.top()),
+            ],
+            stroke,
+        );
+        x += step;
+    }
+    p.rect_stroke(display, 4.0, Stroke::new(3.0, BAD), StrokeKind::Inside);
+    let size = (display.width() / 11.0).max(12.0);
+    for (text, dy) in [("NO", -0.6), ("CONNECTION", 0.6)] {
+        p.text(
+            display.center() + vec2(0.0, dy * size),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(size),
+            BAD,
+        );
+    }
+}
+
 pub fn mode_label(m: OperatorMode) -> Option<&'static str> {
     Some(match m {
         OperatorMode::QuantumNavigation => "QT",

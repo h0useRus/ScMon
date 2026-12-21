@@ -16,7 +16,7 @@ pub fn big(size: f32) -> FontId {
 }
 
 /// Points along an arc (angles in radians, 0 = right, clockwise on screen).
-fn arc_points(center: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
+pub fn arc_points(center: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
     let n = ((to - from).abs() * r / 3.0).clamp(8.0, 160.0) as usize;
     (0..=n)
         .map(|i| {
@@ -27,7 +27,7 @@ fn arc_points(center: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
 }
 
 /// A line with a soft glow under it.
-fn glow_line(painter: &egui::Painter, pts: Vec<Pos2>, width: f32, color: Color32) {
+pub fn glow_line(painter: &egui::Painter, pts: Vec<Pos2>, width: f32, color: Color32) {
     painter.add(Shape::line(
         pts.clone(),
         Stroke::new(width * 3.0, color.gamma_multiply(0.12)),
@@ -237,6 +237,20 @@ pub fn body_figure(
     t: f64,
 ) -> (Response, Option<BodyPart>) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let part = body_figure_in(ui, rect, &resp, health, injuries, bpm, t);
+    (resp, part)
+}
+
+/// [`body_figure`] drawn in `rect`, which `resp` senses; returns the body part under the pointer.
+pub fn body_figure_in(
+    ui: &egui::Ui,
+    rect: Rect,
+    resp: &Response,
+    health: Option<f32>,
+    injuries: Option<&BodyParts>,
+    bpm: f32,
+    t: f64,
+) -> Option<BodyPart> {
     let p = ui.painter_at(rect);
     let fr = rect.shrink(10.0);
 
@@ -352,15 +366,13 @@ pub fn body_figure(
     }
 
     // The body part under the pointer, from the zone map.
-    let part = resp
-        .hover_pos()
+    resp.hover_pos()
         .filter(|pos| img.contains(*pos))
         .and_then(|pos| {
             let x = (((pos.x - img.left()) / scale) as usize).min(iw - 1);
             let y = (((pos.y - img.top()) / scale) as usize).min(ih - 1);
             zone_part(tex.map[y * iw + x])
-        });
-    (resp, part)
+        })
 }
 
 /// Zone ids of assets/body/male_zones.png: 0 none, then 1.. for these parts. The figure faces

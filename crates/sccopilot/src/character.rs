@@ -126,11 +126,11 @@ impl CoPilot {
         self.small_card(ui, i, vit.as_ref(), env.as_ref(), player.as_ref());
     }
 
-    fn part_name(&self, part: BodyPart) -> String {
+    pub(crate) fn part_name(&self, part: BodyPart) -> String {
         self.tr(&format!("part-{}", part.key().replace('_', "-")))
     }
 
-    fn injury_name(&self, injury: Injury) -> String {
+    pub(crate) fn injury_name(&self, injury: Injury) -> String {
         self.tr(match injury {
             Injury::None => "injury-none",
             Injury::Minor => "injury-minor",

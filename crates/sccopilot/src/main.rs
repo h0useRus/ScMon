@@ -4,6 +4,7 @@
 //! from ScMon's API (one SSE stream) and sends changes back through it.
 
 mod app;
+mod bio;
 mod character;
 mod flight;
 mod gpws;
