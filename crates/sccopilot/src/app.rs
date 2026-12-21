@@ -62,13 +62,23 @@ pub enum MfdPage {
 }
 
 impl MfdPage {
-    /// The bezel label, also in the card title.
+    /// The page's name, in the card title.
     pub fn label(self) -> &'static str {
         match self {
             MfdPage::Flt => "FLT",
             MfdPage::Pwr => "PWR",
             MfdPage::Ship => "SHIP",
             MfdPage::Wpn => "WPN",
+        }
+    }
+
+    /// The next page, in the order of the bottom keys (FLT, PWR, SHIP, WPN), round.
+    pub fn next(self) -> Self {
+        match self {
+            MfdPage::Flt => MfdPage::Pwr,
+            MfdPage::Pwr => MfdPage::Ship,
+            MfdPage::Ship => MfdPage::Wpn,
+            MfdPage::Wpn => MfdPage::Flt,
         }
     }
 }
@@ -172,7 +182,12 @@ impl CoPilot {
         let ctx = cc.egui_ctx.clone();
         let live = Live::start(&client, RESOURCES, STREAM_HZ, move || ctx.request_repaint());
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
-        let gpws = crate::gpws::Gpws::start(&client, settings.terrain_warning, cc.egui_ctx.clone());
+        let gpws = crate::gpws::Gpws::start(
+            &client,
+            settings.terrain_warning,
+            settings.sound,
+            cc.egui_ctx.clone(),
+        );
         let mut settings = settings;
         settings.layout.normalize();
         let screen = settings
@@ -229,8 +244,12 @@ impl CoPilot {
             c.request_repaint()
         });
         self.cmd = Commander::new(self.client.clone(), ctx.clone());
-        self.gpws =
-            crate::gpws::Gpws::start(&self.client, self.settings.terrain_warning, ctx.clone());
+        self.gpws = crate::gpws::Gpws::start(
+            &self.client,
+            self.settings.terrain_warning,
+            self.settings.sound,
+            ctx.clone(),
+        );
         self.ship_actions = None;
         self.actions_rx = None;
     }
@@ -675,6 +694,9 @@ impl CoPilot {
                     });
                 let label = self.i18n.tr("set-on-top");
                 ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
+                let label = self.i18n.tr("set-sound");
+                ui.add(sc_ui::switch(&mut self.draft.sound, label))
+                    .on_hover_text(self.i18n.tr("set-sound-hint"));
                 let label = self.i18n.tr("set-terrain-warning");
                 ui.add(sc_ui::switch(&mut self.draft.terrain_warning, label))
                     .on_hover_text(self.i18n.tr("set-terrain-warning-hint"));
@@ -718,6 +740,9 @@ impl CoPilot {
                 self.settings.terrain_warning,
                 std::sync::atomic::Ordering::Relaxed,
             );
+            self.gpws
+                .sound
+                .store(self.settings.sound, std::sync::atomic::Ordering::Relaxed);
             ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
                 if self.settings.always_on_top {

@@ -45,6 +45,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   pfd.rs the primary flight display on the MFD's FLT page (horizon from the flight path angle: no pitch/roll in
   the telemetry; ground vehicles get a drive display).
   bio.rs the biometrics display that takes the FLT page on foot or in EVA (the page key reads BIO).
+  shipview.rs the SHIP page: the ship's top view (assets/ships, embedded by build.rs) in rings, outside in: shield
+  faces, armour (empty until the game sends it), hull.
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).
@@ -57,7 +59,9 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   never bumped by hand. Work on `dev`; `main` only gets release requests.
 - Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes. User-visible strings through i18n; log
   messages in English. OS code only in `platform` modules.
-- Only the palette of Star Citizen / the RSI launcher (sc-ui constants); no game assets (our own drawings).
+- Only the palette of Star Citizen / the RSI launcher (sc-ui constants); no game assets (our own drawings), except the
+  vehicle images: originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py (CIG fan kit
+  terms, see the READMEs).
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` before a push.
 
 ## Try it without the game

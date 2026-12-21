@@ -17,6 +17,7 @@ mod screens;
 mod session;
 mod settings;
 mod ship;
+mod shipview;
 mod widgets;
 
 pub const APP_NAME: &str = "ScCoPilot";

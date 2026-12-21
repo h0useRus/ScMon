@@ -1,0 +1,575 @@
+{
+ "/storage/ships/aegs_avenger.png": [
+  "Aegis Avenger Stalker",
+  "Aegis Avenger Titan",
+  "Aegis Avenger Titan Renegade",
+  "Aegis Avenger Warlock"
+ ],
+ "/storage/ships/aegs_eclipse.png": [
+  "Aegis Eclipse"
+ ],
+ "/storage/ships/aegs_gladius.png": [
+  "Aegis Gladius",
+  "Aegis Gladius Dunlevy",
+  "Aegis Gladius Pirate",
+  "Aegis Gladius Valiant"
+ ],
+ "/storage/ships/aegs_hammerhead_gs.png": [
+  "Aegis Hammerhead"
+ ],
+ "/storage/ships/aegs_idris.png": [
+  "Aegis Idris-M",
+  "Aegis Idris-P",
+  "Aegis Idris-P Wikelo War Special"
+ ],
+ "/storage/ships/aegs_javelin.png": [
+  "Aegis Javelin"
+ ],
+ "/storage/ships/aegs_reclaimer.png": [
+  "Aegis Reclaimer"
+ ],
+ "/storage/ships/aegs_redeemer.png": [
+  "Aegis Redeemer"
+ ],
+ "/storage/ships/aegs_retaliator.png": [
+  "Aegis Retaliator"
+ ],
+ "/storage/ships/aegs_sabre.png": [
+  "Aegis Sabre",
+  "Aegis Sabre Comet"
+ ],
+ "/storage/ships/aegs_sabre_firebird.png": [
+  "Aegis Sabre Firebird",
+  "Aegis Sabre Firebird Wikelo War Special"
+ ],
+ "/storage/ships/aegs_sabre_peregrine.png": [
+  "Aegis Sabre Peregrine",
+  "Aegis Sabre Peregrine Wikelo Speedy Special"
+ ],
+ "/storage/ships/aegs_sabre_raven.png": [
+  "Aegis Sabre Raven",
+  "Aegis Sabre Raven EX"
+ ],
+ "/storage/ships/aegs_tiburon.png": [
+  "Aegis Tiburon"
+ ],
+ "/storage/ships/aegs_vanguard.png": [
+  "Aegis Vanguard Harbinger",
+  "Aegis Vanguard Hoplite",
+  "Aegis Vanguard Sentinel",
+  "Aegis Vanguard Warden"
+ ],
+ "/storage/ships/anvl_arrow.png": [
+  "Anvil Arrow"
+ ],
+ "/storage/ships/anvl_asgard.png": [
+  "Anvil Asgard",
+  "Anvil Asgard Wikelo War Special"
+ ],
+ "/storage/ships/anvl_pisces.png": [
+  "Anvil C8 Pisces",
+  "Anvil C8R Pisces Rescue",
+  "Anvil C8X Pisces Expedition"
+ ],
+ "/storage/ships/anvl_carrack.png": [
+  "Anvil Carrack",
+  "Anvil Carrack Expedition"
+ ],
+ "/storage/ships/anvl_hornet_f7a_mk1.png": [
+  "Anvil F7A Hornet Mk I"
+ ],
+ "/storage/ships/anvl_hornet_f7a.png": [
+  "Anvil F7A Hornet Mk II",
+  "Anvil F7C Hornet Mk II",
+  "Anvil F7C-R Hornet Tracker Mk II",
+  "Anvil F7C-S Hornet Ghost Mk II"
+ ],
+ "/storage/ships/anvl_hornet.png": [
+  "Anvil F7C Hornet Mk I",
+  "Anvil F7C Hornet Wildfire Mk I",
+  "Anvil F7C-R Hornet Tracker Mk I",
+  "Anvil F7C-S Hornet Ghost Mk I"
+ ],
+ "/storage/ships/anvl_hornet_f7cm.png": [
+  "Anvil F7C-M Hornet Heartseeker Mk I",
+  "Anvil F7C-M Super Hornet Mk I"
+ ],
+ "/storage/ships/anvl_hornet_f7cm_mk2.png": [
+  "Anvil F7C-M Hornet Heartseeker Mk II",
+  "Anvil F7C-M Super Hornet Mk II",
+  "Anvil F7 Hornet Mk Wikelo"
+ ],
+ "/storage/ships/anvl_lightning_f8.png": [
+  "Anvil F8A Lightning",
+  "Anvil F8C Lightning",
+  "Anvil F8C Lightning Executive Edition",
+  "Anvil F8C Lightning Wikelo Sneak Special",
+  "Anvil F8C Lightning Wikelo War Special"
+ ],
+ "/storage/ships/anvl_gladiator.png": [
+  "Anvil Gladiator"
+ ],
+ "/storage/ships/anvl_hawk.png": [
+  "Anvil Hawk"
+ ],
+ "/storage/ships/anvl_centurion.png": [
+  "Anvil HM6 Ballista",
+  "Anvil HM6 Centurion"
+ ],
+ "/storage/ships/anvl_spartan.png": [
+  "Anvil HM6 Spartan"
+ ],
+ "/storage/ships/anvl_hurricane.png": [
+  "Anvil Hurricane"
+ ],
+ "/storage/ships/anvl_liberator.png": [
+  "Anvil Liberator"
+ ],
+ "/storage/ships/anvl_paladin.png": [
+  "Anvil Paladin"
+ ],
+ "/storage/ships/anvl_terrapin.png": [
+  "Anvil Terrapin",
+  "Anvil Terrapin Medic",
+  "Anvil Terrapin Medic Wikelo Savior Special"
+ ],
+ "/storage/ships/anvl_valkyrie.png": [
+  "Anvil Valkyrie"
+ ],
+ "/storage/ships/xian_scout.png": [
+  "Aopoa Khartu-al"
+ ],
+ "/storage/ships/xian_nox.png": [
+  "Aopoa Nox",
+  "Aopoa Nox Kue",
+  "Aopoa Nox Wikelo Special"
+ ],
+ "/storage/ships/xnaa_santokyai.png": [
+  "Aopoa San'tok.yāi"
+ ],
+ "/storage/ships/argo_csv.png": [
+  "Argo CSV-SM"
+ ],
+ "/storage/ships/argo_mole.png": [
+  "Argo MOLE",
+  "ARGO MOLE Alliance"
+ ],
+ "/storage/ships/argo_moth.png": [
+  "Argo MOTH"
+ ],
+ "/storage/ships/argo_mpuv_1t.png": [
+  "Argo MPUV"
+ ],
+ "/storage/ships/argo_mpuv.png": [
+  "Argo MPUV Cargo"
+ ],
+ "/storage/ships/argo_mpuv_transport.png": [
+  "Argo MPUV Personnel"
+ ],
+ "/storage/ships/argo_raft.png": [
+  "Argo RAFT",
+  "Argo RAFT Wikelo Work Special"
+ ],
+ "/storage/ships/argo_srv.png": [
+  "Argo SRV"
+ ],
+ "/storage/ships/banu_defender.png": [
+  "Banu Defender"
+ ],
+ "/storage/ships/cnou_hoverquad.png": [
+  "C.O. HoverQuad"
+ ],
+ "/storage/ships/cnou_mustang.png": [
+  "C.O. Mustang Alpha",
+  "C.O. Mustang Beta",
+  "C.O. Mustang Delta",
+  "C.O. Mustang Gamma",
+  "C.O. Mustang Omega"
+ ],
+ "/storage/ships/cnou_nomad.png": [
+  "C.O. Nomad"
+ ],
+ "/storage/ships/crus_spirit.png": [
+  "Crusader A1 Spirit",
+  "Crusader C1 Spirit",
+  "Crusader C1 Spirit Wikelo Special"
+ ],
+ "/storage/ships/crus_starlifter.png": [
+  "Crusader A2 Hercules Starlifter",
+  "Crusader A2 Hercules Starlifter Wikelo War Special",
+  "Crusader C2 Hercules Starlifter",
+  "Crusader M2 Hercules Starlifter"
+ ],
+ "/storage/ships/crus_starfighter.png": [
+  "Crusader Ares Star Fighter Inferno",
+  "Crusader Ares Star Fighter Inferno Wikelo War Special",
+  "Crusader Ares Star Fighter Ion",
+  "Crusader Ares Star Fighter Ion Wikelo Sneak Special"
+ ],
+ "/storage/ships/crus_intrepid.png": [
+  "Crusader Intrepid",
+  "Crusader Intrepid Wikelo Work Special"
+ ],
+ "/storage/ships/crus_star_runner.png": [
+  "Crusader Mercury Star Runner"
+ ],
+ "/storage/ships/drak_buccaneer.png": [
+  "Drake Buccaneer"
+ ],
+ "/storage/ships/drak_caterpillar.png": [
+  "Drake Caterpillar"
+ ],
+ "/storage/ships/drak_clipper.png": [
+  "Drake Clipper",
+  "Drake Clipper Wikelo War Special"
+ ],
+ "/storage/ships/drak_command_module.png": [
+  "Drake Command Module"
+ ],
+ "/storage/ships/drak_corsair.png": [
+  "Drake Corsair"
+ ],
+ "/storage/ships/drak_cutlass_black.png": [
+  "Drake Cutlass Black",
+  "Drake Cutlass Steel"
+ ],
+ "/storage/ships/drak_cutlass_blue.png": [
+  "Drake Cutlass Blue"
+ ],
+ "/storage/ships/drak_cutlass_red.png": [
+  "Drake Cutlass Red"
+ ],
+ "/storage/ships/drak_cutter.png": [
+  "Drake Cutter",
+  "Drake Cutter Rambler",
+  "Drake Cutter Scout"
+ ],
+ "/storage/ships/drak_dragonfly.png": [
+  "Drake Dragonfly",
+  "Drake Dragonfly Star Kitten",
+  "Drake Dragonfly Yellowjacket"
+ ],
+ "/storage/ships/drak_golem.png": [
+  "Drake Golem",
+  "Drake Golem Alliance",
+  "Drake Golem Wikelo Work Special"
+ ],
+ "/storage/ships/drak_golem_ox.png": [
+  "Drake Golem OX"
+ ],
+ "/storage/ships/drak_herald.png": [
+  "Drake Herald"
+ ],
+ "/storage/ships/drak_ironclad.png": [
+  "Drake Ironclad",
+  "Drake Ironclad Assault",
+  "Drake Ironclad Assault Wikelo War Special",
+  "Drake Ironclad Wikelo Work Special"
+ ],
+ "/storage/ships/drak_marauder.png": [
+  "Drake Marauder"
+ ],
+ "/storage/ships/drak_mule.png": [
+  "Drake Mule"
+ ],
+ "/storage/ships/drak_pitbull.png": [
+  "Drake Pitbull",
+  "Drake Pitbull Wikelo Sneak Special"
+ ],
+ "/storage/ships/drak_vulture.png": [
+  "Drake Vulture"
+ ],
+ "/storage/ships/vncl_blade.png": [
+  "Esperia Blade"
+ ],
+ "/storage/ships/vncl_glaive.png": [
+  "Esperia Glaive"
+ ],
+ "/storage/ships/espr_prowler.png": [
+  "Esperia Prowler"
+ ],
+ "/storage/ships/espr_prowler_utility.png": [
+  "Esperia Prowler Utility",
+  "Esperia Prowler Utility Wikelo Work Special"
+ ],
+ "/storage/ships/vncl_stinger.png": [
+  "Esperia Stinger"
+ ],
+ "/storage/ships/espr_talon.png": [
+  "Esperia Talon",
+  "Esperia Talon Shrike"
+ ],
+ "/storage/ships/gama_hyun.png": [
+  "Gatac Hyun"
+ ],
+ "/storage/ships/gama_railen.png": [
+  "Gatac Railen"
+ ],
+ "/storage/ships/gama_syulen.png": [
+  "Gatac Syulen"
+ ],
+ "/storage/ships/gama_tyilui.png": [
+  "Gatac Tyilui"
+ ],
+ "/storage/ships/grin_mxc.png": [
+  "Greycat MDC",
+  "Greycat MTC"
+ ],
+ "/storage/ships/grin_ptv.png": [
+  "Greycat PTV"
+ ],
+ "/storage/ships/grin_roc.png": [
+  "Greycat ROC"
+ ],
+ "/storage/ships/grin_roc_ds.png": [
+  "Greycat ROC-DS"
+ ],
+ "/storage/ships/grin_stv.png": [
+  "Greycat STV"
+ ],
+ "/storage/ships/grin_utv.png": [
+  "Greycat UTV"
+ ],
+ "/storage/ships/glsn_basher.png": [
+  "Grey's Basher"
+ ],
+ "/storage/ships/glsn_shiv.png": [
+  "Grey's Shiv"
+ ],
+ "/storage/ships/vncl_hunter.png": [
+  "Hunter Ai Van"
+ ],
+ "/storage/ships/krig_l21_wolf.png": [
+  "Kruger L-21 Wolf",
+  "Kruger L-21 Wolf Wikelo Sneak Special",
+  "Kruger L-21 Wolf Wikelo War Special"
+ ],
+ "/storage/ships/krig_l22_alpha_wolf.png": [
+  "Kruger L-22 Alpha Wolf",
+  "Kruger L-22 Alpha Wolf Wikelo War Special"
+ ],
+ "/storage/ships/krig_p52_merlin.png": [
+  "Kruger P-52 Merlin",
+  "Kruger P-72 Archimedes",
+  "Kruger P-72 Archimedes Emerald"
+ ],
+ "/storage/ships/krig_s65_stingray.png": [
+  "Kruger S-65 Stingray"
+ ],
+ "/storage/ships/misc_fury.png": [
+  "Mirai Fury",
+  "Mirai Fury MX"
+ ],
+ "/storage/ships/misc_fury_lx.png": [
+  "Mirai Fury LX"
+ ],
+ "/storage/ships/mrai_guardian.png": [
+  "Mirai Guardian",
+  "Mirai Guardian QI",
+  "Mirai Guardian QI Wikelo Special",
+  "Mirai Guardian Wikelo War Special"
+ ],
+ "/storage/ships/mrai_guardian_mx.png": [
+  "Mirai Guardian MX",
+  "Mirai Guardian MX Wikelo War Special"
+ ],
+ "/storage/ships/mrai_pulse.png": [
+  "Mirai Pulse",
+  "Mirai Pulse LX",
+  "Mirai Pulse Wikelo Special"
+ ],
+ "/storage/ships/misc_razor.png": [
+  "Mirai Razor",
+  "Mirai Razor EX",
+  "Mirai Razor LX"
+ ],
+ "/storage/ships/misc_fortune.png": [
+  "MISC Fortune",
+  "MISC Fortune Wikelo Special"
+ ],
+ "/storage/ships/misc_freelancer.png": [
+  "MISC Freelancer"
+ ],
+ "/storage/ships/misc_freelancer_dur.png": [
+  "MISC Freelancer DUR"
+ ],
+ "/storage/ships/misc_freelancer_max.png": [
+  "MISC Freelancer MAX"
+ ],
+ "/storage/ships/misc_freelancer_mis.png": [
+  "MISC Freelancer MIS"
+ ],
+ "/storage/ships/misc_hull_a.png": [
+  "MISC Hull A"
+ ],
+ "/storage/ships/misc_hull_b.png": [
+  "MISC Hull B"
+ ],
+ "/storage/ships/misc_hull_c.png": [
+  "MISC Hull C"
+ ],
+ "/storage/ships/misc_prospector.png": [
+  "MISC Prospector",
+  "MISC Prospector Alliance",
+  "MISC Prospector Wikelo Work Special"
+ ],
+ "/storage/ships/misc_reliant.png": [
+  "MISC Reliant Kore",
+  "MISC Reliant Mako",
+  "MISC Reliant Sen",
+  "MISC Reliant Tana"
+ ],
+ "/storage/ships/misc_starfarer.png": [
+  "MISC Starfarer",
+  "MISC Starfarer Gemini"
+ ],
+ "/storage/ships/misc_starlancer.png": [
+  "MISC Starlancer MAX",
+  "MISC Starlancer MAX Wikelo Work Special"
+ ],
+ "/storage/ships/misc_starlancer_tac.png": [
+  "MISC Starlancer TAC",
+  "MISC Starlancer TAC Wikelo War Special"
+ ],
+ "/storage/ships/misc_starlite.png": [
+  "MISC Starlite",
+  "MISC Starlite Wikelo Work Special"
+ ],
+ "/storage/ships/orig_100i.png": [
+  "Origin 100i",
+  "Origin 125a",
+  "Origin 135c"
+ ],
+ "/storage/ships/orig_300i.png": [
+  "Origin 300i",
+  "Origin 315p",
+  "Origin 325a",
+  "Origin 350r"
+ ],
+ "/storage/ships/orig_400i.png": [
+  "Origin 400i"
+ ],
+ "/storage/ships/orig_600i.png": [
+  "Origin 600i",
+  "Origin 600i Executive Edition",
+  "Origin 600i Touring"
+ ],
+ "/storage/ships/orig_85x.png": [
+  "Origin 85X Limited"
+ ],
+ "/storage/ships/orig_890jump.png": [
+  "Origin 890 Jump"
+ ],
+ "/storage/ships/orig_m50.png": [
+  "Origin M50 Interceptor"
+ ],
+ "/storage/ships/orig_m80.png": [
+  "Origin M80",
+  "Origin M80 Wikelo Sneak Special"
+ ],
+ "/storage/ships/orig_x1.png": [
+  "Origin X1",
+  "Origin X1 Force",
+  "Origin X1 Velocity"
+ ],
+ "/storage/ships/rsi_apollo.png": [
+  "RSI Apollo Medivac",
+  "RSI Apollo Triage",
+  "RSI Apollo Triage Wikelo Sneak Special",
+  "RSI Hermes"
+ ],
+ "/storage/ships/rsi_aurora_gs.png": [
+  "RSI Aurora Mk I CL",
+  "RSI Aurora Mk I ES",
+  "RSI Aurora Mk I LN",
+  "RSI Aurora Mk I LX",
+  "RSI Aurora Mk I MR",
+  "RSI Aurora Mk I SE"
+ ],
+ "/storage/ships/rsi_aurora_mk2.png": [
+  "RSI Aurora Mk II"
+ ],
+ "/storage/ships/rsi_constellation_gs_andromeda.png": [
+  "RSI Constellation Mk IV Andromeda",
+  "RSI Constellation Mk IV Aquila"
+ ],
+ "/storage/ships/rsi_constellation_phoenix.png": [
+  "RSI Constellation Mk IV Phoenix"
+ ],
+ "/storage/ships/rsi_constellation_gs_phoenix.png": [
+  "RSI Constellation Mk IV Phoenix"
+ ],
+ "/storage/ships/rsi_constellation_gs_taurus.png": [
+  "RSI Constellation Mk IV Taurus",
+  "RSI Constellation Mk IV Taurus Wikelo War Special"
+ ],
+ "/storage/ships/rsi_constellation_taurus.png": [
+  "RSI Constellation Mk IV Taurus"
+ ],
+ "/storage/ships/rsi_constellation_mk5.png": [
+  "RSI Constellation Mk V Centaurus"
+ ],
+ "/storage/ships/rsi_galaxy.png": [
+  "RSI Galaxy"
+ ],
+ "/storage/ships/rsi_lynx.png": [
+  "RSI Lynx"
+ ],
+ "/storage/ships/rsi_mantis.png": [
+  "RSI Mantis"
+ ],
+ "/storage/ships/rsi_meteor.png": [
+  "RSI Meteor",
+  "RSI Meteor PYAM Exec",
+  "RSI Meteor Wikelo Sneak Special"
+ ],
+ "/storage/ships/rsi_perseus.png": [
+  "RSI Perseus"
+ ],
+ "/storage/ships/rsi_polaris.png": [
+  "RSI Polaris"
+ ],
+ "/storage/ships/rsi_salvation.png": [
+  "RSI Salvation"
+ ],
+ "/storage/ships/rsi_scorpius.png": [
+  "RSI Scorpius",
+  "RSI Scorpius Antares",
+  "RSI Scorpius Wikelo Sneak Special"
+ ],
+ "/storage/ships/rsi_skylark.png": [
+  "RSI Skylark"
+ ],
+ "/storage/ships/rsi_ursa_rover.png": [
+  "RSI Ursa",
+  "RSI Ursa Fortuna",
+  "RSI Ursa Medivac",
+  "RSI Ursa Medivac Wikelo Special"
+ ],
+ "/storage/ships/rsi_zeus.png": [
+  "RSI Zeus Mk II CL",
+  "RSI Zeus Mk II ES",
+  "RSI Zeus Mk II ES Wikelo Work Special"
+ ],
+ "/storage/ships/tmbl_cyclone.png": [
+  "Tumbril Cyclone",
+  "Tumbril Cyclone AA",
+  "Tumbril Cyclone MT",
+  "Tumbril Cyclone RC",
+  "Tumbril Cyclone RN",
+  "Tumbril Cyclone TR"
+ ],
+ "/storage/ships/tmbl_nova.png": [
+  "Tumbril Nova"
+ ],
+ "/storage/ships/tmbl_storm.png": [
+  "Tumbril Storm",
+  "Tumbril Storm AA"
+ ],
+ "/storage/ships/vncl_mauler.png": [
+  "Vanduul Mauler Destroyer"
+ ],
+ "/storage/ships/vncl_scythe.png": [
+  "Vanduul Scythe"
+ ]
+}

@@ -14,8 +14,10 @@ pub struct Settings {
     /// UI language code; empty: the system's.
     pub language: String,
     pub always_on_top: bool,
-    /// Spoken ground proximity warnings (TERRAIN, PULL UP).
+    /// Ground proximity warnings (TERRAIN, PULL UP) on the flight display.
     pub terrain_warning: bool,
+    /// Sounds (the spoken warnings); off by default.
+    pub sound: bool,
     /// UI zoom (1.0 = 100 %).
     pub zoom: f32,
     pub window: Option<[f32; 4]>,
@@ -33,6 +35,7 @@ impl Default for Settings {
             language: String::new(),
             always_on_top: false,
             terrain_warning: true,
+            sound: false,
             zoom: 1.0,
             window: None,
             page: "character".into(),

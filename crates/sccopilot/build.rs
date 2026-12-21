@@ -6,6 +6,7 @@ fn main() {
         .unwrap_or_else(|_| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
     println!("cargo:rustc-env=SCMON_VERSION={version}");
     println!("cargo:rerun-if-changed=../../assets/icon/emblem.png");
+    write_ships(&PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("ships.rs"));
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("ScCoPilot.ico");
         write_ico(&out);
@@ -21,6 +22,31 @@ fn main() {
             .set("ProductVersion", &version);
         res.compile().expect("failed to embed Windows resources");
     }
+}
+
+/// `SHIPS`: every top view in assets/ships as (name, PNG bytes), sorted by name.
+fn write_ships(out: &std::path::Path) {
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets/ships");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("assets/ships")
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            name.strip_suffix(".png").map(str::to_string)
+        })
+        .collect();
+    names.sort();
+    let mut src = String::from("pub(crate) static SHIPS: &[(&str, &[u8])] = &[\n");
+    for n in &names {
+        let path = dir.join(format!("{n}.png"));
+        println!("cargo:rerun-if-changed={}", path.display());
+        src += &format!(
+            "    ({n:?}, include_bytes!({:?})),\n",
+            path.display().to_string()
+        );
+    }
+    src += "];\n";
+    std::fs::write(out, src).expect("writing ships.rs");
 }
 
 /// The emblem on the HUD-glow circle, at the usual icon sizes.

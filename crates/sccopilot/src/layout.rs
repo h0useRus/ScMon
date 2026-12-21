@@ -36,6 +36,7 @@ pub const BLOCKS: &[(&str, &str)] = &[
     ("mfd", "block-mfd"),
     ("annunciators", "block-annunciators"),
     ("landing", "block-landing"),
+    ("controls", "block-controls"),
     ("emergency", "block-emergency"),
     ("player", "player"),
     ("location", "location"),
@@ -227,9 +228,10 @@ impl Default for Layout {
                         col(
                             0.29,
                             vec![
-                                row(0.62, &["annunciators"]),
-                                row(0.2, &["landing"]),
-                                row(0.18, &["emergency"]),
+                                row(0.6, &["annunciators"]),
+                                row(0.16, &["controls"]),
+                                row(0.12, &["landing"]),
+                                row(0.12, &["emergency"]),
                             ],
                         ),
                     ],
@@ -264,6 +266,10 @@ pub enum Target {
     Column(usize, usize),
     /// Somewhere on a screen: a new row in its column with the fewest rows.
     Screen(usize),
+    /// A new column at the right of a screen.
+    NewColumn(usize),
+    /// A new screen of the user's, with this block alone.
+    NewScreen,
     /// Off every screen, into the tray.
     Tray,
 }
@@ -333,14 +339,12 @@ impl Layout {
                 let spot = default.find(b).and_then(|(si, ci, ri, _)| {
                     let id = &default.screens[si].id;
                     let s = self.screens.iter().position(|s| &s.id == id)?;
-                    (ci < self.screens[s].columns.len()).then_some((s, ci, ri))
+                    (ci < self.screens[s].columns.len()).then_some((s, ci, ri, si))
                 });
                 match spot {
-                    Some((s, c, r)) => {
-                        let rows = &mut self.screens[s].columns[c].rows;
-                        let h =
-                            rows.iter().map(|r| r.height).sum::<f32>() / rows.len().max(1) as f32;
-                        rows.insert(r.min(rows.len()), row(h.max(0.1), &[*b]));
+                    Some((s, c, r, ds)) => {
+                        let dcol = &default.screens[ds].columns[c];
+                        insert_row(&mut self.screens[s].columns[c].rows, r, b, dcol);
                     }
                     None => self.hidden.push(b.to_string()),
                 }
@@ -442,19 +446,12 @@ impl Layout {
                 }
             }
             Op::AddScreen(name) => {
-                let n = (1..)
-                    .find(|n| !self.screens.iter().any(|s| s.id == format!("screen-{n}")))
-                    .unwrap_or(1);
-                self.screens.push(Screen {
-                    id: format!("screen-{n}"),
-                    name,
-                    columns: vec![
-                        col(1.0, Vec::new()),
-                        col(1.0, Vec::new()),
-                        col(1.0, Vec::new()),
-                    ],
-                    ..Default::default()
-                });
+                let columns = vec![
+                    col(1.0, Vec::new()),
+                    col(1.0, Vec::new()),
+                    col(1.0, Vec::new()),
+                ];
+                self.add_screen(name, columns);
             }
             Op::RemoveScreen(s) => {
                 if self.screens.get(s).is_some_and(|s| !s.is_builtin()) {
@@ -503,6 +500,19 @@ impl Layout {
         let mut placed = placed.into_iter();
         self.floating.retain(|_| placed.next().unwrap_or(false));
         *self != before
+    }
+
+    /// A new screen of the user's (`screen-N`, the first N free) at the end.
+    fn add_screen(&mut self, name: String, columns: Vec<Column>) {
+        let n = (1..)
+            .find(|n| !self.screens.iter().any(|s| s.id == format!("screen-{n}")))
+            .unwrap_or(1);
+        self.screens.push(Screen {
+            id: format!("screen-{n}"),
+            name,
+            columns,
+            ..Default::default()
+        });
     }
 
     fn move_block(&mut self, id: &str, target: Target) {
@@ -585,6 +595,21 @@ impl Layout {
                 }
                 self.move_block(id, Target::Column(s, c));
             }
+            Target::NewColumn(s) => {
+                let Some(sc) = self.screens.get(s) else {
+                    return;
+                };
+                let w = sc.columns.iter().map(|c| c.width).sum::<f32>()
+                    / sc.columns.len().max(1) as f32;
+                self.take(id);
+                self.screens[s]
+                    .columns
+                    .push(col(sane(w), vec![row(1.0, &[id])]));
+            }
+            Target::NewScreen => {
+                self.take(id);
+                self.add_screen(String::new(), vec![col(1.0, vec![row(1.0, &[id])])]);
+            }
             Target::Tray => {
                 self.take(id);
                 self.hidden.push(id.to_string());
@@ -592,6 +617,42 @@ impl Layout {
             }
         }
     }
+}
+
+/// Puts block `b`, new in this version, at row `at` of the user's column `rows` with the share
+/// of the column the default layout `dcol` gives it, taken first from the rows that have more
+/// than their default share (the room the default made for it), so the others keep their size.
+fn insert_row(rows: &mut Vec<Row>, at: usize, b: &str, dcol: &Column) {
+    let total = rows.iter().map(|r| r.height).sum::<f32>();
+    let dtotal = dcol.rows.iter().map(|r| r.height).sum::<f32>().max(1e-3);
+    let dshare = |id: &str| {
+        dcol.rows
+            .iter()
+            .find(|r| r.blocks.iter().any(|x| x == id))
+            .map(|r| r.height / dtotal)
+    };
+    if rows.is_empty() || total <= 1e-3 {
+        rows.insert(at.min(rows.len()), row(1.0, &[b]));
+        return;
+    }
+    let want = dshare(b).unwrap_or(1.0 / (rows.len() + 1) as f32) * total;
+    let excess: Vec<f32> = rows
+        .iter()
+        .map(|r| {
+            r.blocks
+                .first()
+                .and_then(|id| dshare(id))
+                .map_or(0.0, |d| (r.height - d * total).max(0.0))
+        })
+        .collect();
+    let spare: f32 = excess.iter().sum();
+    if spare > 1e-4 {
+        let take = want.min(spare);
+        for (r, e) in rows.iter_mut().zip(&excess) {
+            r.height = sane(r.height - e / spare * take);
+        }
+    }
+    rows.insert(at.min(rows.len()), row(want.max(0.05), &[b]));
 }
 
 fn sane(v: f32) -> f32 {
@@ -790,6 +851,46 @@ mod tests {
         assert!(l.apply(Op::Float("pulse".into(), true)));
         assert!(l.apply(Op::RemoveScreen(s)));
         assert!(!l.floating("pulse"));
+    }
+
+    #[test]
+    fn a_new_block_takes_the_room_the_default_made_for_it() {
+        // The SHIP screen's right column as it was before CONTROLS.
+        let mut l = Layout::default();
+        let c = &mut l.screens[2].columns[2];
+        c.rows = vec![
+            row(0.62, &["annunciators"]),
+            row(0.2, &["landing"]),
+            row(0.18, &["emergency"]),
+        ];
+        l.normalize();
+        let rows = &l.screens[2].columns[2].rows;
+        let names: Vec<&str> = rows.iter().map(|r| r.blocks[0].as_str()).collect();
+        assert_eq!(names, ["annunciators", "controls", "landing", "emergency"]);
+        let total: f32 = rows.iter().map(|r| r.height).sum();
+        let want = [0.6, 0.16, 0.12, 0.12];
+        for (r, w) in rows.iter().zip(want) {
+            assert!((r.height / total - w).abs() < 0.01, "{:?}", rows);
+        }
+    }
+
+    #[test]
+    fn new_column_and_new_screen_from_a_block() {
+        let mut l = Layout::default();
+        let cols = l.screens[2].columns.len();
+        assert!(l.apply(Op::Move("pulse".into(), Target::NewColumn(2))));
+        assert_eq!(l.screens[2].columns.len(), cols + 1);
+        assert_eq!(l.find("pulse").map(|p| (p.0, p.1)), Some((2, cols)));
+        let screens = l.screens.len();
+        assert!(l.apply(Op::Move("pulse".into(), Target::NewScreen)));
+        assert_eq!(l.screens.len(), screens + 1);
+        assert_eq!(l.find("pulse"), Some((screens, 0, 0, 0)));
+        assert!(!l.screens[screens].is_builtin());
+        // From the tray too.
+        l.apply(Op::Move("fuel".into(), Target::Tray));
+        assert!(l.apply(Op::Move("fuel".into(), Target::NewScreen)));
+        assert!(l.hidden.is_empty());
+        every_block_once(&l);
     }
 
     #[test]

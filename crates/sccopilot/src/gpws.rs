@@ -4,9 +4,11 @@
 //! The telemetry has no terrain ahead, only the radar altitude straight down, the vertical speed
 //! and the speed. The closure rate is the faster of the descent and the radar altitude falling
 //! (rising ground below), the time to impact the radar altitude over it:
-//! - TERRAIN at under 30 s, gear up (with the gear out the ship is landing);
-//! - PULL UP at under 10 s; with the gear out only when closing faster than a landing does;
-//! - TOO LOW TERRAIN fast and low with the gear up, not climbing.
+//! - TERRAIN at under 30 s;
+//! - PULL UP at under 10 s;
+//! - TOO LOW TERRAIN fast and low, not climbing.
+//!
+//! With the landing gear (or the VTOL) out the ship is landing: no warning at all.
 //!
 //! A warning starts after it held 0.4 s (radar altitude jumps over cliffs and buildings) and steps
 //! down after 1.5 s below it. It runs on its own thread with its own stream from ScMon, so it
@@ -76,8 +78,6 @@ const CEILING_M: f32 = 3000.0;
 const FLOOR_M: f32 = 8.0;
 /// Closing slower than this never warns.
 const MIN_CLOSURE_MPS: f32 = 2.0;
-/// With the gear out, PULL UP only when closing faster than this.
-const GEAR_CLOSURE_MPS: f32 = 12.0;
 /// TOO LOW TERRAIN: below this radar altitude, faster than this.
 const TOO_LOW_M: f32 = 25.0;
 const TOO_LOW_SPEED_MPS: f32 = 50.0;
@@ -128,8 +128,8 @@ impl Monitor {
         self.wanted = Some((want, since));
         let held = s.t - since;
         let raise = want > self.active && held >= RAISE_S;
-        // Out of the envelope (landed, no radar altitude) clears at once.
-        let lower = want < self.active && (held >= LOWER_S || !s.flying || s.landed);
+        // Out of the envelope (landed, no radar altitude) or the gear out clears at once.
+        let lower = want < self.active && (held >= LOWER_S || !s.flying || s.landed || s.gear_out);
         if raise || lower {
             self.active = want;
         }
@@ -161,22 +161,19 @@ impl Monitor {
             Some(_) => {}
             None => self.radar = Some((s.t, radar)),
         }
-        if !(FLOOR_M..=CEILING_M).contains(&radar) {
+        if s.gear_out || !(FLOOR_M..=CEILING_M).contains(&radar) {
             return None;
         }
         let closure = self.radar_closure.max(-s.vertical_mps);
         if let Some(tti) = time_to_impact(radar, closure) {
-            if tti < PULL_UP_S && (!s.gear_out || closure > GEAR_CLOSURE_MPS) {
+            if tti < PULL_UP_S {
                 return Some(Callout::PullUp);
             }
-            if tti < TERRAIN_S && !s.gear_out {
+            if tti < TERRAIN_S {
                 return Some(Callout::Terrain);
             }
         }
-        (!s.gear_out
-            && radar < TOO_LOW_M
-            && s.speed_mps > TOO_LOW_SPEED_MPS
-            && s.vertical_mps <= 0.5)
+        (radar < TOO_LOW_M && s.speed_mps > TOO_LOW_SPEED_MPS && s.vertical_mps <= 0.5)
             .then_some(Callout::TooLowTerrain)
     }
 }
@@ -185,21 +182,31 @@ impl Monitor {
 pub struct Gpws {
     pub state: Arc<Mutex<Option<Callout>>>,
     pub enabled: Arc<AtomicBool>,
+    /// The callouts spoken (the sound setting); off, they only show.
+    pub sound: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
 
 impl Gpws {
-    pub fn start(client: &Client, enabled: bool, ctx: egui::Context) -> Self {
+    pub fn start(client: &Client, enabled: bool, sound: bool, ctx: egui::Context) -> Self {
         let state = Arc::new(Mutex::new(None));
         let enabled = Arc::new(AtomicBool::new(enabled));
+        let sound = Arc::new(AtomicBool::new(sound));
         let stop = Arc::new(AtomicBool::new(false));
-        let (client, st, en, sp) = (client.clone(), state.clone(), enabled.clone(), stop.clone());
+        let (client, st, en, so, sp) = (
+            client.clone(),
+            state.clone(),
+            enabled.clone(),
+            sound.clone(),
+            stop.clone(),
+        );
         let _ = std::thread::Builder::new()
             .name("gpws".into())
-            .spawn(move || watch(client, st, en, sp, ctx));
+            .spawn(move || watch(client, st, en, so, sp, ctx));
         Self {
             state,
             enabled,
+            sound,
             stop,
         }
     }
@@ -224,6 +231,7 @@ fn watch(
     client: Client,
     state: Arc<Mutex<Option<Callout>>>,
     enabled: Arc<AtomicBool>,
+    sound: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     ctx: egui::Context,
 ) {
@@ -246,10 +254,11 @@ fn watch(
             radar_m: f.as_ref().and_then(|f| f.radar_altitude_m),
             vertical_mps: f.as_ref().map_or(0.0, |f| f.vertical_speed_mps),
             speed_mps: f.as_ref().map_or(0.0, |f| f.speed_mps),
-            gear_out: gear
-                .and_then(|g| g.gear.or(g.vtol))
-                .and_then(|d| d.is_out())
-                .unwrap_or(false),
+            gear_out: gear.is_some_and(|g| {
+                [g.gear, g.vtol]
+                    .iter()
+                    .any(|d| d.and_then(|d| d.is_out()) == Some(true))
+            }),
             landed: veh.as_ref().and_then(|v| v.is_landed).unwrap_or(false),
             flying: f.is_some() && veh.as_ref().map(|v| v.kind) == Some(VehicleKind::Spaceship),
         };
@@ -261,7 +270,9 @@ fn watch(
             }
             ctx.request_repaint();
         }
-        let Some(c) = now.filter(|_| enabled.load(Ordering::Relaxed)) else {
+        let Some(c) =
+            now.filter(|_| enabled.load(Ordering::Relaxed) && sound.load(Ordering::Relaxed))
+        else {
             last_said = None;
             continue;
         };
@@ -384,13 +395,18 @@ mod tests {
             ..flying(60.0 - 5.0 * t as f32, -5.0, 10.0)
         });
         assert_eq!(r, None);
-        // Gear out but diving at 30 m/s: still a pull up.
+        // Gear out, even diving at 30 m/s or fast and low: no warning.
         let mut m = Monitor::default();
         let r = run(&mut m, 0.0, 1.0, |t| Sample {
             gear_out: true,
             ..flying(250.0 - 30.0 * t as f32, -30.0, 60.0)
         });
-        assert_eq!(r, Some(Callout::PullUp));
+        assert_eq!(r, None);
+        let r = run(&mut m, 1.0, 1.0, |_| Sample {
+            gear_out: true,
+            ..flying(15.0, 0.0, 120.0)
+        });
+        assert_eq!(r, None);
     }
 
     #[test]
@@ -415,6 +431,17 @@ mod tests {
             flying(300.0 - 50.0 * t as f32, -50.0, 100.0)
         });
         assert_eq!(m.active(), Some(Callout::PullUp));
+        // Gear out in the middle of it: quiet at once.
+        let mut g = Monitor::default();
+        run(&mut g, 0.0, 1.0, |t| {
+            flying(300.0 - 50.0 * t as f32, -50.0, 100.0)
+        });
+        assert_eq!(g.active(), Some(Callout::PullUp));
+        let r = run(&mut g, 1.0, 0.2, |t| Sample {
+            gear_out: true,
+            ..flying(250.0 - 50.0 * t as f32, -50.0, 100.0)
+        });
+        assert_eq!(r, None);
         let r = run(&mut m, 1.0, 0.2, |_| Sample {
             landed: true,
             ..flying(0.5, 0.0, 0.0)

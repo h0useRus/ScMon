@@ -506,7 +506,7 @@ pub fn text_icon(ui: &mut egui::Ui, size: f32, text: &str, ratio: Option<f32>, c
 // ------------------------------------------------------------------ ship
 
 /// Our own generic fighter, top view, in a unit box (-1..1), nose up.
-const TOP_VIEW: &[(f32, f32)] = &[
+pub(crate) const TOP_VIEW: &[(f32, f32)] = &[
     (0.0, -1.0),
     (0.07, -0.72),
     (0.1, -0.35),
@@ -532,25 +532,13 @@ const TOP_VIEW: &[(f32, f32)] = &[
     (-0.07, -0.72),
 ];
 
-/// Side view, nose right.
-const SIDE_VIEW: &[(f32, f32)] = &[
-    (1.0, 0.06),
-    (0.75, -0.02),
-    (0.45, -0.1),
-    (0.2, -0.16),
-    (-0.1, -0.16),
-    (-0.45, -0.12),
-    (-0.6, -0.42),
-    (-0.78, -0.44),
-    (-0.82, -0.1),
-    (-0.95, -0.06),
-    (-0.95, 0.1),
-    (-0.6, 0.12),
-    (0.4, 0.12),
-    (0.8, 0.1),
-];
-
-fn outline(painter: &egui::Painter, center: Pos2, scale: Vec2, pts: &[(f32, f32)], color: Color32) {
+pub(crate) fn outline(
+    painter: &egui::Painter,
+    center: Pos2,
+    scale: Vec2,
+    pts: &[(f32, f32)],
+    color: Color32,
+) {
     let mapped: Vec<Pos2> = pts
         .iter()
         .map(|(x, y)| center + vec2(x * scale.x, y * scale.y))
@@ -562,172 +550,6 @@ fn outline(painter: &egui::Painter, center: Pos2, scale: Vec2, pts: &[(f32, f32)
     painter.add(Shape::closed_line(mapped, Stroke::new(1.6, color)));
 }
 
-/// Segmented shield arc around `center` from `a0` to `a1`: lit by `level`.
-fn shield_arc(painter: &egui::Painter, center: Pos2, r: f32, a0: f32, a1: f32, level: Option<f32>) {
-    let segs = 14;
-    let gap = 0.025;
-    for i in 0..segs {
-        let s0 = a0 + (a1 - a0) * i as f32 / segs as f32 + gap;
-        let s1 = a0 + (a1 - a0) * (i + 1) as f32 / segs as f32 - gap;
-        let col = match level {
-            Some(l) if (i as f32 + 0.5) / segs as f32 <= l.max(0.02) * 1.0 + 0.0 => {
-                if l < 0.25 {
-                    BAD
-                } else if l < 0.5 {
-                    WARN
-                } else {
-                    GLOW
-                }
-            }
-            Some(_) => LINE_STRONG,
-            None => LINE,
-        };
-        painter.add(Shape::line(
-            arc_points(center, r, s0, s1),
-            Stroke::new(9.0, col),
-        ));
-    }
-}
-
-/// Top view with four shield faces (front, rear, left, right) and labels.
-pub fn ship_top(ui: &mut egui::Ui, rect: Rect, faces: &[f32], labels: [&str; 4]) {
-    let p = ui.painter_at(rect);
-    let c = rect.center();
-    let r = rect.height().min(rect.width()) * 0.44;
-    let face = |i: usize| faces.get(i).copied();
-    let q = PI / 4.0;
-    // Front: top arc; rear: bottom; left; right (screen angles, y down).
-    shield_arc(
-        &p,
-        c,
-        r,
-        -PI / 2.0 - q + 0.05,
-        -PI / 2.0 + q - 0.05,
-        face(0),
-    );
-    shield_arc(&p, c, r, PI / 2.0 - q + 0.05, PI / 2.0 + q - 0.05, face(1));
-    shield_arc(&p, c, r, PI - q + 0.05, PI + q - 0.05, face(2));
-    shield_arc(&p, c, r, -q + 0.05, q - 0.05, face(3));
-    p.circle_stroke(c, r * 0.82, Stroke::new(1.0, LINE));
-    outline(&p, c, vec2(r * 0.68, r * 0.68), TOP_VIEW, GLOW);
-    let f = FontId::proportional(12.0);
-    p.text(
-        c + vec2(0.0, -r * 0.92),
-        Align2::CENTER_CENTER,
-        labels[0],
-        f.clone(),
-        TEXT,
-    );
-    p.text(
-        c + vec2(0.0, r * 0.92),
-        Align2::CENTER_CENTER,
-        labels[1],
-        f.clone(),
-        TEXT,
-    );
-    p.text(
-        c + vec2(-r * 0.92, 0.0),
-        Align2::CENTER_CENTER,
-        labels[2],
-        f.clone(),
-        TEXT,
-    );
-    p.text(
-        c + vec2(r * 0.92, 0.0),
-        Align2::CENTER_CENTER,
-        labels[3],
-        f,
-        TEXT,
-    );
-}
-
-/// Side view with the overall shield level above and below.
-pub fn ship_side(ui: &mut egui::Ui, rect: Rect, level: Option<f32>, labels: [&str; 2]) {
-    let p = ui.painter_at(rect);
-    let c = rect.center();
-    let rx = rect.width() * 0.44;
-    let ry = rect.height() * 0.42;
-    // Elliptic arcs: scale a circle arc.
-    for (a0, a1) in [(-PI + 0.35, -0.35), (0.35, PI - 0.35)] {
-        let segs = 18;
-        for i in 0..segs {
-            let s0 = a0 + (a1 - a0) * i as f32 / segs as f32 + 0.02;
-            let s1 = a0 + (a1 - a0) * (i + 1) as f32 / segs as f32 - 0.02;
-            let pts: Vec<Pos2> = arc_points(Pos2::ZERO, 1.0, s0, s1)
-                .into_iter()
-                .map(|q| c + vec2(q.x * rx, q.y * ry))
-                .collect();
-            let lit = level.is_some_and(|l| (i as f32 + 0.5) / segs as f32 <= l);
-            let col = match level {
-                Some(l) if lit => {
-                    if l < 0.25 {
-                        BAD
-                    } else if l < 0.5 {
-                        WARN
-                    } else {
-                        GLOW
-                    }
-                }
-                Some(_) => LINE_STRONG,
-                None => LINE,
-            };
-            p.add(Shape::line(pts, Stroke::new(8.0, col)));
-        }
-    }
-    outline(&p, c, vec2(rx * 0.78, ry * 0.9), SIDE_VIEW, GLOW);
-    let f = FontId::proportional(12.0);
-    p.text(
-        c + vec2(0.0, -ry * 1.12),
-        Align2::CENTER_CENTER,
-        labels[0],
-        f.clone(),
-        TEXT,
-    );
-    p.text(
-        c + vec2(0.0, ry * 1.12),
-        Align2::CENTER_CENTER,
-        labels[1],
-        f,
-        TEXT,
-    );
-}
-
-/// A square MFD bezel button; lit when `enabled`. Returns the response for clicks.
-pub fn mfd_button(ui: &mut egui::Ui, pos: Pos2, size: f32, enabled: bool) -> Response {
-    let rect = Rect::from_center_size(pos, vec2(size, size));
-    let resp = ui.allocate_rect(
-        rect,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let p = ui.painter();
-    p.rect_filled(
-        rect.expand(size * 0.075),
-        4.0,
-        Color32::from_rgb(0x1a, 0x22, 0x2b),
-    );
-    let face = if !enabled {
-        Color32::from_rgb(0x6a, 0x72, 0x7a)
-    } else if resp.is_pointer_button_down_on() {
-        Color32::from_rgb(0x9f, 0xb4, 0xc4)
-    } else if resp.hovered() {
-        Color32::from_rgb(0xf0, 0xf6, 0xfa)
-    } else {
-        Color32::from_rgb(0xd5, 0xe1, 0xe8)
-    };
-    p.rect_filled(rect, 3.0, face);
-    p.rect_stroke(
-        rect,
-        3.0,
-        Stroke::new(1.0, Color32::from_rgb(0x3a, 0x45, 0x50)),
-        StrokeKind::Inside,
-    );
-    resp
-}
-
 /// Annunciator tile: framed caption, amber/red/green by state, flashing when asked.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Lamp {
@@ -737,26 +559,9 @@ pub enum Lamp {
     Warning,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn annunciator(
-    ui: &mut egui::Ui,
-    size: Vec2,
-    text: &str,
-    sub: &str,
-    lamp: Lamp,
-    flashing: bool,
-    clickable: bool,
-    t: f64,
-) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        size,
-        if clickable {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let p = ui.painter();
+/// An annunciator's frame and fill in `rect`; true when lit (a flashing one is dark part of the
+/// time).
+fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64) -> bool {
     let on = !flashing || (t * 2.5).fract() < 0.6;
     let color = match lamp {
         Lamp::Off => LINE_STRONG,
@@ -788,6 +593,51 @@ pub fn annunciator(
             StrokeKind::Outside,
         );
     }
+    lit
+}
+
+/// An annunciator drawn with a painter (no interaction): `text` centred at `size`.
+pub fn lamp(
+    p: &egui::Painter,
+    rect: Rect,
+    text: &str,
+    size: f32,
+    lamp: Lamp,
+    flashing: bool,
+    t: f64,
+) {
+    let lit = lamp_frame(p, rect, lamp, flashing, t);
+    let tc = if lit { TEXT } else { MUTED.gamma_multiply(0.7) };
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(size),
+        tc,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn annunciator(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    text: &str,
+    sub: &str,
+    lamp: Lamp,
+    flashing: bool,
+    clickable: bool,
+    t: f64,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        size,
+        if clickable {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let p = ui.painter();
+    let lit = lamp_frame(p, rect, lamp, flashing, t);
     let tc = if lit { TEXT } else { MUTED.gamma_multiply(0.7) };
     if sub.is_empty() {
         p.text(

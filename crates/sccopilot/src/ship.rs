@@ -1,10 +1,10 @@
-//! SHIP blocks: POWER (switches, status), FUEL, the MFD (bezel buttons, ship views with shield
-//! faces, FLT/PWR/WPN pages), ANNUNCIATORS (caution/warning, advisory, countermeasures),
+//! SHIP blocks: POWER (switches, status), FUEL, the MFD (the display alone, a right click turns
+//! its page: FLT/BIO, PWR, SHIP, WPN), ANNUNCIATORS (caution/warning, advisory, countermeasures),
 //! LANDING/DOCKING and EMERGENCY.
 
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, FontId, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK, TEXT, WARN, level_color};
 use scmon_model::*;
 use serde_json::json;
@@ -20,6 +20,40 @@ pub(crate) enum Do {
     Page(bool, MfdPage),
 }
 
+/// The ship's systems for the SHIP page, most important first: lit green while on, amber or red
+/// while the game's annunciator for it is (flashing with it), dark when off. The quantum drive
+/// has no power switch: its annunciator alone (on while the ship has one).
+fn ship_status(
+    power: Option<&Power>,
+    ann: Option<&Warnings>,
+    has_qd: bool,
+) -> [(&'static str, Lamp, bool); 10] {
+    let pw = |f: fn(&Power) -> bool| power.map(f);
+    let an = |f: fn(&Warnings) -> WarningLevel| ann.map(f);
+    let qd_on = match an(|a| a.qdrv) {
+        Some(WarningLevel::Off) => Some(false),
+        Some(WarningLevel::Unknown) | None => has_qd.then_some(true),
+        Some(_) => Some(true),
+    };
+    [
+        ("PWR PLANT", pw(|p| p.powerplants), an(|a| a.pwr)),
+        ("ENGINES", pw(|p| p.engines), an(|a| a.thr)),
+        ("SHLD GEN", pw(|p| p.shield_generators), an(|a| a.shld)),
+        ("SHLD EMIT", pw(|p| p.shield_emitters), an(|a| a.shld)),
+        ("WEAPONS", pw(|p| p.weapons), an(|a| a.wpn)),
+        ("QT DRIVE", qd_on, an(|a| a.qdrv)),
+        ("COOLERS", pw(|p| p.coolers), an(|a| a.cool)),
+        ("SENSORS", pw(|p| p.sensors), an(|a| a.radr)),
+        ("LIFE SUP", pw(|p| p.life_support), None),
+        ("GRAV GEN", pw(|p| p.gravity_generators), None),
+    ]
+    .map(|(label, on, warn)| match warn.map(lamp_of) {
+        Some((l @ (Lamp::Caution | Lamp::Warning), flashing)) => (label, l, flashing),
+        _ if on == Some(true) => (label, Lamp::Advisory, false),
+        _ => (label, Lamp::Off, false),
+    })
+}
+
 fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
     if l.is_major() {
         (Lamp::Warning, l.is_flashing())
@@ -29,9 +63,6 @@ fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
         (Lamp::Off, false)
     }
 }
-
-/// A bezel button: its position, its label's position and alignment, label, lit, action.
-type Bezel = (Pos2, Pos2, Align2, &'static str, bool, Option<Do>);
 
 const HOLD: Duration = Duration::from_millis(1500);
 
@@ -197,15 +228,10 @@ impl CoPilot {
         });
     }
 
-    /// An MFD (bezel, buttons, screen): the ship one or the flight one (`flight`), each with its
+    /// An MFD (the display alone): the ship one or the flight one (`flight`), each with its
     /// own page.
     pub(crate) fn mfd(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>, flight: bool) {
         let page = if flight { self.flight_mfd } else { self.mfd };
-        let writable = self.writable();
-        let lights = self.live.data::<Lights>("vehicle/lights");
-        let gear = self.live.data::<LandingGear>("vehicle/landing-gear");
-        let hud = self.live.data::<Hud>("vehicle/hud");
-        let doors = self.live.data::<Doors>("vehicle/doors");
         let shields = self.live.data::<Shields>("vehicle/shields");
         // The display's warning area (red border, messages in its top half): missile lock and proximity.
         let warnings: Vec<(&str, bool)> = self
@@ -219,11 +245,20 @@ impl CoPilot {
                     .collect()
             })
             .unwrap_or_default();
+        // Linked: ScMon answers, it has the game's telemetry, and the frames carry the player
+        // with a name (in the menus and while the game loads they come without one).
+        let actor = self.live.get::<Player>("player");
         let linked = self.live.connected
             && self
                 .live
                 .data::<SystemStatus>("system/status")
-                .is_some_and(|s| s.telemetry_connected);
+                .is_some_and(|s| s.telemetry_connected)
+            && !actor.meta.stale
+            && actor
+                .data
+                .as_ref()
+                .and_then(|p| p.name.as_deref())
+                .is_some_and(|n| !n.trim().is_empty());
         let player = self.live.data::<Player>("player");
         let op_mode = player
             .as_ref()
@@ -234,6 +269,15 @@ impl CoPilot {
             .as_ref()
             .is_some_and(|p| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva));
         let flt_label = if on_foot { "BIO" } else { "FLT" };
+        // Getting into a seat or out of it: CONNECTING for a moment, like a suit or cockpit
+        // display handing over.
+        let connecting = linked
+            && seat_change(
+                ui.ctx(),
+                flight,
+                player.as_ref().map(|_| on_foot),
+                ui.input(|i| i.time),
+            );
         let bare = self.bare;
         let title = format!(
             "MFD · {}",
@@ -243,11 +287,11 @@ impl CoPilot {
                 page.label()
             }
         );
-        let body = |ui: &mut egui::Ui| {
+        let mut body = |ui: &mut egui::Ui| {
             let area = ui.available_rect_before_wrap();
             ui.allocate_rect(area, egui::Sense::hover());
             // Always square: the largest square that fits the block, centred; it scales only as
-            // a square (1.0 at 640 px); below a minimum the bezel would not fit at all.
+            // a square (1.0 at 640 px).
             let side = area.width().min(area.height());
             let rect = Rect::from_center_size(area.center(), vec2(side, side));
             let p = ui.painter().clone();
@@ -262,263 +306,68 @@ impl CoPilot {
                 );
                 return;
             }
-            // Square corners, like a cockpit MFD (alone in its window it fills it edge to edge).
-            let corner = 0.0;
-            p.rect_filled(rect, corner, Color32::from_rgb(0x12, 0x19, 0x21));
-            p.rect_stroke(
+            // The display alone, square corners like a cockpit MFD: a right click turns to the
+            // next page.
+            p.rect_filled(rect, 0.0, BG_DEEP);
+            p.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            let resp = ui.interact(
                 rect,
-                corner,
-                Stroke::new(1.5, Color32::from_rgb(0x2a, 0x34, 0x3e)),
-                StrokeKind::Inside,
+                egui::Id::unique(("mfd-next-page", flight)),
+                egui::Sense::click(),
             );
-            let screen = rect.shrink(63.0 * k);
-            p.rect_filled(screen, 18.0 * k, BG_DEEP);
-            p.rect_stroke(screen, 18.0 * k, Stroke::new(1.0, LINE), StrokeKind::Inside);
-
-            let xs =
-                |n: usize, i: usize| screen.left() + screen.width() * (i as f32 + 0.5) / n as f32;
-            let ys =
-                |n: usize, i: usize| screen.top() + screen.height() * (i as f32 + 0.5) / n as f32;
-            let bool_patch =
-                |label: &'static str, res: &'static str, field: &'static str, cur: Option<bool>| {
-                    cur.map(|c| Do::Patch(label, res, json!({ field: !c })))
-                };
-            let mut buttons: Vec<Bezel> = Vec::new();
-            let top: [(&'static str, bool, Option<Do>); 5] = [
-                (
-                    "HDLT",
-                    lights.is_some_and(|l| l.on),
-                    bool_patch("HDLT", "vehicle/lights", "on", lights.map(|l| l.on)),
-                ),
-                ("RUN LT", false, None),
-                ("CAB LT", false, None),
-                (
-                    "LT AMP",
-                    hud.is_some_and(|h| h.night_vision),
-                    bool_patch(
-                        "LT AMP",
-                        "vehicle/hud",
-                        "night_vision",
-                        hud.map(|h| h.night_vision),
-                    ),
-                ),
-                ("", false, None),
-            ];
-            for (i, (label, active, act)) in top.into_iter().enumerate() {
-                let bx = xs(5, i);
-                buttons.push((
-                    pos2(bx, rect.top() + 30.0 * k),
-                    pos2(bx, screen.top() + 16.0 * k),
-                    Align2::CENTER_CENTER,
-                    label,
-                    active,
-                    act,
-                ));
-            }
-            let gear_out = gear.and_then(|g| g.gear).and_then(|d| d.is_out());
-            let vtol_out = gear.and_then(|g| g.vtol).and_then(|d| d.is_out());
-            let left: [(&'static str, bool, Option<Do>); 5] = [
-                (
-                    "VTOL",
-                    vtol_out == Some(true),
-                    vtol_out
-                        .map(|c| Do::Patch("VTOL", "vehicle/landing-gear", json!({"vtol": !c}))),
-                ),
-                ("XFORM", false, None),
-                (
-                    "GEAR",
-                    gear_out == Some(true),
-                    gear_out
-                        .map(|c| Do::Patch("GEAR", "vehicle/landing-gear", json!({"gear": !c}))),
-                ),
-                (
-                    "PING",
-                    false,
-                    Some(Do::Post("PING", "vehicle/radar/ping".into(), json!({}))),
-                ),
-                (
-                    "QT",
-                    false,
-                    Some(Do::Post("QT", "vehicle/quantum/engage".into(), json!({}))),
-                ),
-            ];
-            for (i, (label, active, act)) in left.into_iter().enumerate() {
-                let by = ys(5, i);
-                buttons.push((
-                    pos2(rect.left() + 32.0 * k, by),
-                    pos2(screen.left() + 12.0 * k, by),
-                    Align2::LEFT_CENTER,
-                    label,
-                    active,
-                    act,
-                ));
-            }
-            let open = doors.and_then(|d| d.open);
-            let locked = doors.and_then(|d| d.locked);
-            let right: [(&'static str, bool, Option<Do>); 5] = [
-                (
-                    "DOORS",
-                    open == Some(true),
-                    open.map(|c| {
-                        let mut b = json!({"open": !c});
-                        if !c {
-                            b["confirm"] = json!(true);
-                        }
-                        Do::Patch("DOORS", "vehicle/doors", b)
-                    }),
-                ),
-                (
-                    "DR LK",
-                    locked == Some(true),
-                    locked.map(|c| {
-                        let mut b = json!({"locked": !c});
-                        if c {
-                            b["confirm"] = json!(true);
-                        }
-                        Do::Patch("DR LK", "vehicle/doors", b)
-                    }),
-                ),
-                ("", false, None),
-                ("", false, None),
-                (
-                    "FLASH LT",
-                    false,
-                    Some(Do::Post(
-                        "FLASH LT",
-                        "player/flashlight/toggle".into(),
-                        json!({}),
-                    )),
-                ),
-            ];
-            for (i, (label, active, act)) in right.into_iter().enumerate() {
-                let by = ys(5, i);
-                buttons.push((
-                    pos2(rect.right() - 32.0 * k, by),
-                    pos2(screen.right() - 12.0 * k, by),
-                    Align2::RIGHT_CENTER,
-                    label,
-                    active,
-                    act,
-                ));
-            }
-            let pages: [(&'static str, Option<MfdPage>); 5] = [
-                (flt_label, Some(MfdPage::Flt)),
-                ("PWR", Some(MfdPage::Pwr)),
-                ("SHIP", Some(MfdPage::Ship)),
-                ("CAM", None),
-                ("WPN", Some(MfdPage::Wpn)),
-            ];
-            for (i, (label, pg)) in pages.into_iter().enumerate() {
-                let bx = xs(5, i);
-                buttons.push((
-                    pos2(bx, rect.bottom() - 30.0 * k),
-                    pos2(bx, screen.bottom() - 16.0 * k),
-                    Align2::CENTER_CENTER,
-                    label,
-                    pg == Some(page),
-                    pg.map(|p| Do::Page(flight, p)),
-                ));
-            }
-            for (bpos, lpos, align, label, active, act) in buttons {
-                let is_page = matches!(act, Some(Do::Page(..)));
-                let enabled = act.is_some() && (is_page || writable);
-                let resp = w::mfd_button(ui, bpos, 40.0 * k, enabled);
-                if !label.is_empty() {
-                    let color = if active {
-                        OK
-                    } else if act.is_some() {
-                        GLOW
-                    } else {
-                        MUTED.gamma_multiply(0.5)
-                    };
-                    let r = p.text(
-                        lpos,
-                        align,
-                        label,
-                        FontId::proportional((13.0 * k).max(8.0)),
-                        color,
-                    );
-                    if is_page && active {
-                        p.rect_stroke(
-                            r.expand2(vec2(5.0, 3.0) * k),
-                            1.0,
-                            Stroke::new(1.0, GLOW),
-                            StrokeKind::Outside,
-                        );
-                    }
-                }
-                let resp = if act.is_some() && !is_page {
-                    resp.on_hover_text(self.readonly_tip())
-                } else {
-                    resp
-                };
-                if resp.clicked()
-                    && let Some(a) = act
-                {
-                    todo.push(a);
-                }
+            if resp.secondary_clicked() {
+                todo.push(Do::Page(flight, page.next()));
             }
 
-            // The screen's content.
-            let mut inner = screen.shrink2(vec2(70.0, 34.0) * k);
+            // The content inside.
+            let display = rect;
+            let mut inner = display.shrink(6.0 * k);
             // The operator mode, boxed in the display's top left like a cockpit MFD's mode: the
-            // flight display places it itself, the other pages start below it.
-            if page != MfdPage::Flt
+            // flight display places it itself, the other pages start below it. The ship MFD is a
+            // display of its own: no mode, no warnings.
+            if flight
+                && page != MfdPage::Flt
                 && let Some(m) = op_mode
             {
                 let b = crate::pfd::mode_box(&p, inner.min, m, (13.0 * k).max(8.0));
                 inner.min.y = b.bottom() + 6.0 * k;
             }
-            // No telemetry (ScMon unreachable or not linked to the game): every page gives way
-            // to NO CONNECTION.
-            let display = screen.shrink2(vec2(64.0, 28.0) * k);
+            // No telemetry (ScMon unreachable, not linked to the game, no named player yet):
+            // every page gives way to NO CONNECTION.
+            let t = ui.input(|i| i.time);
             if !linked {
                 no_connection(&p, display, k);
+            } else if connecting {
+                connecting_screen(&p, display, t);
             }
             match page {
-                _ if !linked => {}
+                _ if !linked || connecting => {}
                 MfdPage::Ship => {
-                    let faces = shields
-                        .as_ref()
-                        .map(|s| s.faces.clone())
-                        .unwrap_or_default();
-                    let top_r = Rect::from_min_max(
-                        inner.min,
-                        pos2(inner.max.x, inner.top() + inner.height() * 0.58),
-                    );
-                    let side_r =
-                        Rect::from_min_max(pos2(inner.left(), top_r.bottom() + 8.0), inner.max);
-                    w::ship_top(ui, top_r, &faces, ["FRONT", "REAR", "LEFT", "RIGHT"]);
-                    w::ship_side(
-                        ui,
-                        side_r,
-                        shields.map(|s| s.level_ratio),
-                        ["TOP", "BOTTOM"],
-                    );
+                    let veh = self.live.data::<Vehicle>("vehicle");
+                    let power = self.live.data::<Power>("vehicle/power");
+                    let ann = self.live.data::<Warnings>("vehicle/warnings");
+                    let quantum = self.live.data::<Quantum>("vehicle/quantum");
+                    let status = ship_status(power.as_ref(), ann.as_ref(), quantum.is_some());
+                    let data = crate::shipview::ShipData {
+                        name: veh.as_ref().map_or("", |v| v.name.as_str()),
+                        image: veh
+                            .as_ref()
+                            .and_then(|v| crate::shipview::find(&v.class_name, &v.name)),
+                        hull: veh.as_ref().and_then(|v| v.health_ratio),
+                        faces: shields.as_ref().map(|s| s.faces.as_slice()),
+                        shield: shields.as_ref().map(|s| s.level_ratio),
+                        status: &status,
+                    };
+                    crate::shipview::ship_page(ui, inner, &data, (13.0 * k).max(8.0), t);
                 }
                 MfdPage::Flt if on_foot => self.mfd_bio(ui, inner),
-                MfdPage::Flt => self.mfd_flight(ui, inner, op_mode),
+                MfdPage::Flt => self.mfd_flight(ui, inner, op_mode.filter(|_| flight)),
                 MfdPage::Pwr => self.mfd_power(ui, inner),
                 MfdPage::Wpn => self.mfd_weapons(ui, inner),
             }
-            let t = ui.input(|i| i.time);
-            if linked {
+            if flight && linked && !connecting {
                 crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
             }
-            p.text(
-                rect.left_top() + vec2(18.0, 18.0) * k,
-                Align2::LEFT_CENTER,
-                "BIT",
-                FontId::proportional((10.0 * k).max(7.0)),
-                MUTED,
-            );
-            p.text(
-                rect.right_top() + vec2(-18.0, 18.0) * k,
-                Align2::RIGHT_CENTER,
-                if writable { "ON" } else { "RO" },
-                FontId::proportional((10.0 * k).max(7.0)),
-                if writable { OK } else { WARN },
-            );
         };
         // In its own window the MFD is the whole window: no card around it.
         if bare {
@@ -539,11 +388,9 @@ impl CoPilot {
         let boost = self.live.data::<Boost>("vehicle/flight/boost");
         let shields = self.live.data::<Shields>("vehicle/shields");
         let power = self.live.data::<Power>("vehicle/power");
-        let qt_mode = self
-            .live
-            .data::<Player>("player")
-            .and_then(|p| p.operator_mode)
-            == Some(OperatorMode::QuantumNavigation);
+        let player = self.live.data::<Player>("player");
+        let qt_mode =
+            player.as_ref().and_then(|p| p.operator_mode) == Some(OperatorMode::QuantumNavigation);
         let data = crate::pfd::PfdData {
             flight: f.as_ref(),
             assists: assists.as_ref(),
@@ -559,6 +406,11 @@ impl CoPilot {
             boost: boost.as_ref(),
             shields: shields.as_ref(),
             engines: power.map(|p| p.powerplants && p.engines),
+            seat: crate::pfd::Seat {
+                vehicle: veh.as_ref().map(|v| v.name.as_str()),
+                role: player.as_ref().map_or(CrewRole::None, |p| p.crew_role),
+                name: player.as_ref().and_then(|p| p.seat.as_deref()),
+            },
         };
         let t = ui.input(|i| i.time);
         crate::pfd::pfd(ui, r, &data, t);
@@ -970,6 +822,94 @@ impl CoPilot {
         });
     }
 
+    /// CONTROLS: the ship's switches and one-shot commands (those the MFD bezel had); a lit
+    /// tile is on. Commands only on a click, never from telemetry.
+    pub(crate) fn controls(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+        let lights = self.live.data::<Lights>("vehicle/lights");
+        let hud = self.live.data::<Hud>("vehicle/hud");
+        let doors = self.live.data::<Doors>("vehicle/doors");
+        let writable = self.writable();
+        let t = ui.input(|i| i.time);
+        let open = doors.and_then(|d| d.open);
+        let locked = doors.and_then(|d| d.locked);
+        let post = |label: &'static str, path: &str| Some(Do::Post(label, path.into(), json!({})));
+        let tiles: [(&'static str, &'static str, bool, Option<Do>); 7] = [
+            ("QT", "ENGAGE", false, post("QT", "vehicle/quantum/engage")),
+            ("PING", "RADAR", false, post("PING", "vehicle/radar/ping")),
+            (
+                "HDLT",
+                "",
+                lights.is_some_and(|l| l.on),
+                lights.map(|l| Do::Patch("HDLT", "vehicle/lights", json!({"on": !l.on}))),
+            ),
+            (
+                "LT AMP",
+                "",
+                hud.is_some_and(|h| h.night_vision),
+                hud.map(|h| {
+                    Do::Patch(
+                        "LT AMP",
+                        "vehicle/hud",
+                        json!({"night_vision": !h.night_vision}),
+                    )
+                }),
+            ),
+            (
+                "DOORS",
+                if open == Some(true) { "OPEN" } else { "" },
+                open == Some(true),
+                open.map(|c| {
+                    let mut b = json!({"open": !c});
+                    if !c {
+                        b["confirm"] = json!(true);
+                    }
+                    Do::Patch("DOORS", "vehicle/doors", b)
+                }),
+            ),
+            (
+                "DR LK",
+                if locked == Some(true) { "LOCKED" } else { "" },
+                locked == Some(true),
+                locked.map(|c| {
+                    let mut b = json!({"locked": !c});
+                    if c {
+                        b["confirm"] = json!(true);
+                    }
+                    Do::Patch("DR LK", "vehicle/doors", b)
+                }),
+            ),
+            (
+                "FLASH LT",
+                "",
+                false,
+                post("FLASH LT", "player/flashlight/toggle"),
+            ),
+        ];
+        cell_card(ui, "CONTROLS", ACCENT, |ui| {
+            let tw = (ui.available_width() - 3.0 * 6.0) / 4.0;
+            let th = ((ui.available_height() - 6.0) / 2.0).clamp(24.0, 52.0);
+            let mut tiles = tiles.into_iter();
+            for _ in 0..2 {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (a, b, on, act) in tiles.by_ref().take(4) {
+                        let clickable = act.is_some() && writable;
+                        let lamp = if on { Lamp::Advisory } else { Lamp::Off };
+                        let resp =
+                            w::annunciator(ui, vec2(tw, th), a, b, lamp, false, clickable, t)
+                                .on_hover_text(self.readonly_tip());
+                        if resp.clicked()
+                            && clickable
+                            && let Some(d) = act
+                        {
+                            todo.push(d);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
     pub(crate) fn emergency(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         let writable = self.writable();
         let mut fire: Option<&'static str> = None;
@@ -1047,6 +987,43 @@ fn done(id: &str) -> &'static str {
 }
 
 /// The operator mode as an MFD shows it: NAV has QT, FLT, SCN; SCM has GUN, MSL, SCN.
+/// How long CONNECTING shows after getting into a seat or out of it.
+const CONNECTING_S: f64 = 2.0;
+
+/// Whether an MFD (`flight` or the ship one) shows CONNECTING: for [`CONNECTING_S`] after the
+/// player went from on foot to a seat or back (`on_foot` None while the game does not say).
+/// Asks for repaints while it shows.
+fn seat_change(ctx: &egui::Context, flight: bool, on_foot: Option<bool>, t: f64) -> bool {
+    let id = egui::Id::unique(("sccopilot-mfd-seat", flight));
+    // (last known on foot, time of the last change)
+    let (last, since) = ctx
+        .data(|d| d.get_temp::<(Option<bool>, f64)>(id))
+        .unwrap_or((on_foot, f64::NEG_INFINITY));
+    let since = match (last, on_foot) {
+        (Some(a), Some(b)) if a != b => t,
+        _ => since,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (on_foot.or(last), since)));
+    let on = t - since < CONNECTING_S;
+    if on {
+        ctx.request_repaint();
+    }
+    on
+}
+
+/// The display while it connects: CONNECTING in green, pulsing.
+fn connecting_screen(p: &egui::Painter, display: Rect, t: f64) {
+    p.rect_filled(display, 4.0, BG_DEEP);
+    let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (t * std::f64::consts::TAU * 1.2).cos() as f32);
+    p.text(
+        display.center(),
+        Align2::CENTER_CENTER,
+        "CONNECTING",
+        FontId::proportional((display.width() / 11.0).max(12.0)),
+        OK.gamma_multiply(pulse),
+    );
+}
+
 /// The display without telemetry: red diagonal hatching, a red border and NO CONNECTION in two
 /// lines.
 fn no_connection(p: &egui::Painter, display: Rect, k: f32) {
@@ -1103,5 +1080,33 @@ mod tests {
         assert_eq!(mode_label(OperatorMode::Combat), Some("GUN"));
         assert_eq!(mode_label(OperatorMode::Missile), Some("MSL"));
         assert_eq!(mode_label(OperatorMode::Inactive), None);
+    }
+
+    #[test]
+    fn ship_status_order_and_warnings() {
+        let power = Power {
+            powerplants: true,
+            engines: true,
+            shield_generators: true,
+            ..Default::default()
+        };
+        let ann = Warnings {
+            thr: WarningLevel::MajorFlashing,
+            qdrv: WarningLevel::Nominal,
+            ..Default::default()
+        };
+        let s = ship_status(Some(&power), Some(&ann), true);
+        assert_eq!(s[0].0, "PWR PLANT");
+        assert!(s[0].1 == Lamp::Advisory);
+        // Engines on, but the game's THR warning flashes: red, flashing.
+        assert!(s[1].1 == Lamp::Warning && s[1].2);
+        assert!(s[4].1 == Lamp::Off, "weapons off");
+        assert!(s[5].1 == Lamp::Advisory, "quantum drive nominal");
+        // No telemetry: everything dark.
+        assert!(
+            ship_status(None, None, false)
+                .iter()
+                .all(|l| l.1 == Lamp::Off)
+        );
     }
 }

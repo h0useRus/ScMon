@@ -51,9 +51,16 @@ impl CoPilot {
             .get(self.screen)
             .map(|s| s.id.clone());
         let mut changed = false;
+        let count = self.settings.layout.screens.len();
         for op in ops {
             changed |= self.settings.layout.apply(op);
         }
+        // A new screen (the button, or a block dropped on it): show it.
+        let shown_id = if self.settings.layout.screens.len() > count {
+            self.settings.layout.screens.last().map(|s| s.id.clone())
+        } else {
+            shown_id
+        };
         if changed {
             // Removing a screen shifts the indices after it: follow the shown one by its id.
             let screens = &self.settings.layout.screens;
@@ -90,6 +97,7 @@ impl CoPilot {
             "mfd" => self.mfd(ui, todo, false),
             "annunciators" => self.annunciators(ui, todo),
             "landing" => self.landing(ui, todo),
+            "controls" => self.controls(ui, todo),
             "emergency" => self.emergency(ui, todo),
             "player" => self.player_block(ui),
             "location" => self.location_block(ui),
@@ -108,12 +116,31 @@ impl CoPilot {
     /// Draws screen `si` in the space left in `ui`; editor changes go to `ops`.
     pub fn screen_ui(&mut self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
         let mut todo = Vec::new();
-        let rect = ui.available_rect_before_wrap();
+        let mut rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
         let Some(screen) = self.settings.layout.screens.get(si).cloned() else {
             return;
         };
         let editing = self.editing;
+        // While a block is dragged: a strip at the right that makes a new column with it.
+        if editing && egui::DragAndDrop::has_payload_of_type::<Dragged>(ui.ctx()) {
+            let strip = Rect::from_min_max(pos2(rect.right() - 44.0, rect.top()), rect.max);
+            rect.max.x = strip.left() - GAP;
+            let resp = ui.interact(strip, Id::unique(("new-column", si)), Sense::hover());
+            let hot = resp.dnd_hover_payload::<Dragged>().is_some();
+            drop_look(ui, strip, hot);
+            ui.painter().text(
+                strip.center(),
+                Align2::CENTER_CENTER,
+                icon::COLUMNS_PLUS_RIGHT,
+                FontId::proportional(20.0),
+                if hot { GLOW } else { MUTED },
+            );
+            let resp = resp.on_hover_text(self.tr("layout-new-column"));
+            if let Some(d) = resp.dnd_release_payload::<Dragged>() {
+                ops.push(Op::Move(d.0.clone(), Target::NewColumn(si)));
+            }
+        }
         let cols = &screen.columns;
         let wsum: f32 = cols.iter().map(|c| c.width).sum::<f32>().max(1e-3);
         let wpx = rect.width() - GAP * (cols.len().saturating_sub(1)) as f32;
@@ -261,6 +288,21 @@ impl CoPilot {
         if br.clicked() {
             ops.push(Op::Float(id.to_string(), !floating));
         }
+        // Hide it (to the tray, where a click brings it back), left of that.
+        let b = b.translate(vec2(-28.0, 0.0));
+        let hr = ui
+            .interact(b, Id::unique(("block-hide", id)), Sense::click())
+            .on_hover_text(self.tr("block-hide"));
+        p.text(
+            b.center(),
+            Align2::CENTER_CENTER,
+            icon::EYE_SLASH,
+            FontId::proportional(16.0),
+            if hr.hovered() { TEXT } else { GLOW },
+        );
+        if hr.clicked() {
+            ops.push(Op::Move(id.to_string(), Target::Tray));
+        }
         if resp.drag_started() || dragging_me {
             resp.dnd_set_drag_payload(Dragged(id.to_string()));
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -394,23 +436,32 @@ impl CoPilot {
                     if hidden.is_empty() {
                         ui.label(RichText::new(self.tr("layout-tray-empty")).color(MUTED));
                     }
+                    let shown = self.shown_screen();
                     for id in hidden {
                         let text = format!("{}  {}", icon::DOTS_SIX_VERTICAL, self.block_name(&id));
                         let chip = egui::Button::new(RichText::new(text).size(12.0).color(TEXT))
                             .sense(Sense::click_and_drag());
-                        let r = ui.add(chip);
+                        let r = ui.add(chip).on_hover_text(self.tr("layout-tray-chip"));
                         if r.drag_started() || r.dragged() {
                             r.dnd_set_drag_payload(Dragged(id.clone()));
+                        } else if r.clicked()
+                            && let Some(si) = shown
+                        {
+                            ops.push(Op::Move(id.clone(), Target::Screen(si)));
                         }
                     }
                 });
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(
+                ui.add(
+                    egui::Label::new(
                         RichText::new(self.tr("layout-hint"))
                             .color(MUTED)
                             .size(11.0),
-                    );
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button(format!("{}  {}", icon::CHECK, self.tr("layout-done")))
@@ -444,10 +495,21 @@ impl CoPilot {
                                 ops.push(Op::AddColumn(si));
                             }
                         }
-                        if ui
+                        // Also a drop target: a block dropped on it gets a new screen of its own.
+                        let r = ui
                             .button(format!("{}  {}", icon::PLUS, self.tr("layout-add-screen")))
-                            .clicked()
-                        {
+                            .on_hover_text(self.tr("layout-add-screen-hint"));
+                        if r.dnd_hover_payload::<Dragged>().is_some() {
+                            ui.painter().rect_stroke(
+                                r.rect.expand(2.0),
+                                4.0,
+                                Stroke::new(2.0, GLOW),
+                                StrokeKind::Outside,
+                            );
+                        }
+                        if let Some(d) = r.dnd_release_payload::<Dragged>() {
+                            ops.push(Op::Move(d.0.clone(), Target::NewScreen));
+                        } else if r.clicked() {
                             ops.push(Op::AddScreen(String::new()));
                         }
                     });
@@ -687,10 +749,7 @@ fn pin(
         .anchor(Align2::RIGHT_TOP, vec2(-4.0, 4.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.horizontal(|ui| {
-                clicked = pin_button(ui, on, tip);
-            });
+            clicked = pin_button(ui, on, tip);
         });
     if on {
         egui::Area::new(id.with("grip"))
@@ -725,13 +784,19 @@ fn pin(
 fn drag_window(ui: &mut egui::Ui, on: bool, key: impl std::hash::Hash + std::fmt::Debug) {
     if on {
         let resp = ui.interact(ui.max_rect(), Id::unique(key), Sense::drag());
-        if resp.drag_started() {
+        // The left button only: a right click stays a click (it turns an MFD's page).
+        if resp.drag_started_by(egui::PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
     }
 }
 
 fn pin_button(ui: &mut egui::Ui, on: bool, tip: &str) -> bool {
+    icon_toggle(ui, icon::PUSH_PIN, icon::PUSH_PIN_SLASH, on, tip)
+}
+
+/// A small icon button that is lit while `on`.
+fn icon_toggle(ui: &mut egui::Ui, glyph_on: &str, glyph_off: &str, on: bool, tip: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
     let resp = resp.on_hover_text(tip);
     let hot = resp.hovered();
@@ -741,11 +806,7 @@ fn pin_button(ui: &mut egui::Ui, on: bool, tip: &str) -> bool {
     ui.painter().text(
         r.center(),
         Align2::CENTER_CENTER,
-        if on {
-            icon::PUSH_PIN
-        } else {
-            icon::PUSH_PIN_SLASH
-        },
+        if on { glyph_on } else { glyph_off },
         FontId::proportional(14.0),
         if on {
             GLOW

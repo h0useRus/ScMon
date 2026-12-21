@@ -4,7 +4,9 @@
 //! the heading tape below.
 //!
 //! The telemetry has no pitch or roll. The horizon follows the flight path angle (the climb or
-//! descent against the horizontal speed) and stays wings level; it is labeled FPA.
+//! descent against the horizontal speed) and stays wings level; it is labeled FPA. A missing value
+//! holds the last horizon 3 s, then a level one (FPA —). Without any flight data the page shows
+//! the player's seat (role, vehicle, seat) instead.
 //!
 //! Ground vehicles, grav-lev bikes and boats get a drive display instead: G, speed in km/h, a
 //! compass rose with the grade of the slope, and the elevation.
@@ -15,7 +17,9 @@ use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
 use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MARKER, MUTED, OK, TEXT, WARN};
-use scmon_model::{Assist, Assists, Boost, Flight, HeadingMarker, Quantum, Shields, VehicleKind};
+use scmon_model::{
+    Assist, Assists, Boost, CrewRole, Flight, HeadingMarker, Quantum, Shields, VehicleKind,
+};
 
 use crate::flight::fmt_dist;
 
@@ -43,6 +47,17 @@ pub struct PfdData<'a> {
     pub shields: Option<&'a Shields>,
     /// Power plant and engines on; landed with them off is standby.
     pub engines: Option<bool>,
+    /// Where the player sits: shown instead of the display while the game sends no flight data
+    /// (a gunner or passenger seat, flight systems not reporting).
+    pub seat: Seat<'a>,
+}
+
+/// The player's seat, for the seat screen.
+#[derive(Default)]
+pub struct Seat<'a> {
+    pub vehicle: Option<&'a str>,
+    pub role: CrewRole,
+    pub name: Option<&'a str>,
 }
 
 pub(crate) fn mode_box_size(p: &Painter, label: &str, fs: f32) -> egui::Vec2 {
@@ -259,6 +274,14 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
 
     mode_strip(&p, fma, d, fs);
 
+    // No flight data at all: where the player sits, instead of empty tapes.
+    if f.is_none() {
+        let body = Rect::from_min_max(pos2(rect.left(), fma.bottom()), rect.max);
+        seat_screen(&p, body, d, fs);
+        overlay(ui, &p);
+        return;
+    }
+
     let altitude = f
         .and_then(|f| f.altitude_m)
         .filter(|a| a.is_finite())
@@ -361,17 +384,24 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         return;
     }
     vertical_speed(&p, vsi, vs, radar, fs);
-    let pitch = match (speed, vs, altitude) {
+    let raw = match (speed, vs, altitude) {
         (Some(s), Some(v), Some(_)) => Some(path_angle_deg(s, v)),
         _ => None,
     };
-    // Landed with the engines off: standby.
-    let label = match (d.landed == Some(true), d.engines) {
-        (true, Some(false)) => "STANDBY",
-        (true, _) => "LANDED",
-        _ => "NO HORIZON",
+    // Landed without a flight path: LANDED, or STANDBY with the engines off. Flying, a missing
+    // value keeps the last horizon a moment, then a level one with the angle unknown.
+    let landed = d.landed == Some(true);
+    let (pitch, known) = if landed && raw.is_none() {
+        (None, true)
+    } else {
+        held_pitch(&ctx, raw, t)
     };
-    attitude(&p, centre, pitch, radar, fs, label);
+    let label = if d.engines == Some(false) {
+        "STANDBY"
+    } else {
+        "LANDED"
+    };
+    attitude(&p, centre, pitch, known, radar, fs, label);
     if let Some(q) = d
         .quantum
         .filter(|q| crate::qtd::spooling(Some(q), d.qt_mode))
@@ -1042,7 +1072,82 @@ fn vertical_speed(p: &Painter, r: Rect, vs: Option<f32>, radar: Option<f32>, fs:
 
 /// Attitude: sky over ground split by the horizon at the flight path angle, pitch ladder,
 /// aircraft symbol, radar altitude when close to the ground.
-fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f32, label: &str) {
+/// How long a missing flight path angle keeps the last one.
+const PITCH_HOLD_S: f64 = 3.0;
+
+/// The flight path angle to draw: `raw` when known; else the last one for [`PITCH_HOLD_S`], then
+/// level. The flag: whether the angle is known (or held).
+fn held_pitch(ctx: &egui::Context, raw: Option<f32>, t: f64) -> (Option<f32>, bool) {
+    let id = egui::Id::unique("sccopilot-pfd-pitch-hold");
+    if let Some(v) = raw {
+        ctx.data_mut(|d| d.insert_temp(id, (v, t)));
+        return (Some(v), true);
+    }
+    match ctx.data(|d| d.get_temp::<(f32, f64)>(id)) {
+        Some((v, at)) if t - at < PITCH_HOLD_S => (Some(v), true),
+        _ => (Some(0.0), false),
+    }
+}
+
+/// The seat screen: the role big, the vehicle and the seat under it; LANDED or STANDBY when the
+/// ship says so.
+fn seat_screen(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
+    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    let role = match d.seat.role {
+        CrewRole::Pilot => "PILOT",
+        CrewRole::Gunner => "GUNNER",
+        CrewRole::Crew => "CREW",
+        CrewRole::None => "PASSENGER",
+    };
+    let c = r.center();
+    p.text(
+        c - vec2(0.0, fs * 2.4),
+        Align2::CENTER_CENTER,
+        role,
+        font(fs * 3.0),
+        GLOW,
+    );
+    if let Some(v) = d.seat.vehicle.filter(|v| !v.is_empty()) {
+        p.text(
+            c + vec2(0.0, fs * 0.4),
+            Align2::CENTER_CENTER,
+            v.to_uppercase(),
+            font(fs * 1.5),
+            TEXT,
+        );
+    }
+    if let Some(n) = d.seat.name.filter(|n| !n.is_empty()) {
+        p.text(
+            c + vec2(0.0, fs * 2.2),
+            Align2::CENTER_CENTER,
+            n.to_uppercase(),
+            font(fs),
+            MUTED,
+        );
+    }
+    let state = match (d.landed, d.engines) {
+        (Some(true), Some(false)) => Some("STANDBY"),
+        (Some(true), _) => Some("LANDED"),
+        _ => None,
+    };
+    if let Some(s) = state {
+        let g = p.layout_no_wrap(s.into(), font(fs * 1.1), WARN);
+        let b = Rect::from_center_size(c + vec2(0.0, fs * 4.6), g.size() + vec2(12.0, 6.0));
+        p.rect_filled(b, 2.0, BG_DEEP);
+        p.rect_stroke(b, 2.0, Stroke::new(1.0, WARN), StrokeKind::Inside);
+        p.galley(b.center() - g.size() / 2.0, g, WARN);
+    }
+}
+
+fn attitude(
+    p: &Painter,
+    r: Rect,
+    pitch: Option<f32>,
+    known: bool,
+    radar: Option<f32>,
+    fs: f32,
+    label: &str,
+) {
     let clip = p.with_clip_rect(r);
     let sky = ACCENT.gamma_multiply(0.42);
     let earth = WARN.gamma_multiply(0.30);
@@ -1097,12 +1202,17 @@ fn attitude(p: &Painter, r: Rect, pitch: Option<f32>, radar: Option<f32>, fs: f3
                 }
                 d += 2.5;
             }
+            let (text, color) = if known {
+                (format!("FPA {pitch:+.1}°"), TEXT)
+            } else {
+                ("FPA —".to_string(), WARN)
+            };
             p.text(
                 pos2(r.left() + 6.0, r.bottom() - 6.0),
                 Align2::LEFT_BOTTOM,
-                format!("FPA {pitch:+.1}°"),
+                text,
                 font(fs * 0.8),
-                TEXT,
+                color,
             );
         }
         None => {
@@ -1586,6 +1696,16 @@ fn heading_marker(p: &Painter, r: Rect, h: f32, ppd: f32, m: &HeadingMarker, fs:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_path_angle_holds_then_levels() {
+        let ctx = egui::Context::default();
+        assert_eq!(held_pitch(&ctx, Some(-12.0), 0.0), (Some(-12.0), true));
+        // Missing: the last one for a while, then level and unknown.
+        assert_eq!(held_pitch(&ctx, None, 2.0), (Some(-12.0), true));
+        assert_eq!(held_pitch(&ctx, None, 3.5), (Some(0.0), false));
+        assert_eq!(held_pitch(&ctx, Some(4.0), 4.0), (Some(4.0), true));
+    }
 
     #[test]
     fn marker_short_way() {
