@@ -37,6 +37,8 @@ const THROTTLE: Duration = Duration::from_millis(1100);
 /// A refused passphrase is tried again after this long (the game may have been restarted
 /// or given that passphrase in its console); one call this rarely never trips the throttle.
 const REFUSED_RETRY: Duration = Duration::from_secs(30);
+/// How often an open stream checks whether the passphrase changed.
+const PASS_CHECK: Duration = Duration::from_secs(1);
 /// The longest passphrase the game takes, in bytes.
 pub const PASSPHRASE_MAX: usize = 128;
 
@@ -303,6 +305,8 @@ async fn stream(
 
     let mut got = false;
     let mut ended = Ended::Nothing;
+    let mut pass_checked = Instant::now();
+    let mut pass_differs = false;
     loop {
         let next = tokio::time::timeout(SILENCE, frames.message()).await;
         match next {
@@ -329,10 +333,20 @@ async fn stream(
         if !game_present(hub) {
             break;
         }
-        if got && passphrase(hub).ok().as_ref() != Some(pass) {
-            log::info!("telemetry passphrase changed, reconnecting");
-            ended = Ended::NewPassphrase;
-            break;
+        // At most once a second (it may read user.cfg), and only a change seen twice in a row
+        // counts: a user.cfg the game is writing just then does not drop the stream.
+        if got && pass_checked.elapsed() >= PASS_CHECK {
+            pass_checked = Instant::now();
+            if passphrase(hub).ok().as_ref() != Some(pass) {
+                if pass_differs {
+                    log::info!("telemetry passphrase changed, reconnecting");
+                    ended = Ended::NewPassphrase;
+                    break;
+                }
+                pass_differs = true;
+            } else {
+                pass_differs = false;
+            }
         }
     }
     *link.client.lock().await = None;
