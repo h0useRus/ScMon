@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Getting started — ScMon</title>
-<meta name="description" content="Install ScMon and switch on Star Citizen telemetry for 4.10 LIVE and 5.x PTU.">
+<meta name="description" content="Install ScMon and switch on Star Citizen telemetry (5.0 and later).">
 <meta property="og:title" content="Getting started — ScMon">
-<meta property="og:description" content="Install ScMon and switch on Star Citizen telemetry for 4.10 LIVE and 5.x PTU.">
+<meta property="og:description" content="Install ScMon and switch on Star Citizen telemetry (5.0 and later).">
 <meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
@@ -25,26 +25,26 @@
 <main id="main" class="page">
 <h1>Getting started</h1>
 <p class="lead">Install ScMon, switch telemetry on in the game, spawn. Three minutes.</p>
-<div class="toc"><a href="#install">Install</a><a href="#live">4.10 LIVE</a><a href="#ptu">5.x PTU</a><a href="#check">Check it</a><a href="#settings">Settings</a><a href="#trouble">Troubleshooting</a></div>
+<div class="toc"><a href="#install">Install</a><a href="#v5">Switch it on</a><a href="#check">Check it</a><a href="#settings">Settings</a><a href="#trouble">Troubleshooting</a></div>
 
 <h2 id="install">1. Install</h2>
 <p>Download <code>ScMon-&lt;version&gt;-setup.exe</code> from the <a href="https://github.com/h0useRus/ScMon/releases/latest">latest release</a> and run it. It installs <b>ScMon</b> (the tray app) and <b>ScCoPilot</b> (the dashboard) and can start ScMon with Windows. Prefer no installer? The portable zip keeps its settings next to the exe.</p>
 <p>ScMon starts in the tray. Click the icon for the settings window; right-click for the menu (dashboard, API explorer, ScCoPilot, pause forwarding, quit).</p>
 
-<h2 id="live">2a. Star Citizen 4.10 (LIVE)</h2>
-<p>4.10 turns telemetry on with a user environment variable that the RSI Launcher passes to the game. It is read-only: no commands.</p>
+<h2 id="v5">2. Switch telemetry on</h2>
+<p>Star Citizen 5.0 and later turn telemetry on in the game and protect it with a passphrase.</p>
 <ol>
-  <li>In ScMon, open <b>Game</b> and click <b>Set GRPC_CLIENT_SERVER_ENABLED</b>, or run <code>setx GRPC_CLIENT_SERVER_ENABLED true</code>.</li>
-  <li>Quit the RSI Launcher completely (tray too) and start it again.</li>
-  <li>Start the game and spawn your character.</li>
+  <li>In the game, open <b>Options &gt; Comms, FOIP, VR &amp; Head Tracking</b> and scroll to the end.</li>
+  <li>Set <b>Game Telemetry</b> to <b>Yes</b>. For commands (lights, gear, power…) also set <b>Game Telemetry Actions</b> to <b>Yes</b>.</li>
+  <li>Click <b>Game Telemetry Passphrase</b> to copy it, and paste it in ScMon on the <b>Game</b> page, then <b>Save</b>.</li>
+  <li>Spawn your character.</li>
 </ol>
-
-<h2 id="ptu">2b. Star Citizen 5.x (PTU)</h2>
-<p>5.x reads the switches from <code>user.cfg</code> in the channel folder (for example <code>StarCitizen\PTU\user.cfg</code>, not the <code>USER</code> subfolder). ScMon's <b>Status</b> page adds them for you when it sees the client running.</p>
+<p>The same switches work from <code>user.cfg</code> in the channel folder (for example <code>StarCitizen\LIVE\user.cfg</code>, not the <code>USER</code> subfolder). ScMon's <b>Status</b> page adds the first two lines for you when it sees the client running. With a passphrase in <code>user.cfg</code> and the field in ScMon left empty, ScMon uses that one.</p>
 <pre><code>server.game.telemetry.enabled=1
-server.game.telemetry.trigger.actions.enabled=1</code></pre>
-<p>The second line allows commands (lights, gear, power…). Restart the game after editing.</p>
-<div class="note">Some 5.0 PTU builds read the setting but never start the service. ScMon then stays blue: it is the build, not your setup.</div>
+server.game.telemetry.trigger.actions.enabled=1
+server.game.telemetry.passphrase=your-own-words</code></pre>
+<p>The passphrase is up to 128 printable ASCII characters. If you leave it empty, the game makes one and saves it in your profile; <b>Regenerate</b> in the options makes a new one, and ScMon needs it again.</p>
+<div class="note">The service checks the passphrase but does not encrypt the connection. Keep <b>Local Services Access</b> on <b>Local Only</b>: with <b>External</b>, anyone on your network path can read the passphrase and your telemetry, and send game actions. To reach ScMon from a tablet, use ScMon's own <b>Local API</b> LAN access with its token instead.</div>
 
 <h2 id="check">3. Check it</h2>
 <div class="states">
@@ -60,7 +60,7 @@ server.game.telemetry.trigger.actions.enabled=1</code></pre>
 <table>
   <tr><th>Page</th><th>What</th></tr>
   <tr><td>Status</td><td>Link state, client channel, version, build, telemetry port, capabilities, frame rate; fixes for missing telemetry.</td></tr>
-  <tr><td>Game</td><td>Which client to follow (Auto / LIVE / PTU / EPTU / Tech-Preview), read the port from Game.log, ports to try (2942, 29420).</td></tr>
+  <tr><td>Game</td><td>Which client to follow (Auto / LIVE / PTU / EPTU / Tech-Preview), the telemetry passphrase (5.0+), read the port from Game.log, ports to try (2942, 29420).</td></tr>
   <tr><td>Local API</td><td>Port (8740), access from the local network with a token, stream rate limit.</td></tr>
   <tr><td>Forwarding</td><td>Send telemetry to your site: HTTP POST or WebSocket, interval, token, headers, resources.</td></tr>
   <tr><td>OSC bridge</td><td>Values out (target, rate, resource fields with ranges), commands in (listening port).</td></tr>
@@ -71,10 +71,11 @@ server.game.telemetry.trigger.actions.enabled=1</code></pre>
 <h2 id="trouble">Troubleshooting</h2>
 <table>
   <tr><th>You see</th><th>Try</th></tr>
-  <tr><td>Blue forever on 4.10</td><td>The variable is read when the RSI Launcher starts: quit it fully and start again. Check with <code>echo %GRPC_CLIENT_SERVER_ENABLED%</code> in a new console.</td></tr>
-  <tr><td>Blue on 5.x</td><td>Look in <code>Game.log</code> for <code>server.game.telemetry.enabled=true</code> and <code>Local services server is running on 127.0.0.1:…</code>. No second line: the build did not start the service.</td></tr>
+  <tr><td>Red: the game refused the telemetry passphrase</td><td>Copy it again from <b>Options &gt; Comms, FOIP, VR &amp; Head Tracking &gt; Game Telemetry Passphrase</b> into ScMon's <b>Game</b> page. After <b>Regenerate</b> in the game, the old one no longer works.</td></tr>
+  <tr><td>Blue forever</td><td>Check that <b>Game Telemetry</b> is <b>Yes</b> in the options. Look in <code>Game.log</code> for <code>server.game.telemetry.enabled=true</code> and <code>Local services server is running on 127.0.0.1:…</code>. No second line: the build did not start the service.</td></tr>
   <tr><td>Red: API port unavailable</td><td>Another program uses 8740: change the port on <b>Local API</b>.</td></tr>
-  <tr><td>Commands answer 501</td><td>4.10 is read-only; on 5.x add the <code>trigger.actions</code> line to <code>user.cfg</code>.</td></tr>
+  <tr><td>Commands answer 501</td><td>Turn on <b>Game Telemetry Actions</b>, or add the <code>trigger.actions</code> line to <code>user.cfg</code>.</td></tr>
+  <tr><td>A command answers <code>filtered</code> or <code>rate_limited</code></td><td>The game blocks actions in menus, cutscenes or while you are incapacitated, and refuses the same action again within 200 ms.</td></tr>
 </table>
 
 </main>

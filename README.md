@@ -71,14 +71,15 @@ lights, landing gear, power, IFCS assists, quantum drive.
 
 1. Download `ScMon-<version>-setup.exe` (or the portable zip) from the
    [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it.
-2. Switch telemetry on in the game:
-   - **4.10 LIVE**: set the user environment variable `GRPC_CLIENT_SERVER_ENABLED=true` and restart the RSI Launcher
-     (ScMon's **Status** page has a button for it).
-   - **5.x PTU**: add to `StarCitizen\PTU\user.cfg`:
-     ```ini
-     server.game.telemetry.enabled=1
-     server.game.telemetry.trigger.actions.enabled=1
-     ```
+2. Switch telemetry on in the game (Star Citizen 5.0 or later): **Options > Comms, FOIP, VR & Head Tracking**, set
+   **Game Telemetry** (and **Game Telemetry Actions** for commands) to **Yes**, click **Game Telemetry Passphrase** to
+   copy the passphrase and paste it into ScMon's **Game** page. Or in `StarCitizen\<channel>\user.cfg` (ScMon reads
+   the passphrase from there too):
+   ```ini
+   server.game.telemetry.enabled=1
+   server.game.telemetry.trigger.actions.enabled=1
+   server.game.telemetry.passphrase=your-own-words
+   ```
 3. Start the game and spawn your character: the tray icon turns green.
 4. Open `http://127.0.0.1:8740/docs`, or start **ScCoPilot**.
 
@@ -89,8 +90,8 @@ curl -N "http://127.0.0.1:8740/api/v1/vehicle/flight/stream?rate_hz=5&changes_on
 curl -X PUT http://127.0.0.1:8740/api/v1/vehicle/lights -H "Content-Type: application/json" -d '{"on": true}'
 ```
 
-> **Status:** early. The game's telemetry service is itself new and changes between builds: 4.10 LIVE is
-> read-only, and some 5.0 PTU builds did not start the service at all. Bugs and ideas are welcome in
+> **Status:** early. The game's telemetry service is itself new and changes between builds: RSI gives no
+> backward compatibility guarantee between game releases. Bugs and ideas are welcome in
 > [issues](https://github.com/h0useRus/ScMon/issues).
 
 ## Building from source
@@ -98,7 +99,7 @@ curl -X PUT http://127.0.0.1:8740/api/v1/vehicle/lights -H "Content-Type: applic
 Rust is pinned in [`rust-toolchain.toml`](rust-toolchain.toml). No game needed: `scmon-mock` plays a fake one.
 
 ```sh
-cargo run --bin scmon-mock -- --mode v5        # fake game (live410: read-only like 4.10)
+cargo run --bin scmon-mock                     # fake game (--passphrase WORDS like the real one)
 cargo run --bin ScMon                          # with [game] assume_running = true in settings.toml
 cargo run --bin ScCoPilot
 cargo test --workspace
@@ -108,8 +109,9 @@ Translations are [Fluent](https://projectfluent.org/) files in [`lang/`](lang).
 
 ## Credits
 
-The telemetry protocol is described by the community projects
-[verse-data-gateway](https://github.com/zolij/verse-data-gateway) and
+The telemetry protocol is documented in RSI's
+[Star Citizen SDK](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/telemetry/); it was first described by
+the community projects [verse-data-gateway](https://github.com/zolij/verse-data-gateway) and
 [sc-telemetry-deck](https://github.com/Sokren/sc-telemetry-deck). The UI is built on
 [gobloon-common-ui](https://github.com/h0useRus/gobloon-common-ui) and [egui](https://github.com/emilk/egui).
 

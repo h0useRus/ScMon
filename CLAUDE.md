@@ -3,13 +3,29 @@ Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that read
 Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 
 ## How the game talks
-- The game itself serves gRPC (plaintext HTTP/2, no auth) on 127.0.0.1: package `sc.game.telemetry.v1`, service
+- The game itself serves gRPC (plaintext HTTP/2) on 127.0.0.1: package `sc.game.telemetry.v1`, service
   `GameTelemetryService` (`TelemetryStream`, `ListTriggerableActions`, `TriggerGameAction`). Schema in
-  `crates/scmon/proto` (reconstructed from community projects zolij/verse-data-gateway and Sokren/sc-telemetry-deck).
-- Port: from Game.log (`Local services server is running on 127.0.0.1:<port>`), else settings `game.ports` [2942, 29420].
-- 4.10 LIVE: read only, enabled by the user env var `GRPC_CLIENT_SERVER_ENABLED=true` (RSI Launcher restart); the
-  action RPCs answer UNIMPLEMENTED -> `capabilities.actions = false`. 5.x: `user.cfg` `server.game.telemetry.enabled=1`
-  and `server.game.telemetry.trigger.actions.enabled=1`.
+  `crates/scmon/proto`: our own, wire-identical to the official SDK 5.0.4 protos
+  (https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/, github.com/cig-oss/starcitizen-sdk). The SDK is
+  under the RSI Developer Terms: do not copy its files into this repo; compare and adapt our schema instead.
+- Passphrase (5.0+): every call sends `authorization: Bearer <passphrase>` (game.rs `Bearer` interceptor). From
+  settings `game.passphrase`, else `server.game.telemetry.passphrase` in the channel's user.cfg (a generated one is
+  only in the player's profile: the user copies it from Options > Comms, FOIP, VR & Head Tracking). UNAUTHENTICATED
+  = wrong/missing (and open streams close so when the player regenerates it): hint `enter_passphrase`, the same
+  passphrase is not sent again for 30 s. RESOURCE_EXHAUSTED = throttled up to 1 s after wrong ones. UNAVAILABLE =
+  the game has no passphrase yet. Printable ASCII, max 128, trimmed.
+- Port: from Game.log (5.0 LIVE: `[sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:<port> [Insecure]`), then `grpc.client.server.port` in
+  user.cfg, then settings `game.ports` [2942, 29420]. Official default 2942; `grpc.client.server.external=1` opens it
+  to the LAN (unencrypted: passphrase and telemetry readable on the network).
+- Frames ~20 Hz (`server.game.telemetry.stream.interval.ms`, default 50). Actions: only what
+  `ListTriggerableActions` lists; the same action again within 200 ms or during its hold = RATE_LIMITED; `hold_ms`
+  clamped to 10 s; FILTERED = the game blocks it (menu, cutscene, incapacitated). RSI terms: actions only on a
+  deliberate player input, never fired automatically from telemetry.
+- Only 5.0+ is supported (4.10 support was removed). Switched on in Options > Comms, FOIP, VR & Head Tracking
+  (Game Telemetry, Game Telemetry Actions, Debug Info, Passphrase) or the same cvars in `user.cfg`:
+  `server.game.telemetry.enabled=1`, `server.game.telemetry.trigger.actions.enabled=1`,
+  `server.game.telemetry.passphrase`, `server.game.telemetry.debug.displayinfo`. Action RPCs answering UNIMPLEMENTED
+  -> `capabilities.actions = false` (hint `enable_actions`).
 - Frames are partial: sections merge one by one (hub.rs `Snapshot`), stale after 3 s; float max = no value.
 
 ## Layout
@@ -20,7 +36,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own Win32 thread; app.rs settings window;
-  bin/mock.rs fake game (`scmon-mock --mode v5|live410 --vehicle ship|ground|gravlev|boat`, `--sink PORT` prints forwarded data).
+  bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS`,
+  `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
 - crates/sccopilot     the dashboard: app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops,
   saved in settings), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate viewports),
@@ -43,5 +60,5 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` before a push.
 
 ## Try it without the game
-`cargo run --bin scmon-mock -- --mode v5`, then ScMon with `[game] assume_running = true` (portable: a settings.toml
+`cargo run --bin scmon-mock` (add `-- --passphrase WORDS` to test the passphrase), then ScMon with `[game] assume_running = true` (portable: a settings.toml
 next to the exe), then ScCoPilot. API at http://127.0.0.1:8740 (`/docs`).
