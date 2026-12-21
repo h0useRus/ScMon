@@ -354,3 +354,32 @@ pub struct Haptics {
     pub gunfire: f32,
     pub stick_shaker: f32,
 }
+
+/// `/navigation/heading-marker`: a heading to fly, set by the player or another app; dashboards
+/// show it on their heading scale (ScCoPilot: a purple diamond). ScMon keeps it until it is
+/// cleared or ScMon stops; the game does not know it. The telemetry has no position, so it is a
+/// heading, not a point.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HeadingMarker {
+    /// Heading on the game's compass, degrees (taken modulo 360).
+    pub heading_deg: f32,
+    /// Shown next to the marker, at most 40 characters.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+impl HeadingMarker {
+    /// The heading within 0..360 and a trimmed, shortened label; `None` without a finite heading.
+    pub fn normalized(mut self) -> Option<Self> {
+        if !self.heading_deg.is_finite() {
+            return None;
+        }
+        self.heading_deg = self.heading_deg.rem_euclid(360.0);
+        self.label = self
+            .label
+            .map(|l| l.trim().chars().take(40).collect::<String>())
+            .filter(|l| !l.is_empty());
+        Some(self)
+    }
+}

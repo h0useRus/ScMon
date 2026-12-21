@@ -52,6 +52,10 @@ pub struct GameSettings {
     pub ports: Vec<u16>,
     /// Treat the game as running even without its process (development with the mock).
     pub assume_running: bool,
+    /// The game's telemetry passphrase (5.0+: Options > Comms, FOIP, VR & Head Tracking >
+    /// Game Telemetry Passphrase), sent as `authorization: Bearer <passphrase>` on every call.
+    /// Empty: `server.game.telemetry.passphrase` from the channel's user.cfg, if set there.
+    pub passphrase: String,
 }
 
 impl Default for GameSettings {
@@ -61,6 +65,7 @@ impl Default for GameSettings {
             port_from_log: true,
             ports: vec![2942, 29420],
             assume_running: false,
+            passphrase: String::new(),
         }
     }
 }

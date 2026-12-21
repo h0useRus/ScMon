@@ -52,7 +52,7 @@ pub struct ClientInfo {
     pub exe_path: Option<String>,
     /// LIVE, PTU, EPTU, TECH-PREVIEW, HOTFIX... (the install folder's name).
     pub channel: Option<String>,
-    /// Game version from Game.log (`4.10.3`, `5.0.202`...).
+    /// Game version from Game.log (`5.0.205`...).
     pub version: Option<String>,
     /// Build / changelist from Game.log.
     pub build: Option<String>,
