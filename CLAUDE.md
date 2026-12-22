@@ -37,6 +37,13 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
+  access.rs access tokens (JWT HS256, key = PBKDF2 of the game passphrase + install salt: the passphrase never
+  leaves ScMon; records in `[access]`, revoked = record removed; voided by a new passphrase) and the OAuth requests
+  waiting for the player; scopes, levels (Read/Control/Full) and what each route/action needs in scmon-model access.rs;
+  api/mod.rs `guard` checks every request (token scopes, else `access.local` on this computer), api/oauth.rs the
+  OAuth endpoints (code + PKCE S256, loopback redirects; the companion grant: ScCoPilot from ScMon's own folder,
+  found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
+  `access.companion_off`), app/access.rs the Access page and the consent dialog;
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
   app.rs settings window (rail with page names, first start asks for the passphrase, the simulation switch only with
   `[general] developer = true`); usage.rs memory/CPU on the Status page and the working set trimmed in the tray (as JoystickGobloon);
@@ -44,7 +51,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   never settings.toml; AppImage replaced; `--wait-pid`);
   bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS`,
   `--sink PORT` prints forwarded data).
-- crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
+- crates/scmon-client  blocking ureq client + SSE follower thread (`Live`, `denied` on 401/403) for ScCoPilot;
+  oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
 - crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, TELEMETRY, INTERACTION; only blocks with
   real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
   app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops, saved in settings; blocks in a row

@@ -44,7 +44,7 @@
 server.game.telemetry.trigger.actions.enabled=1
 server.game.telemetry.passphrase=your-own-words</code></pre>
 <p>The passphrase is up to 128 printable ASCII characters. If you leave it empty, the game makes one and saves it in your profile; <b>Regenerate</b> in the options makes a new one, and ScMon needs it again.</p>
-<div class="note">The service checks the passphrase but does not encrypt the connection. Keep <b>Local Services Access</b> on <b>Local Only</b>: with <b>External</b>, anyone on your network path can read the passphrase and your telemetry, and send game actions. To reach ScMon from a tablet, use ScMon's own <b>Local API</b> LAN access with its token instead.</div>
+<div class="note">The service checks the passphrase but does not encrypt the connection. Keep <b>Local Services Access</b> on <b>Local Only</b>: with <b>External</b>, anyone on your network path can read the passphrase and your telemetry, and send game actions. To reach ScMon from a tablet, use ScMon's own <b>Local API</b> LAN access with an access token instead.</div>
 
 <h2 id="check">3. Check it</h2>
 <div class="states">
@@ -61,7 +61,8 @@ server.game.telemetry.passphrase=your-own-words</code></pre>
   <tr><th>Page</th><th>What</th></tr>
   <tr><td>Status</td><td>Link state, client channel, version, build, telemetry port, capabilities, frame rate; fixes for missing telemetry; open the dashboard, the API explorer or ScCoPilot; ScMon's memory and CPU use.</td></tr>
   <tr><td>Game</td><td>Which client to follow (Auto / LIVE / PTU / EPTU / Tech-Preview), the telemetry passphrase (5.0+), read the port from Game.log, ports to try (2942, 29420).</td></tr>
-  <tr><td>Local API</td><td>Port (8740), access from the local network with a token, stream rate limit.</td></tr>
+  <tr><td>Local API</td><td>Port (8740), access from the local network, stream rate limit.</td></tr>
+  <tr><td>Access</td><td>What programs on this computer get without a token, the access tokens (scopes, levels Read / Control / Full, revoke), and the requests programs send for one.</td></tr>
   <tr><td>Forwarding</td><td>Send telemetry to your site: HTTP POST or WebSocket, interval, token, headers, resources.</td></tr>
   <tr><td>OSC bridge</td><td>Values out (target, rate, resource fields with ranges), commands in (listening port).</td></tr>
   <tr><td>General</td><td>Start when you sign in, language, log level, the log file, updates (final releases only, or alpha builds too), support the project, the source code and a link to report a bug.</td></tr>
