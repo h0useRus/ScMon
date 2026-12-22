@@ -67,7 +67,16 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; An update from ScMon (silent, /UPDATE=1) starts it again.
+Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: IsUpdate
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#AppExe}"; Flags: runhidden; RunOnceId: "StopScMon"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM {#CoPilotExe}"; Flags: runhidden; RunOnceId: "StopCoPilot"
+
+[Code]
+// ScMon's updater runs the setup with /UPDATE=1.
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;

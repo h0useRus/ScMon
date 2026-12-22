@@ -16,6 +16,33 @@ use sc_ui::{BAD, MUTED, OK, WARN};
 
 /// Donations, as in the Gobloon apps.
 pub const DONATE_URL: &str = "https://www.paypal.com/paypalme/h0userus";
+/// The source code, and where bugs are reported.
+pub const REPO_URL: &str = "https://github.com/h0useRus/ScMon";
+/// Where the "Made by the Community" logo leads.
+const RSI_URL: &str = "https://robertsspaceindustries.com";
+/// CIG's "Made by the Community" logo (RSI fan kit, see assets/icon/README.md), made small by
+/// hand from assets/icon/MadeByTheCommunity_Black.png.
+const COMMUNITY_LOGO: &[u8] = include_bytes!("../assets/made-by-the-community.png");
+
+/// A new issue on GitHub, its text started with this build's version and system (nothing else
+/// about the user).
+pub(crate) fn new_issue_url() -> String {
+    let body = format!(
+        "ScMon {} ({})\n\nWhat happened:\n\nWhat I expected:\n\nSteps:\n",
+        crate::VERSION,
+        std::env::consts::OS
+    );
+    let encoded: String = body
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("{REPO_URL}/issues/new?body={encoded}")
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -56,6 +83,13 @@ pub struct ScMonApp {
     resources_text: String,
     show_passphrase: bool,
     message: Option<(String, Color32)>,
+    /// The first start's question for the telemetry passphrase, while it is open: the text.
+    first_passphrase: Option<String>,
+    usage: crate::usage::UsageMeter,
+    trimmer: crate::usage::Trimmer,
+    updater: crate::update::Updater,
+    /// The community logo of the About section, loaded on first show.
+    community_logo: Option<egui::TextureHandle>,
 }
 
 impl ScMonApp {
@@ -69,12 +103,7 @@ impl ScMonApp {
 
         let settings = hub.settings();
         let mut i18n = I18n::new(crate::LANGUAGES, None);
-        let lang = if settings.general.language.is_empty() {
-            platform::system_language().to_string()
-        } else {
-            settings.general.language.clone()
-        };
-        i18n.set_language(&lang);
+        i18n.set_language(&language(&settings));
 
         let window = platform::main_window(cc);
         if minimized && let Some(w) = window {
@@ -122,7 +151,21 @@ impl ScMonApp {
             resources_text: String::new(),
             show_passphrase: false,
             message: None,
+            first_passphrase: None,
+            usage: Default::default(),
+            trimmer: Default::default(),
+            updater: Default::default(),
+            community_logo: None,
         };
+        // A new version found on start installs right away (Windows: the setup's UAC prompt).
+        if app.draft.general.check_updates && crate::update::enabled() {
+            let channel = app.draft.general.update_channel;
+            app.updater.check(&cc.egui_ctx, true, channel);
+        }
+        // First start: ask for the passphrase unless one is set already.
+        if !app.draft.general.passphrase_asked && app.draft.game.passphrase.is_empty() {
+            app.first_passphrase = Some(String::new());
+        }
         app.reset_texts();
         app
     }
@@ -174,12 +217,7 @@ impl ScMonApp {
                 self.draft = next;
                 self.reset_texts();
                 if language_changed {
-                    let lang = if self.draft.general.language.is_empty() {
-                        platform::system_language().to_string()
-                    } else {
-                        self.draft.general.language.clone()
-                    };
-                    self.i18n.set_language(&lang);
+                    self.i18n.set_language(&language(&self.draft));
                 }
                 self.message = Some((self.tr("msg-saved"), OK));
             }
@@ -202,24 +240,56 @@ impl ScMonApp {
 
     // ---------------------------------------------------------------- pages
 
+    const PAGES: [(Page, &'static str, &'static str); 6] = [
+        (Page::Status, icon::PULSE, "nav-status"),
+        (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
+        (Page::Api, icon::PLUGS_CONNECTED, "nav-api"),
+        (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
+        (Page::Osc, icon::BROADCAST, "nav-osc"),
+        (Page::General, icon::GEAR_SIX, "nav-general"),
+    ];
+
+    /// The left rail's width: its icons, and with labels the widest label beside them, plus
+    /// the panel's margins (8 on each side).
+    fn nav_width(&self, ui: &egui::Ui) -> f32 {
+        let inner = if self.draft.general.nav_labels {
+            let labels: Vec<String> = Self::PAGES.iter().map(|(_, _, k)| self.tr(k)).collect();
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            sc_ui::nav_width(ui, &labels)
+        } else {
+            sc_ui::NAV_ICON_COLUMN
+        };
+        inner + 16.0
+    }
+
+    /// The pages down the left, with their names beside the icons (as JoystickGobloon); the
+    /// arrow at the bottom shows or hides the names and keeps the choice.
     fn nav(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(10.0);
-        ui.vertical_centered(|ui| {
-            for (page, glyph, key) in [
-                (Page::Status, icon::PULSE, "nav-status"),
-                (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
-                (Page::Api, icon::PLUGS_CONNECTED, "nav-api"),
-                (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
-                (Page::Osc, icon::BROADCAST, "nav-osc"),
-                (Page::General, icon::GEAR_SIX, "nav-general"),
-            ] {
-                let tip = self.tr(key);
-                if sc_ui::nav_toggle(ui, self.page == page, glyph, &tip).clicked() {
-                    self.page = page;
-                }
-                ui.add_space(4.0);
+        let open = self.draft.general.nav_labels;
+        ui.add_space(8.0);
+        for (page, glyph, key) in Self::PAGES {
+            let label = self.tr(key);
+            if sc_ui::nav_item(ui, self.page == page, glyph, &label, open).clicked() {
+                self.page = page;
+            }
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(8.0);
+            let tip = self.tr(if open { "nav-collapse" } else { "nav-expand" });
+            if sc_ui::nav_expander(ui, open, &tip).clicked() {
+                self.save_now(|s| s.general.nav_labels = !open);
             }
         });
+    }
+
+    /// Saves one change at once (not the rest of the draft) and keeps it in the draft too.
+    fn save_now(&mut self, change: impl Fn(&mut Settings)) {
+        let mut next = self.hub.settings();
+        change(&mut next);
+        match crate::apply_settings(&self.hub, next) {
+            Ok(()) => change(&mut self.draft),
+            Err(e) => self.message = Some((e, BAD)),
+        }
     }
 
     fn heading(&self, ui: &mut egui::Ui, key: &str) {
@@ -236,11 +306,8 @@ impl ScMonApp {
     fn status_page(&mut self, ui: &mut egui::Ui) {
         let status = self.hub.status.borrow().clone();
         let client = self.hub.client();
-        let color = Color32::from_rgb(
-            crate::tray::color(status.status)[0],
-            crate::tray::color(status.status)[1],
-            crate::tray::color(status.status)[2],
-        );
+        let [r, g, b] = crate::tray::color(status.status);
+        let color = Color32::from_rgb(r, g, b);
         let state_key = match status.status {
             LinkStatus::Gray => "state-gray",
             LinkStatus::Blue => "state-blue",
@@ -261,6 +328,18 @@ impl ScMonApp {
             && status.status == LinkStatus::Red
         {
             ui.label(RichText::new(reason).color(BAD));
+        }
+        if let Some(version) = self.updater.available() {
+            let text = self.i18n.trf(
+                "update-available",
+                &[("version", version.to_string().into())],
+            );
+            ui.add_space(6.0);
+            let link =
+                ui.link(RichText::new(format!("{}  {text}", icon::GIFT)).color(sc_ui::ACCENT));
+            if link.clicked() {
+                self.page = Page::General;
+            }
         }
         ui.add_space(12.0);
         self.heading(ui, "status-client");
@@ -373,6 +452,11 @@ impl ScMonApp {
                 .monospace()
                 .color(MUTED),
         );
+        if let Some(r) = self.usage.read() {
+            ui.add_space(16.0);
+            self.heading(ui, "status-usage");
+            ui.label(RichText::new(r.text()).color(MUTED));
+        }
     }
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
@@ -434,14 +518,17 @@ impl ScMonApp {
                 .small()
                 .color(MUTED),
         );
-        ui.add_space(10.0);
-        let label = self.tr("game-assume");
-        ui.add(sc_ui::switch(&mut self.draft.game.assume_running, label));
-        ui.label(
-            RichText::new(self.tr("game-assume-help"))
-                .small()
-                .color(MUTED),
-        );
+        // The game simulation (scmon-mock) only with `developer = true` in the settings file.
+        if self.draft.general.developer {
+            ui.add_space(10.0);
+            let label = self.tr("game-assume");
+            ui.add(sc_ui::switch(&mut self.draft.game.assume_running, label));
+            ui.label(
+                RichText::new(self.tr("game-assume-help"))
+                    .small()
+                    .color(MUTED),
+            );
+        }
         ui.add_space(14.0);
         self.heading(ui, "game-enable");
         ui.label(RichText::new(self.tr("game-enable-help")).color(MUTED));
@@ -729,28 +816,235 @@ impl ScMonApp {
             }
         });
         ui.add_space(16.0);
+        self.update_section(ui);
+        ui.add_space(16.0);
         self.heading(ui, "about-title");
-        ui.label(RichText::new(self.tr("about-text")).color(MUTED));
+        let logo = self.community_logo(ui.ctx()).clone();
+        ui.horizontal_top(|ui| {
+            let image =
+                egui::Image::new((logo.id(), egui::vec2(96.0, 96.0))).sense(egui::Sense::click());
+            let r = ui
+                .add(image)
+                .on_hover_text(self.tr("about-community-tip"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if r.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(RSI_URL));
+            }
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(self.tr("about-text")).color(MUTED));
+                ui.add_space(6.0);
+                let support = egui::Button::new(
+                    RichText::new(format!("{}  {}", icon::HEART, self.tr("about-support")))
+                        .strong()
+                        .color(Color32::WHITE),
+                )
+                .fill(sc_ui::ACCENT.gamma_multiply(0.85));
+                if ui
+                    .add(support)
+                    .on_hover_text(self.tr("about-support-tip"))
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(DONATE_URL));
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let source = ui
+                        .button(format!(
+                            "{}  {}",
+                            icon::GITHUB_LOGO,
+                            self.tr("about-source")
+                        ))
+                        .on_hover_text(REPO_URL);
+                    if source.clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(REPO_URL));
+                    }
+                    let bug = ui
+                        .button(format!("{}  {}", icon::BUG, self.tr("about-bug")))
+                        .on_hover_text(self.tr("about-bug-tip"));
+                    if bug.clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(new_issue_url()));
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!("ScMon {}", crate::VERSION))
+                        .small()
+                        .color(MUTED),
+                );
+            });
+        });
+    }
+}
+
+impl ScMonApp {
+    fn community_logo(&mut self, ctx: &egui::Context) -> &egui::TextureHandle {
+        self.community_logo.get_or_insert_with(|| {
+            let img = image::load_from_memory(COMMUNITY_LOGO)
+                .expect("embedded logo is a valid PNG")
+                .to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+            ctx.load_texture("community-logo", pixels, egui::TextureOptions::LINEAR)
+        })
+    }
+
+    /// Updates: the channel, the check on start, the check button and what it found.
+    fn update_section(&mut self, ui: &mut egui::Ui) {
+        self.heading(ui, "update-title");
+        let label = self.tr("update-on-start");
+        ui.add(sc_ui::switch(&mut self.draft.general.check_updates, label));
         ui.add_space(6.0);
-        let support = egui::Button::new(
-            RichText::new(format!("{}  {}", icon::HEART, self.tr("about-support")))
-                .strong()
-                .color(Color32::WHITE),
-        )
-        .fill(sc_ui::ACCENT.gamma_multiply(0.85));
-        if ui
-            .add(support)
-            .on_hover_text(self.tr("about-support-tip"))
-            .clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(DONATE_URL));
+        let saved = self.hub.settings().general.update_channel;
+        let mut channel = saved;
+        ui.horizontal(|ui| {
+            ui.label(self.tr("update-channel"));
+            let choices = [
+                (UpdateChannel::Release, "update-channel-release"),
+                (UpdateChannel::Alpha, "update-channel-alpha"),
+            ];
+            let current = choices
+                .iter()
+                .find(|(c, _)| *c == channel)
+                .map_or(String::new(), |(_, k)| self.tr(k));
+            egui::ComboBox::from_id_salt("update-channel")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (c, key) in choices {
+                        ui.selectable_value(&mut channel, c, self.tr(key))
+                            .on_hover_text(self.tr(&format!("{key}-tip")));
+                    }
+                });
+        });
+        // The channel applies at once: the next check follows it.
+        if channel != saved {
+            self.save_now(|s| s.general.update_channel = channel);
+            self.updater.forget();
         }
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(format!("ScMon {}", crate::VERSION))
-                .small()
-                .color(MUTED),
+        ui.add_space(6.0);
+        self.updater.ui(ui, &self.i18n, channel);
+        if !crate::update::enabled() {
+            ui.label(RichText::new(self.tr("update-debug")).small().color(MUTED));
+        }
+    }
+
+    /// First start: where the game's telemetry passphrase is, a field for it. Saved, or put
+    /// off with Later; either way not asked again (the Status page says when the game refuses
+    /// one, and the Game page has the field).
+    fn first_passphrase_dialog(&mut self, ctx: &egui::Context) {
+        if self.first_passphrase.is_none() {
+            return;
+        }
+        // One set in the running channel's user.cfg already: nothing to ask.
+        let in_cfg = self
+            .hub
+            .client()
+            .exe_path
+            .and_then(|p| crate::detect::channel_of(std::path::Path::new(&p)))
+            .is_some_and(|(_, dir)| crate::detect::user_cfg_passphrase(&dir).is_some());
+        if in_cfg {
+            self.first_passphrase = None;
+            self.save_now(|s| s.general.passphrase_asked = true);
+            return;
+        }
+        let Some(text) = self.first_passphrase.as_mut() else {
+            return;
+        };
+        let mut answer = None;
+        let show = self.show_passphrase;
+        let tr = |k: &str| self.i18n.tr(k);
+        let (title, intro, steps, later, save) = (
+            tr("first-pass-title"),
+            tr("first-pass-intro"),
+            [
+                tr("first-pass-step-1"),
+                tr("first-pass-step-2"),
+                tr("first-pass-step-3"),
+            ],
+            tr("first-pass-later"),
+            tr("button-save"),
         );
+        let (hide_tip, show_tip, cfg_note) = (
+            tr("game-passphrase-hide"),
+            tr("game-passphrase-show"),
+            tr("first-pass-cfg"),
+        );
+        let mut toggle = false;
+        sc_ui::modal(ctx, "first-passphrase").show(ctx, |ui| {
+            ui.set_width(460.0);
+            sc_ui::dialog_title(ui, Some((icon::KEY, Some(sc_ui::ACCENT))), &title);
+            ui.label(&intro);
+            ui.add_space(8.0);
+            for (i, step) in steps.iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}.", i + 1))
+                            .strong()
+                            .color(sc_ui::ACCENT),
+                    );
+                    ui.label(step);
+                });
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.add(
+                    sc_ui::text_field(text)
+                        .password(!show)
+                        .char_limit(crate::game::PASSPHRASE_MAX)
+                        .desired_width(360.0),
+                );
+                let (glyph, tip) = if show {
+                    (icon::EYE_SLASH, &hide_tip)
+                } else {
+                    (icon::EYE, &show_tip)
+                };
+                toggle = sc_ui::icon_button(ui, true, glyph, tip).clicked();
+            });
+            let check = crate::game::parse_passphrase(text);
+            match &check {
+                Err(e) => {
+                    ui.label(RichText::new(*e).small().color(BAD));
+                }
+                Ok(_) => {
+                    ui.label(RichText::new(&cfg_note).small().color(MUTED));
+                }
+            }
+            ui.add_space(12.0);
+            let ok = matches!(check, Ok(Some(_)));
+            let buttons = [
+                DialogButton::primary(save.clone()).enabled(ok),
+                DialogButton::secondary(later.clone()),
+            ];
+            match sc_ui::dialog_buttons(ui, &buttons) {
+                Some(0) => answer = Some(Some(text.trim().to_string())),
+                Some(1) => answer = Some(None),
+                _ => {}
+            }
+        });
+        if toggle {
+            self.show_passphrase = !self.show_passphrase;
+        }
+        if let Some(passphrase) = answer {
+            self.first_passphrase = None;
+            self.save_now(|s| {
+                s.general.passphrase_asked = true;
+                if let Some(p) = &passphrase {
+                    s.game.passphrase = p.clone();
+                }
+            });
+            if passphrase.is_some() {
+                self.message = Some((self.tr("msg-saved"), OK));
+            }
+        }
+    }
+}
+
+/// The UI language: the one chosen, else the system's.
+fn language(settings: &Settings) -> String {
+    if settings.general.language.is_empty() {
+        platform::system_language().to_string()
+    } else {
+        settings.general.language.clone()
     }
 }
 
@@ -776,7 +1070,23 @@ impl eframe::App for ScMonApp {
                 None => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
             }
         }
-        if !self.window.is_some_and(platform::in_tray) {
+        if let Some(prepared) = self.updater.poll(ctx) {
+            match crate::update::apply(&prepared) {
+                // The new version starts (the installer, or the swapped exe) once this one is gone.
+                Ok(()) => std::process::exit(0),
+                Err(e) => {
+                    let text = self
+                        .i18n
+                        .trf("update-install-error", &[("error", e.clone().into())]);
+                    self.message = Some((text, BAD));
+                    self.updater.failed(e);
+                }
+            }
+        }
+        let in_tray = self.window.is_some_and(platform::in_tray);
+        if let Some(after) = self.trimmer.tick(in_tray) {
+            ctx.request_repaint_after(after);
+        } else {
             // Live status and counters.
             ctx.request_repaint_after(Duration::from_millis(500));
         }
@@ -788,7 +1098,7 @@ impl eframe::App for ScMonApp {
         }
         egui::Panel::left("nav")
             .resizable(false)
-            .exact_size(56.0)
+            .exact_size(self.nav_width(root))
             .show(root, |ui| self.nav(ui));
         egui::Panel::bottom("buttons").show(root, |ui| {
             ui.add_space(6.0);
@@ -815,6 +1125,7 @@ impl eframe::App for ScMonApp {
             });
             ui.add_space(4.0);
         });
+        self.first_passphrase_dialog(root.ctx());
         let frame = egui::Frame::central_panel(&root.ctx().global_style()).inner_margin(18);
         egui::CentralPanel::default().frame(frame).show(root, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match self.page {

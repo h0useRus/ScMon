@@ -18,6 +18,16 @@ nav-api = Local API
 nav-forwarding = Forwarding
 nav-osc = OSC bridge
 nav-general = General
+nav-expand = Show the page names
+nav-collapse = Hide the page names
+status-usage = ScMon uses
+first-pass-title = Telemetry passphrase
+first-pass-intro = Star Citizen 5.0 sends its telemetry only to apps that know the passphrase it made for you.
+first-pass-step-1 = In the game open Options > Comms, FOIP, VR & Head Tracking.
+first-pass-step-2 = Switch on Game Telemetry (and Game Telemetry Actions for commands).
+first-pass-step-3 = Copy the Game Telemetry Passphrase and paste it here.
+first-pass-cfg = You can change it later on the Game page. Already set in user.cfg (server.game.telemetry.passphrase)? Then choose Later.
+first-pass-later = Later
 
 status-client = Game client
 status-channel = Channel
@@ -89,7 +99,7 @@ osc-add = Add value
 osc-received = Received
 
 general-title = General
-general-autostart = Start with Windows (in the tray)
+general-autostart = Start when you sign in (in the tray)
 general-language = Language
 language-system = System
 general-log = Log
@@ -98,10 +108,31 @@ log-important = Important
 log-critical = Errors only
 general-open-log = Open the log
 
+update-title = Updates
+update-on-start = Check for a new version on start and install it
+update-channel = Updates bring
+update-channel-release = Releases only
+update-channel-release-tip = Final releases only, as tested as they get.
+update-channel-alpha = Alpha builds too
+update-channel-alpha-tip = The newest build: alpha builds with the latest changes as soon as they are out, and final releases.
+update-check = Check for updates
+update-checking = Looking for a new version…
+update-latest = You have the latest version
+update-available = Version { $version } is available
+update-install = Update now
+update-downloading = Downloading version { $version }…
+update-error = Could not check for updates
+update-debug = Debug builds do not update themselves
+update-install-error = Could not install the update: { $error }
+
 about-title = About
 about-text = ScMon is free, with no ads and no tracking. A donation helps pay for the time that goes into every release.
 about-support = Support ScMon
 about-support-tip = Donate with PayPal
+about-source = Source code
+about-bug = Report a bug
+about-bug-tip = Opens a new issue on GitHub with this version filled in
+about-community-tip = Made by the Star Citizen community: a fan project, not made by Cloud Imperium Games
 
 button-save = Save
 button-cancel = Cancel

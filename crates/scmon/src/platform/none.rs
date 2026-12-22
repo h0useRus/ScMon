@@ -1,4 +1,8 @@
-//! Other systems: ScMon targets Windows; this only keeps the crate building for tests.
+//! Other systems (not Windows, not Linux): only keeps the crate building.
+
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config").join("ScMon"))
+}
 
 pub struct InstanceEvent;
 
@@ -28,7 +32,7 @@ pub fn tray_icon_size() -> u32 {
 }
 
 pub fn set_autostart(_enabled: bool, _arg: &str) -> Result<(), String> {
-    Err("autostart is only available on Windows".into())
+    Err("autostart is not available on this system".into())
 }
 
 pub fn open(_target: &str) {}
@@ -39,3 +43,26 @@ pub fn system_language() -> &'static str {
         _ => "en",
     }
 }
+
+pub fn trim_memory() {}
+
+pub fn usage() -> Option<super::Usage> {
+    None
+}
+
+pub const EXE_NAME: &str = "scmon";
+
+pub fn installed_copy(_exe_dir: &std::path::Path) -> bool {
+    false
+}
+
+/// No release file for this system: it never updates.
+pub fn update_asset(_installed: bool) -> Option<&'static str> {
+    None
+}
+
+pub fn run_installer(_setup: &std::path::Path) -> Result<(), String> {
+    Err("updates are not available on this system".into())
+}
+
+pub fn wait_for_process(_pid: u32, _timeout: std::time::Duration) {}

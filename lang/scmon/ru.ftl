@@ -18,6 +18,16 @@ nav-api = Локальный API
 nav-forwarding = Отправка
 nav-osc = OSC-мост
 nav-general = Общие
+nav-expand = Показать названия страниц
+nav-collapse = Скрыть названия страниц
+status-usage = ScMon использует
+first-pass-title = Пароль телеметрии
+first-pass-intro = Star Citizen 5.0 отдаёт телеметрию только программам, которые знают созданный для вас пароль.
+first-pass-step-1 = В игре откройте Options > Comms, FOIP, VR & Head Tracking.
+first-pass-step-2 = Включите Game Telemetry (и Game Telemetry Actions для команд).
+first-pass-step-3 = Скопируйте Game Telemetry Passphrase и вставьте сюда.
+first-pass-cfg = Его можно изменить позже на странице «Игра». Уже задан в user.cfg (server.game.telemetry.passphrase)? Тогда выберите «Позже».
+first-pass-later = Позже
 
 status-client = Клиент игры
 status-channel = Канал
@@ -89,7 +99,7 @@ osc-add = Добавить значение
 osc-received = Принято
 
 general-title = Общие
-general-autostart = Запускать вместе с Windows (в трее)
+general-autostart = Запускать при входе в систему (в трее)
 general-language = Язык
 language-system = Системный
 general-log = Журнал
@@ -98,10 +108,31 @@ log-important = Важное
 log-critical = Только ошибки
 general-open-log = Открыть журнал
 
+update-title = Обновления
+update-on-start = Проверять новую версию при запуске и устанавливать её
+update-channel = Обновлять до
+update-channel-release = Только релизы
+update-channel-release-tip = Только финальные релизы, проверенные лучше всего.
+update-channel-alpha = Также альфа-сборки
+update-channel-alpha-tip = Самая новая сборка: альфа-сборки с последними изменениями сразу после выхода, и финальные релизы.
+update-check = Проверить обновления
+update-checking = Ищем новую версию…
+update-latest = У вас последняя версия
+update-available = Доступна версия { $version }
+update-install = Обновить сейчас
+update-downloading = Загружаем версию { $version }…
+update-error = Не удалось проверить обновления
+update-debug = Отладочные сборки не обновляются сами
+update-install-error = Не удалось установить обновление: { $error }
+
 about-title = О программе
 about-text = ScMon бесплатен, без рекламы и слежки. Пожертвование помогает оплатить время, которое уходит на каждый выпуск.
 about-support = Поддержать ScMon
 about-support-tip = Пожертвовать через PayPal
+about-source = Исходный код
+about-bug = Сообщить об ошибке
+about-bug-tip = Открывает новую задачу на GitHub с уже указанной версией
+about-community-tip = Сделано сообществом Star Citizen: фанатский проект, не созданный Cloud Imperium Games
 
 button-save = Сохранить
 button-cancel = Отмена

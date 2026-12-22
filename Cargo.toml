@@ -13,15 +13,21 @@ scmon-client = { path = "crates/scmon-client" }
 sc-ui = { path = "crates/sc-ui" }
 
 # UI: the Gobloon family's stack (JoystickGobloon, KeyboardGobloon).
-gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.7.0" }
-gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.7.0" }
+gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.9.0" }
+gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.9.0" }
 # The OpenGL renderer: wgpu reserves hundreds of MB, the window stays small with glow.
 egui = { version = "0.37", default-features = false }
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 tray-icon = "0.26"
 windows = "0.62"
 raw-window-handle = "0.6"
+# Linux: the tray's GTK thread (the version tray-icon uses), the C library, and winit's
+# features (eframe without its defaults no longer turns them on): a title bar on GNOME Wayland,
+# libwayland loaded at run time so X11-only systems start.
+gtk = "0.18"
+libc = "0.2"
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -29,6 +35,10 @@ toml = "1"
 log = "0.4"
 # Blocking HTTP for ScCoPilot (threads, like the Gobloon apps).
 ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
+# Updates from GitHub releases (scmon), as in the Gobloon apps.
+semver = "1"
+sha2 = "0.11"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # Gateway networking (scmon only): gRPC to the game, the local REST API, forwarding, OSC.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }

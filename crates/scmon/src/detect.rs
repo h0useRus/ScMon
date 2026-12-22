@@ -1,6 +1,7 @@
 //! Finds the running game: `StarCitizen.exe`, its channel (the install folder: LIVE, PTU,
 //! EPTU, TECH-PREVIEW...), and from `<channel>\Game.log` its version, build and the gRPC
-//! port of the telemetry service.
+//! port of the telemetry service. On Linux the game runs in Wine or Proton: its Windows path
+//! is mapped into the Wine prefix ([`wine_path`]).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,59 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use crate::hub::Hub;
 
 const EXE: &str = "StarCitizen.exe";
+
+/// The game's program file. Windows: the process's exe. Linux: the process is Wine's loader,
+/// so the Windows path of its command line, mapped into its prefix (`WINEPREFIX` in its
+/// environment, else `~/.wine`); a bare name is taken from its working folder.
+fn game_exe(p: &sysinfo::Process) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let first = p.cmd().first()?.to_string_lossy().into_owned();
+        let prefix = p
+            .environ()
+            .iter()
+            .filter_map(|v| v.to_str()?.strip_prefix("WINEPREFIX="))
+            .find(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".wine")))?;
+        match wine_path(&first, &prefix) {
+            Some(path) => Some(path),
+            None => Some(p.cwd()?.join(EXE)),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Some(p.exe()?.to_path_buf())
+    }
+}
+
+/// A Windows path in Wine prefix `prefix` as a path of this system: `C:\a\b` is
+/// `<prefix>/dosdevices/c:/a/b` (Wine's link for each drive; without it `drive_c`, and `Z:` is
+/// `/`). A Unix path stays as it is; `None` for anything else (a bare name).
+#[cfg(target_os = "linux")]
+pub fn wine_path(path: &str, prefix: &Path) -> Option<PathBuf> {
+    if path.starts_with('/') {
+        return Some(PathBuf::from(path));
+    }
+    let mut chars = path.chars();
+    let drive = chars.next()?.to_ascii_lowercase();
+    if !drive.is_ascii_alphabetic() || chars.next()? != ':' {
+        return None;
+    }
+    let rest = chars.as_str();
+    let dos = prefix.join("dosdevices").join(format!("{drive}:"));
+    let mut out = if dos.exists() {
+        dos
+    } else if drive == 'c' {
+        prefix.join("drive_c")
+    } else if drive == 'z' {
+        PathBuf::from("/")
+    } else {
+        return None;
+    };
+    out.extend(rest.split(['\\', '/']).filter(|p| !p.is_empty()));
+    Some(out)
+}
 
 /// What Game.log told so far.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -192,22 +246,30 @@ pub fn hint(
     Some("spawn_character".into())
 }
 
+/// What [`game_exe`] reads of each process.
+fn refresh_kind() -> ProcessRefreshKind {
+    let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
+    if cfg!(target_os = "linux") {
+        kind.with_cmd(UpdateKind::OnlyIfNotSet)
+            .with_environ(UpdateKind::OnlyIfNotSet)
+            .with_cwd(UpdateKind::OnlyIfNotSet)
+    } else {
+        kind
+    }
+}
+
 /// Polls every 2 s for the life of the app.
 pub async fn run(hub: Arc<Hub>) {
     let mut sys = System::new();
     let mut tail: Option<Tail> = None;
     let mut last_pid = None;
     loop {
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-        );
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind());
         let choice = hub.settings().game.channel;
         let found = sys
             .processes_by_exact_name(EXE.as_ref())
             .filter_map(|p| {
-                let exe = p.exe()?.to_path_buf();
+                let exe = game_exe(p)?;
                 let ch = channel_of(&exe);
                 choice
                     .accepts(ch.as_ref().map(|c| c.0.as_str()))
@@ -327,6 +389,41 @@ impl Tail {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn maps_wine_paths_into_the_prefix() {
+        let prefix = std::env::temp_dir().join(format!("scmon-wine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prefix);
+        let exe =
+            r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Bin64\StarCitizen.exe";
+        // No dosdevices: C: is drive_c.
+        let path = wine_path(exe, &prefix).unwrap();
+        assert_eq!(
+            path,
+            prefix.join("drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE/Bin64/StarCitizen.exe")
+        );
+        let (channel, dir) = channel_of(&path).unwrap();
+        assert_eq!(channel, "LIVE");
+        assert!(dir.ends_with("StarCitizen/LIVE"));
+        // A drive Wine links in dosdevices (a game on another disk).
+        std::fs::create_dir_all(prefix.join("dosdevices/d:")).unwrap();
+        assert_eq!(
+            wine_path(r"d:\Games\StarCitizen\PTU\Bin64\StarCitizen.exe", &prefix).unwrap(),
+            prefix.join("dosdevices/d:/Games/StarCitizen/PTU/Bin64/StarCitizen.exe")
+        );
+        assert_eq!(
+            wine_path("Z:/home/u/sc/LIVE/Bin64/StarCitizen.exe", &prefix).unwrap(),
+            PathBuf::from("/home/u/sc/LIVE/Bin64/StarCitizen.exe")
+        );
+        assert_eq!(
+            wine_path("/home/u/sc/LIVE/Bin64/StarCitizen.exe", &prefix).unwrap(),
+            PathBuf::from("/home/u/sc/LIVE/Bin64/StarCitizen.exe")
+        );
+        assert_eq!(wine_path("StarCitizen.exe", &prefix), None);
+        assert_eq!(wine_path(r"Q:\x.exe", &prefix), None);
+        let _ = std::fs::remove_dir_all(&prefix);
+    }
+
     #[test]
     fn parses_game_log() {
         let mut info = LogInfo::default();
@@ -364,8 +461,11 @@ mod tests {
 
     #[test]
     fn channels() {
-        let exe = Path::new(r"C:\Games\RSI\StarCitizen\TECH-PREVIEW\Bin64\StarCitizen.exe");
-        let (name, dir) = channel_of(exe).unwrap();
+        // Built from parts: the same test on Windows and Linux (Wine's path mapped).
+        let exe: PathBuf = ["Games", "RSI", "StarCitizen", "TECH-PREVIEW", "Bin64", EXE]
+            .iter()
+            .collect();
+        let (name, dir) = channel_of(&exe).unwrap();
         assert_eq!(name, "TECH-PREVIEW");
         assert!(dir.ends_with("TECH-PREVIEW"));
     }

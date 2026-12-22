@@ -1,4 +1,5 @@
-//! `settings.toml` in `%APPDATA%\ScMon`, or next to the exe (portable copy).
+//! `settings.toml` in `%APPDATA%\ScMon` (Linux: `~/.config/ScMon`), or next to the exe
+//! (portable copy).
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -8,7 +9,7 @@ pub use scmon_model::Settings;
 const FILE: &str = "settings.toml";
 
 /// Folder for settings and the log: the exe's folder when a `settings.toml` is there
-/// (portable), else `%APPDATA%\ScMon`.
+/// (portable), else the user's (`%APPDATA%\ScMon`, `~/.config/ScMon`).
 pub fn data_dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -20,7 +21,7 @@ pub fn data_dir() -> Option<&'static Path> {
         {
             return exe_dir;
         }
-        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("ScMon"))
+        crate::platform::config_dir()
     })
     .as_deref()
 }
