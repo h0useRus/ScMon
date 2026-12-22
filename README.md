@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="site/img/copilot-mfd.png" width="860" alt="ScCoPilot, MFD panel in a fight: primary flight display with a missile warning, the warning lamps, the ship's shield faces, the main actions">
+  <img src="site/img/copilot-mfd.png" width="860" alt="ScCoPilot, MFD panel in atmospheric flight: primary flight display with the horizon and a terrain warning, the warning lamps, the ship's shield faces, the main actions">
 </p>
 
 ---
