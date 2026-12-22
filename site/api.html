@@ -7,7 +7,7 @@
 <meta name="description" content="ScMon's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
 <meta property="og:title" content="API reference — ScMon">
 <meta property="og:description" content="ScMon's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
-<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="styles.css">
@@ -72,6 +72,7 @@
   <tr><td><code>/vehicle/countermeasures</code></td><td>Decoys, noise</td><td></td></tr>
   <tr><td><code>/vehicle/turret</code></td><td>Turret night vision</td><td></td></tr>
   <tr><td><code>/vehicle/haptics</code></td><td>Force feedback requests</td><td></td></tr>
+  <tr><td><code>/navigation/heading-marker</code></td><td>A heading to fly, shown on ScCoPilot's heading tape (purple diamond)</td><td><code>PUT {heading_deg, label}</code>, <code>DELETE</code></td></tr>
   <tr><td><code>/vehicle/radar/ping</code></td><td>Radar ping</td><td><code>POST {hold_ms}</code></td></tr>
   <tr><td><code>/vehicle/emergency/eject</code>, <code>…/exit</code></td><td>Eject, emergency exit</td><td><code>POST {confirm: true}</code></td></tr>
   <tr><td><code>/vehicle/actions</code>, <code>/player/actions</code></td><td>Ship / character actions from the game's catalog</td><td><code>POST …/{name}</code></td></tr>
@@ -113,7 +114,7 @@ PUT   /api/v1/vehicle/master-mode       {"mode": "scm"}
 PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
 
 202 {"requested": {"on": true}, "sent": [{"action": "v_lights_on", "status": "ok", "message": ""}], "ok": true}</code></pre>
-<p>Already in that state: <code>sent: []</code>. Dangerous actions (eject, emergency exit, power off, opening or unlocking all doors) need <code>"confirm": true</code>. One action per 100 ms; <code>hold_ms</code> 1..5000.</p>
+<p>Already in that state: <code>sent: []</code>. Dangerous actions (eject, emergency exit, power off, opening or unlocking all doors) need <code>"confirm": true</code>. One action per 100 ms; <code>hold_ms</code> 1..10000 (the game holds 10 s at most).</p>
 
 <h2 id="errors">Errors</h2>
 <table>
@@ -123,7 +124,7 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
   <tr><td>404</td><td><code>not_found</code></td><td>No such resource or command</td></tr>
   <tr><td>405</td><td><code>read_only</code></td><td>The resource cannot be changed</td></tr>
   <tr><td>409</td><td><code>confirm_required</code></td><td>Dangerous action without <code>"confirm": true</code></td></tr>
-  <tr><td>501</td><td><code>actions_unsupported</code></td><td>The client is read-only (4.10, or 5.x without the actions switch)</td></tr>
+  <tr><td>501</td><td><code>actions_unsupported</code></td><td>Game Telemetry Actions is off in the game</td></tr>
   <tr><td>503</td><td><code>game_unavailable</code></td><td>No telemetry link right now</td></tr>
 </table>
 <pre><code>{ "error": "actions_unsupported", "message": "the running game client does not accept actions …" }</code></pre>
@@ -136,6 +137,7 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
     <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <a href="https://robertsspaceindustries.com" class="community"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>

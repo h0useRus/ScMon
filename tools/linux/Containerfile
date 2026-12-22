@@ -1,0 +1,19 @@
+# Linux build environment: Debian with the system libraries eframe, tray-icon and ureq link
+# against (the same packages as the CI's Linux job). Used by check.ps1.
+FROM docker.io/library/rust:1-bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        pkg-config \
+        libgtk-3-dev \
+        libxdo-dev \
+        libayatana-appindicator3-dev \
+        libssl-dev \
+        libxkbcommon-dev \
+        libwayland-dev \
+        libxkbcommon-x11-0 \
+        libxcb-xkb1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN rustup component add clippy rustfmt
+ENV CARGO_TARGET_DIR=/target
+WORKDIR /src

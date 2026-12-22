@@ -7,7 +7,7 @@
 <meta name="description" content="Use Star Citizen telemetry from Joystick Gobloon, Stream Deck, Lua, JavaScript, Python and your own website.">
 <meta property="og:title" content="Integrations — ScMon">
 <meta property="og:description" content="Use Star Citizen telemetry from Joystick Gobloon, Stream Deck, Lua, JavaScript, Python and your own website.">
-<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="styles.css">
@@ -88,7 +88,7 @@ with requests.get("http://127.0.0.1:8740/api/v1/events/stream", stream=True) as 
 <pre><code>{
   "type": "telemetry.batch",            // "telemetry.frame" over WebSocket
   "schema_version": 1,
-  "source": { "app": "ScMon", "version": "0.1.0", "channel": "LIVE", "game_version": "4.10.3", "game_build": "13220821" },
+  "source": { "app": "ScMon", "version": "0.1.0", "channel": "LIVE", "game_version": "5.0.205", "game_build": "13468618" },
   "sent_at_unix_ms": 1796095422176,
   "status": "green",
   "resources": { "player/vitals": { "data": {…}, "meta": {…} }, "vehicle/flight": { … } },
@@ -101,6 +101,7 @@ with requests.get("http://127.0.0.1:8740/api/v1/events/stream", stream=True) as 
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
     <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <a href="https://robertsspaceindustries.com" class="community"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>

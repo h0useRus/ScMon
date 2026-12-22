@@ -1,5 +1,5 @@
 //! Win32: single instance (named mutex + event), the main window in the tray, autostart (the
-//! registry's Run key), and the user environment variable that turns on telemetry in 4.10.
+//! registry's Run key).
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND};
 use windows::Win32::System::Threading::{
@@ -8,6 +8,11 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::{HSTRING, w};
+
+/// Where the settings and the log go: `%APPDATA%\ScMon`.
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("ScMon"))
+}
 
 // ------------------------------------------------------------------ single instance
 
@@ -195,30 +200,6 @@ fn set_value(key: &str, name: &str, value: Option<&str>) -> Result<(), String> {
     }
 }
 
-fn get_value(key: &str, name: &str) -> Option<String> {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    let (k, n) = (HSTRING::from(key), HSTRING::from(name));
-    let mut buf = [0u16; 512];
-    let mut size = (buf.len() * 2) as u32;
-    // SAFETY: reads at most `size` bytes into `buf`.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &k,
-            &n,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&raw mut size),
-        )
-    };
-    if status.is_err() {
-        return None;
-    }
-    let len = (size as usize / 2).saturating_sub(1);
-    Some(String::from_utf16_lossy(&buf[..len.min(buf.len())]))
-}
-
 /// Starts ScMon with `arg` at logon, or stops doing so.
 pub fn set_autostart(enabled: bool, arg: &str) -> Result<(), String> {
     let command = match enabled {
@@ -229,39 +210,6 @@ pub fn set_autostart(enabled: bool, arg: &str) -> Result<(), String> {
         false => None,
     };
     set_value(RUN_KEY, "ScMon", command.as_deref())
-}
-
-/// The 4.10 switch: the user environment variable the RSI Launcher passes on to the game.
-pub const TELEMETRY_ENV: &str = "GRPC_CLIENT_SERVER_ENABLED";
-
-/// Whether `GRPC_CLIENT_SERVER_ENABLED=true` is set for the user.
-pub fn telemetry_env_set() -> bool {
-    get_value("Environment", TELEMETRY_ENV)
-        .or_else(|| std::env::var(TELEMETRY_ENV).ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
-}
-
-/// Sets the variable for the user (like `setx`) and tells running programs; the RSI Launcher
-/// must be restarted to pick it up.
-pub fn set_telemetry_env() -> Result<(), String> {
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
-    };
-    set_value("Environment", TELEMETRY_ENV, Some("true"))?;
-    // SAFETY: broadcast with a static string; the result is not needed.
-    unsafe {
-        let _ = SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            WPARAM(0),
-            LPARAM(w!("Environment").as_ptr() as isize),
-            SMTO_ABORTIFHUNG,
-            2000,
-            None,
-        );
-    }
-    Ok(())
 }
 
 /// Opens a file or URL with its default program.
@@ -281,4 +229,94 @@ pub fn system_language() -> &'static str {
     let lang = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
     // Primary language id 0x19: Russian.
     if lang & 0x3ff == 0x19 { "ru" } else { "en" }
+}
+
+// ------------------------------------------------------------------ memory
+
+/// Empties the working set: Task Manager's memory column drops to what the tray needs; the
+/// rest comes back from the page file when it is used again (as JoystickGobloon does).
+pub fn trim_memory() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    // SAFETY: the current process's pseudo handle; (-1, -1) asks to empty the working set.
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+/// The working set and the CPU time (kernel + user) of this process.
+pub fn usage() -> Option<super::Usage> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut counters = PROCESS_MEMORY_COUNTERS {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..Default::default()
+    };
+    let mut times = [FILETIME::default(); 4];
+    // SAFETY: the pseudo handle of this process and buffers of the sizes given.
+    unsafe {
+        let process = GetCurrentProcess();
+        GetProcessMemoryInfo(process, &mut counters, counters.cb).ok()?;
+        let [created, exited, kernel, user] = &mut times;
+        GetProcessTimes(process, created, exited, kernel, user).ok()?;
+    }
+    // 100 ns units.
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Some(super::Usage {
+        memory: counters.WorkingSetSize as u64,
+        cpu_time: std::time::Duration::from_nanos((ticks(times[2]) + ticks(times[3])) * 100),
+    })
+}
+
+// ------------------------------------------------------------------ updates
+
+/// The program file next to which a portable update unpacks the new version.
+pub const EXE_NAME: &str = "ScMon.exe";
+
+/// Copies installed by the setup have its uninstaller next to the exe.
+pub fn installed_copy(exe_dir: &std::path::Path) -> bool {
+    exe_dir.join("unins000.exe").exists()
+}
+
+/// The release file this copy updates from: the installer, or the portable zip.
+pub fn update_asset(installed: bool) -> Option<&'static str> {
+    Some(if installed {
+        "-setup.exe"
+    } else {
+        "-portable.zip"
+    })
+}
+
+/// Runs the new installer silently; it closes ScMon and ScCoPilot and starts ScMon again
+/// (`/UPDATE=1`, see installer/ScMon.iss). ShellExecute "open": the setup asks for
+/// administrator rights (UAC).
+pub fn run_installer(setup: &std::path::Path) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let params = "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /UPDATE=1";
+    let (file, params) = (HSTRING::from(setup.as_os_str()), HSTRING::from(params));
+    // SAFETY: the strings outlive the call.
+    let h = unsafe { ShellExecuteW(None, w!("open"), &file, &params, None, SW_SHOWNORMAL) };
+    // Values above 32 mean success; 5 = access denied (UAC refused).
+    if h.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "could not start the installer (code {})",
+            h.0 as isize
+        ))
+    }
+}
+
+/// Waits until process `pid` has exited, at most `timeout`.
+pub fn wait_for_process(pid: u32, timeout: std::time::Duration) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
+    // SAFETY: the handle is closed after the wait.
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(h, timeout.as_millis().min(u128::from(u32::MAX)) as u32);
+            let _ = CloseHandle(h);
+        }
+    }
 }

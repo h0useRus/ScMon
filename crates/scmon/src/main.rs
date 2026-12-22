@@ -22,6 +22,8 @@ mod resources;
 mod settings;
 mod status;
 mod tray;
+mod update;
+mod usage;
 
 use std::sync::Arc;
 
@@ -52,7 +54,8 @@ pub fn now_ms() -> i64 {
 }
 
 /// Checks, saves and applies new settings (the window, `/system/config`).
-pub fn apply_settings(hub: &Hub, next: scmon_model::Settings) -> Result<(), String> {
+pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), String> {
+    next.game.passphrase = game::parse_passphrase(&next.game.passphrase)?.unwrap_or_default();
     if next.api.port == 0 {
         return Err("the API port cannot be 0".into());
     }
@@ -135,10 +138,13 @@ fn main() -> eframe::Result {
         );
         return Ok(());
     }
+    // A restart after an update: the old copy first lets go of the single-instance lock.
+    update::wait_for_previous(&args);
     let (settings, bad) = settings::load();
     let Some(instance) = platform::claim_instance() else {
         return Ok(());
     };
+    update::cleanup();
     logfile::init(settings.general.log_level);
     let hub = Arc::new(Hub::new(settings.clone()));
     if let Some(e) = bad {
@@ -175,6 +181,13 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn issue_link_carries_the_version() {
+        let url = crate::app::new_issue_url();
+        assert!(url.starts_with("https://github.com/h0useRus/ScMon/issues/new?body=ScMon%20"));
+        assert!(!url.contains(' ') && !url.contains('\n'));
+    }
+
+    #[test]
     fn every_language_has_every_english_key() {
         assert_eq!(gob_i18n::check_complete(super::LANGUAGES), Ok(()));
     }
@@ -188,7 +201,7 @@ mod tests {
             .filter_map(|l| l.split_once(" ="))
             .map(|(k, _)| k.trim())
             .collect();
-        let text = include_str!("app.rs");
+        let text = [include_str!("app.rs"), include_str!("update.rs")].concat();
         let mut missing = Vec::new();
         for (at, _) in text.match_indices("tr(\"") {
             let rest = &text[at + 4..];

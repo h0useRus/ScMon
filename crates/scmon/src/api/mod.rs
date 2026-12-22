@@ -48,8 +48,8 @@ impl IntoResponse for Fail {
             `<resource>/stream` (e.g. `/api/v1/vehicle/flight/stream?rate_hz=10&changes_only=true`); \
             `/stream?resources=a,b` multiplexes several; `/ws` is a two-way WebSocket \
             (subscribe, get, patch, invoke).\n\n\
-            **Changes** (game 5.x): PATCH/PUT the wanted state; ScMon sends only the game \
-            actions that make a difference. 4.10 is read-only: changes answer 501 \
+            **Changes:** PATCH/PUT the wanted state; ScMon sends only the game \
+            actions that make a difference. With Game Telemetry Actions off, changes answer 501 \
             `actions_unsupported`.",
         version = env!("SCMON_VERSION"),
     ),
@@ -62,6 +62,7 @@ impl IntoResponse for Fail {
         (name = "Contracts", description = "Tracked contract"),
         (name = "Vehicle", description = "The vehicle the player sits in"),
         (name = "Weapons", description = "Weapons and countermeasures"),
+        (name = "Navigation", description = "Markers set through the API (heading)"),
         (name = "Events", description = "Game and derived events"),
         (name = "Actions", description = "Raw game actions (5.x)"),
         (name = "Streams", description = "SSE and WebSocket"),
@@ -100,21 +101,28 @@ async fn guard(
     req: Request,
     next: Next,
 ) -> Response {
+    let api = ctx.hub.settings().api;
+    let given = token(&headers, &req);
+    let token_ok = !api.token.is_empty() && given.as_deref() == Some(api.token.as_str());
     if addr.ip().is_loopback() {
+        // Any web page the user opens can reach 127.0.0.1 (CORS is permissive, WebSockets
+        // have no CORS, DNS rebinding changes the Host): changes, the WebSocket and the
+        // settings only for this computer's own pages and programs, or with the token.
+        if sensitive(&req) && !local_browser(&headers) && !token_ok {
+            return Fail::new(
+                403,
+                "forbidden",
+                "changes from other web sites need the Bearer token",
+            )
+            .into_response();
+        }
         return next.run(req).await;
     }
-    let api = ctx.hub.settings().api;
-    let bearer = headers
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::to_string);
-    let query = req.uri().query().and_then(|q| {
-        q.split('&')
-            .find_map(|kv| kv.strip_prefix("token=").map(str::to_string))
-    });
-    let given = bearer.or(query);
-    if api.allow_lan && !api.token.is_empty() && given.as_deref() == Some(api.token.as_str()) {
+    // The static pages hold no data; their scripts pass `?token=` on to the API.
+    if is_page(req.uri().path()) {
+        return next.run(req).await;
+    }
+    if api.allow_lan && token_ok {
         return next.run(req).await;
     }
     Fail::new(
@@ -123,6 +131,57 @@ async fn guard(
         "a Bearer token is required from other computers",
     )
     .into_response()
+}
+
+/// `Authorization: Bearer <token>` or `?token=`.
+fn token(headers: &HeaderMap, req: &Request) -> Option<String> {
+    let bearer = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::to_string);
+    // Decoded, so a token with reserved characters works when the page URL-encodes it.
+    let query =
+        axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(req.uri())
+            .ok()
+            .and_then(|q| q.0.get("token").cloned());
+    bearer.or(query)
+}
+
+/// Requests that change something or reveal the settings (and the token).
+fn sensitive(req: &Request) -> bool {
+    let path = req.uri().path();
+    !matches!(
+        *req.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    ) || path.ends_with("/ws")
+        || path.ends_with("/system/config")
+}
+
+fn loopback_host(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(h, _)| h),
+    };
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1"
+}
+
+/// No browser origin, or this computer's own pages, reached by a loopback name.
+fn local_browser(headers: &HeaderMap) -> bool {
+    let header = |k: &str| headers.get(k).and_then(|v| v.to_str().ok());
+    let origin_ok = header("origin").is_none_or(|o| {
+        o.strip_prefix("http://")
+            .or_else(|| o.strip_prefix("https://"))
+            .is_some_and(loopback_host)
+    });
+    let host_ok = header("host").is_none_or(loopback_host);
+    origin_ok && host_ok
+}
+
+fn is_page(path: &str) -> bool {
+    matches!(path, "/" | "/docs" | "/docs/" | "/openapi.json")
+        || path.starts_with("/assets/")
+        || path.starts_with("/swagger-ui")
 }
 
 /// Serves for the life of the app; restarts when the API settings change.
@@ -199,5 +258,28 @@ mod tests {
             assert!(paths.contains_key(p), "missing {p}");
         }
         assert!(json["components"]["schemas"].as_object().unwrap().len() > 20);
+    }
+
+    #[test]
+    fn browser_origins() {
+        let h = |pairs: &[(&'static str, &'static str)]| {
+            let mut m = HeaderMap::new();
+            for (k, v) in pairs {
+                m.insert(*k, v.parse().unwrap());
+            }
+            m
+        };
+        assert!(local_browser(&h(&[])));
+        assert!(local_browser(&h(&[
+            ("host", "127.0.0.1:8740"),
+            ("origin", "http://127.0.0.1:8740")
+        ])));
+        assert!(local_browser(&h(&[("host", "localhost:8740")])));
+        assert!(local_browser(&h(&[("host", "[::1]:8740")])));
+        assert!(!local_browser(&h(&[
+            ("host", "127.0.0.1:8740"),
+            ("origin", "https://evil.example")
+        ])));
+        assert!(!local_browser(&h(&[("host", "evil.example:8740")])));
     }
 }

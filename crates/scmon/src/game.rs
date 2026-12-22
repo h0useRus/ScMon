@@ -1,11 +1,19 @@
 //! The link to the game's local gRPC telemetry service: the frame stream with reconnects,
-//! the capability probe (4.10 answers UNIMPLEMENTED to the action RPCs), and actions (5.x).
+//! the capability probe (whether the game takes actions), and actions.
+//!
+//! 5.0+ wants the player's passphrase on every call (`authorization: Bearer <passphrase>`,
+//! official SDK docs): a wrong one answers UNAUTHENTICATED, a burst of wrong ones
+//! RESOURCE_EXHAUSTED for up to a second. A refused passphrase is not tried again until it
+//! changes, so ScMon never feeds the game's throttle.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use scmon_model::{ActionOutcome, ActionStatus, EventKind, EventSource, GameAction};
 use tonic::Code;
+use tonic::metadata::{Ascii, MetadataValue};
+use tonic::service::Interceptor;
+use tonic::service::interceptor::InterceptedService;
 use tonic::transport::{Channel, Endpoint};
 
 use crate::error::Fail;
@@ -13,15 +21,106 @@ use crate::hub::Hub;
 use crate::pb;
 use crate::pb::game_telemetry_service_client::GameTelemetryServiceClient;
 
-pub type Client = GameTelemetryServiceClient<Channel>;
+pub type Client = GameTelemetryServiceClient<InterceptedService<Channel, Bearer>>;
 
 /// An open stream that stays silent this long is reopened (it may have been opened before
 /// the character spawned).
 const SILENCE: Duration = Duration::from_secs(10);
 /// The action catalog is asked again after this long.
 const CATALOG_TTL: Duration = Duration::from_secs(60);
-/// At most one action per this interval.
+/// At most one action per this interval (the game refuses the same action within 200 ms).
 const ACTION_GAP: Duration = Duration::from_millis(100);
+/// The longest hold the game takes (it clamps `hold_ms` to 10 s).
+const HOLD_MAX_MS: u32 = 10_000;
+/// The game throttles every call for up to a second after a burst of wrong passphrases.
+const THROTTLE: Duration = Duration::from_millis(1100);
+/// A refused passphrase is tried again after this long (the game may have been restarted
+/// or given that passphrase in its console); one call this rarely never trips the throttle.
+const REFUSED_RETRY: Duration = Duration::from_secs(30);
+/// How often an open stream checks whether the passphrase changed.
+const PASS_CHECK: Duration = Duration::from_secs(1);
+/// The longest passphrase the game takes, in bytes.
+pub const PASSPHRASE_MAX: usize = 128;
+
+/// Checks a passphrase as the game takes it: trimmed, printable ASCII, at most 128 bytes.
+/// `Ok(None)`: empty, no passphrase.
+pub fn parse_passphrase(text: &str) -> Result<Option<String>, &'static str> {
+    let p = text.trim();
+    if p.is_empty() {
+        return Ok(None);
+    }
+    if !p.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return Err("the passphrase may hold only printable ASCII characters");
+    }
+    if p.len() > PASSPHRASE_MAX {
+        return Err("the passphrase is longer than 128 characters");
+    }
+    Ok(Some(p.to_string()))
+}
+
+/// The passphrase to send: the one in ScMon's settings, else the one in the running channel's
+/// user.cfg.
+fn passphrase(hub: &Hub) -> Result<Option<String>, &'static str> {
+    if let Some(p) = parse_passphrase(&hub.settings().game.passphrase)? {
+        return Ok(Some(p));
+    }
+    let from_cfg = channel_dir(hub).and_then(|d| crate::detect::user_cfg_passphrase(&d));
+    parse_passphrase(from_cfg.as_deref().unwrap_or_default())
+}
+
+fn channel_dir(hub: &Hub) -> Option<std::path::PathBuf> {
+    let exe = hub.client().exe_path?;
+    crate::detect::channel_of(std::path::Path::new(&exe)).map(|(_, d)| d)
+}
+
+/// Adds `authorization: Bearer <passphrase>` to every call; sends nothing without one.
+/// `Debug` never shows the passphrase.
+#[derive(Clone, Default)]
+pub struct Bearer(Option<MetadataValue<Ascii>>);
+
+impl Bearer {
+    pub fn new(passphrase: Option<&str>) -> Self {
+        Self(passphrase.and_then(|p| {
+            let mut v: MetadataValue<Ascii> = format!("Bearer {p}").parse().ok()?;
+            v.set_sensitive(true);
+            Some(v)
+        }))
+    }
+}
+
+impl std::fmt::Debug for Bearer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Bearer(..)"
+        } else {
+            "Bearer(none)"
+        })
+    }
+}
+
+impl Interceptor for Bearer {
+    fn call(&mut self, mut req: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
+        if let Some(v) = &self.0 {
+            req.metadata_mut().insert("authorization", v.clone());
+        }
+        Ok(req)
+    }
+}
+
+/// How a stream attempt ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// Frames came, then the stream ended or broke.
+    Streamed,
+    /// No frames (no service, refused, silent).
+    Nothing,
+    /// The game refused the passphrase.
+    Rejected,
+    /// The game throttles after wrong passphrases: wait before the next call.
+    Throttled,
+    /// The passphrase changed while streaming: reconnect with the new one.
+    NewPassphrase,
+}
 
 /// The connected client (for actions) and the action rate gate.
 pub struct GameLink {
@@ -44,21 +143,30 @@ impl Default for GameLink {
     }
 }
 
-async fn connect(port: u16) -> Result<Client, tonic::transport::Error> {
+async fn connect(port: u16, passphrase: Option<&str>) -> Result<Client, tonic::transport::Error> {
     let channel = Endpoint::from_shared(format!("http://127.0.0.1:{port}"))?
         .connect_timeout(Duration::from_secs(2))
         .tcp_nodelay(true)
         .connect()
         .await?;
-    Ok(GameTelemetryServiceClient::new(channel).max_decoding_message_size(4 * 1024 * 1024))
+    Ok(
+        GameTelemetryServiceClient::with_interceptor(channel, Bearer::new(passphrase))
+            .max_decoding_message_size(4 * 1024 * 1024),
+    )
 }
 
-/// Ports to try: the one from Game.log first, then the configured ones.
+/// Ports to try: the one from Game.log first, then `grpc.client.server.port` from user.cfg,
+/// then the configured ones.
 fn ports(hub: &Hub) -> Vec<u16> {
     let s = hub.settings();
     let mut out = Vec::new();
     if s.game.port_from_log
         && let Some(p) = hub.client().grpc_port
+    {
+        out.push(p);
+    }
+    if let Some(p) = channel_dir(hub).and_then(|d| crate::detect::user_cfg_port(&d))
+        && !out.contains(&p)
     {
         out.push(p);
     }
@@ -78,14 +186,19 @@ fn game_present(hub: &Hub) -> bool {
 pub async fn run(hub: Arc<Hub>, link: Arc<GameLink>) {
     let mut backoff = Duration::from_secs(1);
     let mut was_present = false;
+    // The passphrase the game refused, and when: not sent again until it changes (or
+    // REFUSED_RETRY later).
+    let mut refused: Option<(Option<String>, Instant)> = None;
     loop {
         if !game_present(&hub) {
             if was_present {
                 log::info!("game closed");
                 *link.client.lock().await = None;
+                refused = None;
                 hub.update_link(|l| {
                     l.connected = false;
                     l.error = None;
+                    l.auth_rejected = false;
                 });
                 hub.clear_snapshot();
                 hub.update_client(|c| c.capabilities = Default::default());
@@ -95,33 +208,84 @@ pub async fn run(hub: Arc<Hub>, link: Arc<GameLink>) {
             continue;
         }
         was_present = true;
+        let pass = match passphrase(&hub) {
+            Ok(p) => p,
+            Err(e) => {
+                hub.update_link(|l| l.error = Some(e.to_string()));
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        if let Some((p, at)) = &refused {
+            if *p == pass && at.elapsed() < REFUSED_RETRY {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            if *p != pass {
+                log::info!("telemetry passphrase changed, trying again");
+                hub.update_link(|l| {
+                    l.auth_rejected = false;
+                    l.error = None;
+                });
+            }
+            refused = None;
+        }
         let mut streamed = false;
         for port in ports(&hub) {
-            let Ok(client) = connect(port).await else {
+            let Ok(client) = connect(port, pass.as_deref()).await else {
                 continue;
             };
             log::debug!("connected to 127.0.0.1:{port}");
-            if stream(&hub, &link, client, port).await {
-                streamed = true;
-                backoff = Duration::from_secs(1);
-                break;
+            match stream(&hub, &link, client, port, &pass).await {
+                Ended::Streamed | Ended::NewPassphrase => {
+                    streamed = true;
+                    backoff = Duration::from_secs(1);
+                    break;
+                }
+                Ended::Rejected => {
+                    refused = Some((pass.clone(), Instant::now()));
+                    break;
+                }
+                Ended::Throttled => {
+                    tokio::time::sleep(THROTTLE).await;
+                    break;
+                }
+                Ended::Nothing => {}
             }
         }
         if !streamed {
             hub.update_link(|l| l.connected = false);
+        }
+        if refused.is_some() {
+            continue;
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(5));
     }
 }
 
-/// Reads frames until the stream ends; `true` when frames came.
-async fn stream(hub: &Arc<Hub>, link: &Arc<GameLink>, mut client: Client, port: u16) -> bool {
+/// What a refused call means for the stream loop.
+fn ended_by(status: &tonic::Status) -> Ended {
+    match status.code() {
+        Code::Unauthenticated => Ended::Rejected,
+        Code::ResourceExhausted => Ended::Throttled,
+        _ => Ended::Nothing,
+    }
+}
+
+/// Reads frames until the stream ends.
+async fn stream(
+    hub: &Arc<Hub>,
+    link: &Arc<GameLink>,
+    mut client: Client,
+    port: u16,
+    pass: &Option<String>,
+) -> Ended {
     let response = match client.telemetry_stream(pb::TelemetryStreamRequest {}).await {
         Ok(r) => r,
         Err(status) => {
             fail(hub, port, &status);
-            return false;
+            return ended_by(&status);
         }
     };
     let mut frames = response.into_inner();
@@ -129,6 +293,7 @@ async fn stream(hub: &Arc<Hub>, link: &Arc<GameLink>, mut client: Client, port: 
     hub.update_link(|l| {
         l.connected = true;
         l.error = None;
+        l.auth_rejected = false;
     });
     hub.update_client(|c| {
         c.grpc_port = Some(port);
@@ -139,6 +304,9 @@ async fn stream(hub: &Arc<Hub>, link: &Arc<GameLink>, mut client: Client, port: 
     tokio::spawn(probe(hub.clone(), client));
 
     let mut got = false;
+    let mut ended = Ended::Nothing;
+    let mut pass_checked = Instant::now();
+    let mut pass_differs = false;
     loop {
         let next = tokio::time::timeout(SILENCE, frames.message()).await;
         match next {
@@ -151,7 +319,10 @@ async fn stream(hub: &Arc<Hub>, link: &Arc<GameLink>, mut client: Client, port: 
                 break;
             }
             Ok(Err(status)) => {
+                // Regenerating the passphrase in the game closes open streams with
+                // UNAUTHENTICATED.
                 fail(hub, port, &status);
+                ended = ended_by(&status);
                 break;
             }
             Err(_) => {
@@ -162,13 +333,31 @@ async fn stream(hub: &Arc<Hub>, link: &Arc<GameLink>, mut client: Client, port: 
         if !game_present(hub) {
             break;
         }
+        // At most once a second (it may read user.cfg), and only a change seen twice in a row
+        // counts: a user.cfg the game is writing just then does not drop the stream.
+        if got && pass_checked.elapsed() >= PASS_CHECK {
+            pass_checked = Instant::now();
+            if passphrase(hub).ok().as_ref() != Some(pass) {
+                if pass_differs {
+                    log::info!("telemetry passphrase changed, reconnecting");
+                    ended = Ended::NewPassphrase;
+                    break;
+                }
+                pass_differs = true;
+            } else {
+                pass_differs = false;
+            }
+        }
     }
     *link.client.lock().await = None;
     hub.update_link(|l| l.connected = false);
     if got {
         hub.emit(EventKind::TelemetryLost, EventSource::Derived, None);
     }
-    got
+    match ended {
+        Ended::Nothing if got => Ended::Streamed,
+        e => e,
+    }
 }
 
 /// Logs a gRPC error; protocol errors (not plain disconnects) turn the status red.
@@ -194,6 +383,15 @@ fn fail(hub: &Hub, port: u16, status: &tonic::Status) {
         return;
     }
     let message = match status.code() {
+        Code::Unauthenticated => {
+            hub.update_link(|l| l.auth_rejected = true);
+            "the game refused the telemetry passphrase: copy it from Options > Comms, FOIP, VR & \
+             Head Tracking > Game Telemetry Passphrase into ScMon's Game settings"
+                .to_string()
+        }
+        Code::ResourceExhausted => {
+            "the game throttles calls after wrong passphrases; retrying in a second".to_string()
+        }
         Code::Unimplemented => {
             "the game's gRPC service does not offer TelemetryStream (different protocol?)"
                 .to_string()
@@ -211,26 +409,36 @@ fn fail(hub: &Hub, port: u16, status: &tonic::Status) {
 }
 
 /// Finds out whether this build takes actions and caches the catalog.
+/// A failed probe (timeout while the game loads...) is retried a few times; if it never
+/// answers, the capability stays unknown (not writable) until a later catalog request or a
+/// reconnect gets an answer.
 async fn probe(hub: Arc<Hub>, mut client: Client) {
-    let mut req = tonic::Request::new(pb::ListTriggerableActionsRequest {});
-    req.set_timeout(Duration::from_secs(3));
-    let actions = match client.list_triggerable_actions(req).await {
-        Ok(r) => Some(r.into_inner().actions),
-        Err(s) if s.code() == Code::Unimplemented => {
-            log::info!("game client is read-only (actions unimplemented)");
-            hub.update_client(|c| c.capabilities.actions = Some(false));
-            return;
-        }
-        Err(s) => {
-            log::info!("action probe failed: {s}");
-            None
-        }
-    };
-    if let Some(list) = actions {
-        log::info!("game client takes actions ({} listed)", list.len());
-        hub.update_client(|c| c.capabilities.actions = Some(true));
-        if !list.is_empty() {
-            store_catalog(&hub, list);
+    const ATTEMPTS: u32 = 6;
+    for attempt in 1..=ATTEMPTS {
+        let mut req = tonic::Request::new(pb::ListTriggerableActionsRequest {});
+        req.set_timeout(Duration::from_secs(3));
+        match client.list_triggerable_actions(req).await {
+            Ok(r) => {
+                let list = r.into_inner().actions;
+                log::info!("game client takes actions ({} listed)", list.len());
+                hub.update_client(|c| c.capabilities.actions = Some(true));
+                if !list.is_empty() {
+                    store_catalog(&hub, list);
+                }
+                return;
+            }
+            Err(s) if s.code() == Code::Unimplemented => {
+                log::info!("game client takes no actions (unimplemented)");
+                hub.update_client(|c| c.capabilities.actions = Some(false));
+                return;
+            }
+            Err(s) => {
+                log::info!("action probe failed ({attempt}/{ATTEMPTS}): {s}");
+                if !hub.link().connected || hub.client().capabilities.actions.is_some() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
         }
     }
 }
@@ -330,9 +538,9 @@ pub async fn trigger(
         return Err(Fail::bad_request("action names are [A-Za-z0-9_-]{1,128}"));
     }
     if let Some(h) = hold_ms
-        && !(1..=5000).contains(&h)
+        && !(1..=HOLD_MAX_MS).contains(&h)
     {
-        return Err(Fail::bad_request("hold_ms must be 1..5000"));
+        return Err(Fail::bad_request("hold_ms must be 1..10000"));
     }
     if DANGEROUS.contains(&name) && !confirm {
         return Err(Fail::new(
@@ -386,6 +594,36 @@ pub async fn trigger(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passphrases() {
+        assert_eq!(
+            parse_passphrase("  pilot-vanguard-missile\n"),
+            Ok(Some("pilot-vanguard-missile".into()))
+        );
+        assert_eq!(parse_passphrase(" \t "), Ok(None));
+        assert!(parse_passphrase("pilot-vänguard").is_err());
+        assert!(parse_passphrase(&"a".repeat(PASSPHRASE_MAX)).is_ok());
+        assert!(parse_passphrase(&"a".repeat(PASSPHRASE_MAX + 1)).is_err());
+    }
+
+    #[test]
+    fn bearer_header() {
+        let req = Bearer::new(Some("a b"))
+            .call(tonic::Request::new(()))
+            .unwrap();
+        assert_eq!(
+            req.metadata()
+                .get("authorization")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "Bearer a b"
+        );
+        assert!(!format!("{:?}", Bearer::new(Some("secret"))).contains("secret"));
+        let req = Bearer::new(None).call(tonic::Request::new(())).unwrap();
+        assert!(req.metadata().get("authorization").is_none());
+    }
 
     #[test]
     fn action_names() {

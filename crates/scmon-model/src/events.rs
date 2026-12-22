@@ -20,6 +20,8 @@ pub enum EventKind {
     VehicleLeft,
     QuantumStarted,
     QuantumArrived,
+    /// Dropped out of quantum travel short of the destination (interdiction, obstruction).
+    QuantumInterrupted,
     ContractChanged,
     ObjectiveChanged,
     MasterModeChanged,

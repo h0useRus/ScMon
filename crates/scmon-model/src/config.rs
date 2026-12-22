@@ -52,6 +52,10 @@ pub struct GameSettings {
     pub ports: Vec<u16>,
     /// Treat the game as running even without its process (development with the mock).
     pub assume_running: bool,
+    /// The game's telemetry passphrase (5.0+: Options > Comms, FOIP, VR & Head Tracking >
+    /// Game Telemetry Passphrase), sent as `authorization: Bearer <passphrase>` on every call.
+    /// Empty: `server.game.telemetry.passphrase` from the channel's user.cfg, if set there.
+    pub passphrase: String,
 }
 
 impl Default for GameSettings {
@@ -61,6 +65,7 @@ impl Default for GameSettings {
             port_from_log: true,
             ports: vec![2942, 29420],
             assume_running: false,
+            passphrase: String::new(),
         }
     }
 }
@@ -221,6 +226,30 @@ pub struct GeneralSettings {
     pub log_level: LogLevel,
     /// UI language code (`ru`, `en`); empty: the system's.
     pub language: String,
+    /// The settings window's page names beside the icons of its left rail.
+    pub nav_labels: bool,
+    /// The first start's passphrase question was answered (saved or put off).
+    pub passphrase_asked: bool,
+    /// Development options in the settings window (the game simulation switch). Not in the
+    /// window itself: set by hand in the settings file, written there only while on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub developer: bool,
+    /// Look for a new version on start and install it.
+    pub check_updates: bool,
+    /// Which builds update the apps.
+    pub update_channel: UpdateChannel,
+}
+
+/// The builds an update brings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateChannel {
+    /// Final releases only.
+    #[default]
+    Release,
+    /// Alpha builds (from `dev`) and final releases, whichever is newest.
+    Alpha,
 }
 
 impl Default for GeneralSettings {
@@ -229,6 +258,11 @@ impl Default for GeneralSettings {
             autostart: false,
             log_level: LogLevel::Important,
             language: String::new(),
+            nav_labels: true,
+            passphrase_asked: false,
+            developer: false,
+            check_updates: true,
+            update_channel: UpdateChannel::Release,
         }
     }
 }

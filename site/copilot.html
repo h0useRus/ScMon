@@ -7,7 +7,7 @@
 <meta name="description" content="ScCoPilot: a Star Citizen telemetry dashboard for a second screen, in the game's colors.">
 <meta property="og:title" content="ScCoPilot — ScMon">
 <meta property="og:description" content="ScCoPilot: a Star Citizen telemetry dashboard for a second screen, in the game's colors.">
-<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="styles.css">
@@ -25,19 +25,32 @@
 <main id="main" class="page">
 <h1>ScCoPilot</h1>
 <p class="lead">A dashboard in the game's colors for a second screen. It reads everything from ScMon and sends your clicks back (5.x).</p>
-<h2>Character</h2>
-<img src="img/copilot-character.png" alt="Character page" loading="lazy">
-<p>Conditions and effects (thirst, radiation, injuries…), a journal of game events (boarding, quantum jumps, objectives, deaths) you can clear, health, pulse, body temperature, a live biometrics figure, hydration, oxygen, nutrition, movement, gravity, atmosphere, pressure, outside temperature, intoxication, radiation, your post and your aUEC balance.</p>
-<h2>Ship</h2>
-<img src="img/copilot-ship.png" alt="Ship page" loading="lazy">
-<p>An MFD: power switches and subsystem status on the left, the ship from above and from the side with its shield faces in the middle (pages FLT, PWR, SHIP, WPN on the bottom buttons), annunciators on the right — caution and warning lamps, advisory lamps you can click to switch (gear, VTOL, decoupled, ESP, G-safe, lights), countermeasures — plus landing/docking requests from the game's own action list and hold-to-activate emergency exit and eject.</p>
-<div class="note info">On 4.10 everything is shown, nothing is clickable: the client is read-only. The tooltip says so.</div>
-<h2>Flight</h2>
-<img src="img/copilot-flight.png" alt="Flight page" loading="lazy">
-<p>Vehicle and hull, a heading tape, speed, altitude and radar altitude, vertical speed, G load, boost and fuel, gear and master mode, shields, the quantum drive with destination, ETA and distance.</p>
-<h2>Session</h2>
-<img src="img/copilot-session.png" alt="Session page" loading="lazy">
-<p>Player and CrimeStat, location hierarchy, jurisdiction and armistice, tracked contract with progress, shard, FPS, VRAM, ping and bandwidth, and ScMon's link.</p>
+<p>Three panels, each in the iPad's 4:3 so a tablet or a small second screen shows it whole: <b>MFD</b>, <b>TELEMETRY</b> and <b>INTERACTION</b> (the tabs in the top bar). Only what the game really reports is shown.</p>
+<h2>MFD</h2>
+<img src="img/copilot-mfd.png" alt="MFD panel in atmospheric flight" loading="lazy">
+<p>Two multi-function displays with the warning lamps between them (missile, hit, proximity, power, thrusters, shields, weapons, coolers, radar, quantum drive, fuel, boost) and the main actions below: flight ready, power, engines, shields, weapons, landing gear, request landing and request docking. Each MFD has its own page, turned with the arrows of the bar under it or a right click: NAVIGATION, STATUS or WEAPONS.</p>
+<div class="note info">With Game Telemetry Actions off in the game, everything is shown and nothing is clickable. The tooltip says so.</div>
+<h3>NAVIGATION</h3>
+<img src="img/copilot-flight.png" alt="Primary flight display" loading="lazy">
+<p>A primary flight display laid out like an airliner's. From the left a G gauge against the ship's limit, the speed tape with a trend arrow, the horizon, the altitude tape with the terrain and the vertical speed; the heading tape below, a mode strip on top (coupled, ESP, G-safe, speed limiter or cruise, landed) and the warnings in the middle (missile, terrain, pull up, too low). The game reports no pitch or roll, so the horizon shows your flight path angle. In gunnery the display turns into a sphere around the ship.</p>
+<img src="img/copilot-ground.png" alt="Drive display of a ground vehicle" loading="lazy">
+<p>In a ground vehicle, grav-lev bike or boat it becomes a drive display: speed in km/h, a compass rose, the grade of the slope and the elevation.</p>
+<h3>STATUS</h3>
+<p>The ship's name with its manufacturer under it, the ship from above in rings: the shield faces outside, then the armour (once the game sends it) and the hull; below, the shield and hull levels and the state of every subsystem. Top left, your CrimeStat in its shield and the armistice mark.</p>
+<h3>WEAPONS</h3>
+<img src="img/copilot-weapons.png" alt="WEAPONS page" loading="lazy">
+<p>The active preset, master mode and weapons power, every weapon (ready, not ready or off, and whether it is in the preset), decoy and noise counts, and the eight weapon settings (gimbal lock, staggered fire, lag pips, single pips, fading pips, precision lines, magnified UI, convergence) as switches.</p>
+<h3>On foot</h3>
+<img src="img/copilot-onfoot.png" alt="Biometrics and player pages" loading="lazy">
+<p>On foot or in EVA, NAVIGATION shows <b>BIOMETRICS</b>: a live body figure, health, pulse, hydration, nutrition, body temperature, oxygen, radiation and intoxication, with the outside temperature, gravity and pressure. STATUS shows <b>PLAYER</b>: your name, CrimeStat, wallet, location and tracked contract side by side, the journal of game events (boarding, quantum jumps, objectives) you can clear, and the session: shard, FPS, ping and server FPS.</p>
+<h2>TELEMETRY</h2>
+<img src="img/copilot-telemetry.png" alt="TELEMETRY panel" loading="lazy">
+<p>On top what does not change during a session: game, shard, mode, player, the telemetry link and ScMon. Below, two minutes of live charts like a task manager: FPS, frame time, ping, server FPS, inbound and outbound bandwidth, packet loss and VRAM. Pick one on the left to see it large, with its average, low and high.</p>
+<h2>INTERACTION</h2>
+<img src="img/copilot-interaction.png" alt="INTERACTION panel" loading="lazy">
+<p>The character's actions (mobiGlas, inventory, helmet, visor wipe, flashlight, starmap) and every emote, grouped as greetings, feelings and fun. A tile works when the game lists its action.</p>
+<h2>Your own layout</h2>
+<p>The pencil in the top bar opens the layout editor. Drag a block onto another to swap them, onto its edge to put it beside, onto a tab to move it to that screen, or into the tray to hide it; drag the gaps to resize columns and rows. Add columns and screens of your own, rename them (right click a tab), or reset the layout. The arrow button (or a tab's right click menu) opens a screen in its own window, for another monitor; close that window to bring the screen back. All of it is kept in the settings.</p>
 <h2>Settings</h2>
 <p>The gear button: ScMon's address (another PC works too, with a token), language, zoom, always on top, support the project. <b>LIVE / PTU / AUTO</b> in the top bar tells ScMon which client to follow. F11: full screen.</p>
 
@@ -46,6 +59,7 @@
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
     <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <a href="https://robertsspaceindustries.com" class="community"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>

@@ -12,6 +12,7 @@
   <a href="https://github.com/h0useRus/ScMon/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/h0useRus/ScMon?label=release"></a>
   <a href="https://github.com/h0useRus/ScMon/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/h0useRus/ScMon/ci.yml?branch=dev&label=CI"></a>
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-AppImage-FCC624">
   <img alt="OpenAPI 3.1" src="https://img.shields.io/badge/OpenAPI-3.1-4FA3E0">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://www.paypal.com/paypalme/h0userus"><img alt="Donate" src="https://img.shields.io/badge/donate-PayPal-00457C?logo=paypal&logoColor=white"></a>
@@ -27,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="site/img/copilot-character.png" width="860" alt="ScCoPilot, character page: vitals, biometrics, environment, journal">
+  <img src="site/img/copilot-mfd.png" width="860" alt="ScCoPilot, MFD panel in atmospheric flight: primary flight display with the horizon and a terrain warning, the warning lamps, the ship's shield faces, the main actions">
 </p>
 
 ---
@@ -58,26 +59,37 @@ lights, landing gear, power, IFCS assists, quantum drive.
   extra headers and a resource filter.
 - **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
   read them as an OSC device) or Bitfocus Companion, commands in from any OSC button.
-- **ScCoPilot dashboard**: Character (vitals, biometrics, conditions, journal), Flight (instruments, quantum),
-  Ship (an MFD with power, shield faces, annunciators, landing and emergency), Session (location, contract,
-  shard, network).
+- **ScCoPilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
+  - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
+    ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
+    arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
+    (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
+    journal) and WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches).
+  - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
+    loss and VRAM over the last two minutes.
+  - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
+
+  Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
 
 <p align="center">
-  <img src="site/img/copilot-ship.png" width="860" alt="ScCoPilot, ship page: power, MFD with shield faces, annunciators">
+  <img src="site/img/copilot-onfoot.png" width="860" alt="ScCoPilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">
 </p>
 
 ## Quick start
 
 1. Download `ScMon-<version>-setup.exe` (or the portable zip) from the
-   [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it.
-2. Switch telemetry on in the game:
-   - **4.10 LIVE**: set the user environment variable `GRPC_CLIENT_SERVER_ENABLED=true` and restart the RSI Launcher
-     (ScMon's **Status** page has a button for it).
-   - **5.x PTU**: add to `StarCitizen\PTU\user.cfg`:
-     ```ini
-     server.game.telemetry.enabled=1
-     server.game.telemetry.trigger.actions.enabled=1
-     ```
+   [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it. On Linux (the game in Wine,
+   Proton or Lutris) take `ScMon-<version>-x86_64.AppImage`, make it executable and start it. ScMon updates itself
+   (General page: final releases only, or alpha builds too).
+2. Switch telemetry on in the game (Star Citizen 5.0 or later): **Options > Comms, FOIP, VR & Head Tracking**, set
+   **Game Telemetry** (and **Game Telemetry Actions** for commands) to **Yes**, click **Game Telemetry Passphrase** to
+   copy the passphrase and paste it into ScMon's **Game** page. Or in `StarCitizen\<channel>\user.cfg` (ScMon reads
+   the passphrase from there too):
+   ```ini
+   server.game.telemetry.enabled=1
+   server.game.telemetry.trigger.actions.enabled=1
+   server.game.telemetry.passphrase=your-own-words
+   ```
 3. Start the game and spawn your character: the tray icon turns green.
 4. Open `http://127.0.0.1:8740/docs`, or start **ScCoPilot**.
 
@@ -88,8 +100,8 @@ curl -N "http://127.0.0.1:8740/api/v1/vehicle/flight/stream?rate_hz=5&changes_on
 curl -X PUT http://127.0.0.1:8740/api/v1/vehicle/lights -H "Content-Type: application/json" -d '{"on": true}'
 ```
 
-> **Status:** early. The game's telemetry service is itself new and changes between builds: 4.10 LIVE is
-> read-only, and some 5.0 PTU builds did not start the service at all. Bugs and ideas are welcome in
+> **Status:** early. The game's telemetry service is itself new and changes between builds: RSI gives no
+> backward compatibility guarantee between game releases. Bugs and ideas are welcome in
 > [issues](https://github.com/h0useRus/ScMon/issues).
 
 ## Building from source
@@ -97,7 +109,7 @@ curl -X PUT http://127.0.0.1:8740/api/v1/vehicle/lights -H "Content-Type: applic
 Rust is pinned in [`rust-toolchain.toml`](rust-toolchain.toml). No game needed: `scmon-mock` plays a fake one.
 
 ```sh
-cargo run --bin scmon-mock -- --mode v5        # fake game (live410: read-only like 4.10)
+cargo run --bin scmon-mock                     # fake game (--passphrase WORDS like the real one)
 cargo run --bin ScMon                          # with [game] assume_running = true in settings.toml
 cargo run --bin ScCoPilot
 cargo test --workspace
@@ -107,13 +119,17 @@ Translations are [Fluent](https://projectfluent.org/) files in [`lang/`](lang).
 
 ## Credits
 
-The telemetry protocol is described by the community projects
-[verse-data-gateway](https://github.com/zolij/verse-data-gateway) and
+The telemetry protocol is documented in RSI's
+[Star Citizen SDK](https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/telemetry/); it was first described by
+the community projects [verse-data-gateway](https://github.com/zolij/verse-data-gateway) and
 [sc-telemetry-deck](https://github.com/Sokren/sc-telemetry-deck). The UI is built on
 [gobloon-common-ui](https://github.com/h0useRus/gobloon-common-ui) and [egui](https://github.com/emilk/egui).
 
+<a href="https://robertsspaceindustries.com"><img src="site/img/made-by-the-community.png" width="96" alt="Made by the Community"></a>
+
 ScMon is a fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen® is
-a registered trademark of Cloud Imperium Rights LLC.
+a registered trademark of Cloud Imperium Rights LLC. The "Made by the Community" logo is CIG's, from the
+[RSI fan kit](https://robertsspaceindustries.com/fankit).
 
 ## Support
 

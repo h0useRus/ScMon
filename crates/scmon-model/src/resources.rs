@@ -34,6 +34,7 @@ pub const RESOURCES: &[&str] = &[
     "vehicle/countermeasures",
     "vehicle/turret",
     "vehicle/haptics",
+    "navigation/heading-marker",
 ];
 
 /// Whether `name` is a resource ([`RESOURCES`]).

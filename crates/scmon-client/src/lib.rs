@@ -210,7 +210,12 @@ impl Live {
                     self.values.insert(u.resource, u.value);
                 }
                 Msg::Event(e) => {
-                    if self.events.iter().any(|x| x.seq == e.seq) {
+                    // Sent again on reconnect; seq starts over when ScMon restarts.
+                    if self
+                        .events
+                        .iter()
+                        .any(|x| x.seq == e.seq && x.at_unix_ms == e.at_unix_ms)
+                    {
                         continue;
                     }
                     if self.events.len() == EVENTS {

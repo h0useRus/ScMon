@@ -1,6 +1,7 @@
 //! Finds the running game: `StarCitizen.exe`, its channel (the install folder: LIVE, PTU,
 //! EPTU, TECH-PREVIEW...), and from `<channel>\Game.log` its version, build and the gRPC
-//! port of the telemetry service.
+//! port of the telemetry service. On Linux the game runs in Wine or Proton: its Windows path
+//! is mapped into the Wine prefix ([`wine_path`]).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -13,6 +14,59 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use crate::hub::Hub;
 
 const EXE: &str = "StarCitizen.exe";
+
+/// The game's program file. Windows: the process's exe. Linux: the process is Wine's loader,
+/// so the Windows path of its command line, mapped into its prefix (`WINEPREFIX` in its
+/// environment, else `~/.wine`); a bare name is taken from its working folder.
+fn game_exe(p: &sysinfo::Process) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let first = p.cmd().first()?.to_string_lossy().into_owned();
+        let prefix = p
+            .environ()
+            .iter()
+            .filter_map(|v| v.to_str()?.strip_prefix("WINEPREFIX="))
+            .find(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".wine")))?;
+        match wine_path(&first, &prefix) {
+            Some(path) => Some(path),
+            None => Some(p.cwd()?.join(EXE)),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Some(p.exe()?.to_path_buf())
+    }
+}
+
+/// A Windows path in Wine prefix `prefix` as a path of this system: `C:\a\b` is
+/// `<prefix>/dosdevices/c:/a/b` (Wine's link for each drive; without it `drive_c`, and `Z:` is
+/// `/`). A Unix path stays as it is; `None` for anything else (a bare name).
+#[cfg(target_os = "linux")]
+pub fn wine_path(path: &str, prefix: &Path) -> Option<PathBuf> {
+    if path.starts_with('/') {
+        return Some(PathBuf::from(path));
+    }
+    let mut chars = path.chars();
+    let drive = chars.next()?.to_ascii_lowercase();
+    if !drive.is_ascii_alphabetic() || chars.next()? != ':' {
+        return None;
+    }
+    let rest = chars.as_str();
+    let dos = prefix.join("dosdevices").join(format!("{drive}:"));
+    let mut out = if dos.exists() {
+        dos
+    } else if drive == 'c' {
+        prefix.join("drive_c")
+    } else if drive == 'z' {
+        PathBuf::from("/")
+    } else {
+        return None;
+    };
+    out.extend(rest.split(['\\', '/']).filter(|p| !p.is_empty()));
+    Some(out)
+}
 
 /// What Game.log told so far.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -36,7 +90,9 @@ impl LogInfo {
         static BRANCH: OnceLock<Regex> = OnceLock::new();
         static BUILD: OnceLock<Regex> = OnceLock::new();
         let port = re(
-            r"(?:server is running|listening) on 127\.0\.0\.1:(\d{2,5})",
+            // 5.0: "[sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2942 [Insecure]"
+            // (0.0.0.0 with grpc.client.server.external=1); older wording kept as well.
+            r"(?:(?:server is running|listening) on\s*|GameTelemetryService\]:\s*)(?:127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})",
             &PORT,
         );
         let enabled = re(r"server\.game\.telemetry\.enabled\s*=\s*(\w+)", &ENABLED);
@@ -85,16 +141,45 @@ pub fn channel_of(exe: &Path) -> Option<(String, PathBuf)> {
     Some((name, root.to_path_buf()))
 }
 
+/// The value of console variable `key` in user.cfg text (`name = value`, the last one wins;
+/// `;` and `--` start comments).
+pub fn cfg_value(text: &str, key: &str) -> Option<String> {
+    text.lines().rev().find_map(|l| {
+        let l = l.trim();
+        if l.starts_with(';') || l.starts_with("--") {
+            return None;
+        }
+        let (name, value) = l.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case(key)
+            .then(|| value.trim().to_string())
+    })
+}
+
+/// The value of console variable `key` in the channel's user.cfg.
+pub fn user_cfg_value(channel_dir: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(channel_dir.join("user.cfg")).ok()?;
+    cfg_value(&text, key)
+}
+
 /// `server.game.telemetry.enabled=1` is in the channel's user.cfg.
 pub fn user_cfg_enabled(channel_dir: &Path) -> bool {
-    std::fs::read_to_string(channel_dir.join("user.cfg")).is_ok_and(|t| {
-        t.lines().any(|l| {
-            let l = l.trim().replace(' ', "");
-            !l.starts_with(';')
-                && (l.eq_ignore_ascii_case("server.game.telemetry.enabled=1")
-                    || l.eq_ignore_ascii_case("server.game.telemetry.enabled=true"))
-        })
-    })
+    user_cfg_value(channel_dir, "server.game.telemetry.enabled")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+/// The passphrase set in the channel's user.cfg (`server.game.telemetry.passphrase`); none when
+/// the game generated it (it is then only in the player's profile and the game's options).
+pub fn user_cfg_passphrase(channel_dir: &Path) -> Option<String> {
+    user_cfg_value(channel_dir, "server.game.telemetry.passphrase").filter(|p| !p.is_empty())
+}
+
+/// The service port set in the channel's user.cfg (`grpc.client.server.port`, 1024..65535).
+pub fn user_cfg_port(channel_dir: &Path) -> Option<u16> {
+    user_cfg_value(channel_dir, "grpc.client.server.port")?
+        .parse()
+        .ok()
+        .filter(|p| *p >= 1024)
 }
 
 /// Adds the 5.x telemetry and action switches to the channel's user.cfg.
@@ -106,10 +191,31 @@ pub fn enable_user_cfg(channel_dir: &Path) -> Result<(), String> {
         "server.game.telemetry.trigger.actions.enabled=1",
     ] {
         let key = line.split('=').next().unwrap_or(line);
-        if !text
-            .lines()
-            .any(|l| l.trim().replace(' ', "").starts_with(&format!("{key}=")))
-        {
+        let is_key = |l: &str| {
+            l.trim()
+                .replace(' ', "")
+                .to_ascii_lowercase()
+                .starts_with(&format!("{key}="))
+        };
+        if text.lines().any(is_key) {
+            // Present with another value (`=0`): set it, or "enable" would change nothing.
+            let ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
+            let trailing = text.ends_with('\n');
+            let mut out: Vec<String> = text
+                .lines()
+                .map(|l| {
+                    if is_key(l) {
+                        line.to_string()
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect();
+            if trailing {
+                out.push(String::new());
+            }
+            text = out.join(ending);
+        } else {
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push_str("\r\n");
             }
@@ -120,34 +226,36 @@ pub fn enable_user_cfg(channel_dir: &Path) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Major version 5 or later (or not LIVE when the version is unknown).
-fn is_v5(channel: Option<&str>, version: Option<&str>) -> bool {
-    match version.and_then(|v| v.split('.').next()?.parse::<u32>().ok()) {
-        Some(major) => major >= 5,
-        None => channel.is_some_and(|c| c != "LIVE"),
-    }
-}
-
 /// Hint code for the UI when telemetry does not flow (see the API docs for `hint`).
 pub fn hint(
-    channel: Option<&str>,
     channel_dir: Option<&Path>,
     log: &LogInfo,
     connected: bool,
     actions: Option<bool>,
+    auth_rejected: bool,
 ) -> Option<String> {
-    let v5 = is_v5(channel, log.version.as_deref());
-    if connected {
-        return (v5 && actions == Some(false)).then(|| "enable_actions".into());
+    if auth_rejected {
+        return Some("enter_passphrase".into());
     }
-    if !v5 {
-        if !crate::platform::telemetry_env_set() {
-            return Some("set_env_var".into());
-        }
-    } else if log.telemetry_enabled != Some(true) && !channel_dir.is_some_and(user_cfg_enabled) {
+    if connected {
+        return (actions == Some(false)).then(|| "enable_actions".into());
+    }
+    if log.telemetry_enabled != Some(true) && !channel_dir.is_some_and(user_cfg_enabled) {
         return Some("enable_user_cfg".into());
     }
     Some("spawn_character".into())
+}
+
+/// What [`game_exe`] reads of each process.
+fn refresh_kind() -> ProcessRefreshKind {
+    let kind = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
+    if cfg!(target_os = "linux") {
+        kind.with_cmd(UpdateKind::OnlyIfNotSet)
+            .with_environ(UpdateKind::OnlyIfNotSet)
+            .with_cwd(UpdateKind::OnlyIfNotSet)
+    } else {
+        kind
+    }
 }
 
 /// Polls every 2 s for the life of the app.
@@ -156,16 +264,12 @@ pub async fn run(hub: Arc<Hub>) {
     let mut tail: Option<Tail> = None;
     let mut last_pid = None;
     loop {
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            true,
-            ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
-        );
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind());
         let choice = hub.settings().game.channel;
         let found = sys
             .processes_by_exact_name(EXE.as_ref())
             .filter_map(|p| {
-                let exe = p.exe()?.to_path_buf();
+                let exe = game_exe(p)?;
                 let ch = channel_of(&exe);
                 choice
                     .accepts(ch.as_ref().map(|c| c.0.as_str()))
@@ -187,11 +291,11 @@ pub async fn run(hub: Arc<Hub>) {
                     None => (None, None),
                 };
                 let hint = hint(
-                    channel.as_deref(),
                     dir.as_deref(),
                     &info,
                     link.connected,
                     actions,
+                    link.auth_rejected,
                 );
                 hub.update_client(|c| {
                     c.running = true;
@@ -285,19 +389,66 @@ impl Tail {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn maps_wine_paths_into_the_prefix() {
+        let prefix = std::env::temp_dir().join(format!("scmon-wine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prefix);
+        let exe =
+            r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Bin64\StarCitizen.exe";
+        // No dosdevices: C: is drive_c.
+        let path = wine_path(exe, &prefix).unwrap();
+        assert_eq!(
+            path,
+            prefix.join("drive_c/Program Files/Roberts Space Industries/StarCitizen/LIVE/Bin64/StarCitizen.exe")
+        );
+        let (channel, dir) = channel_of(&path).unwrap();
+        assert_eq!(channel, "LIVE");
+        assert!(dir.ends_with("StarCitizen/LIVE"));
+        // A drive Wine links in dosdevices (a game on another disk).
+        std::fs::create_dir_all(prefix.join("dosdevices/d:")).unwrap();
+        assert_eq!(
+            wine_path(r"d:\Games\StarCitizen\PTU\Bin64\StarCitizen.exe", &prefix).unwrap(),
+            prefix.join("dosdevices/d:/Games/StarCitizen/PTU/Bin64/StarCitizen.exe")
+        );
+        assert_eq!(
+            wine_path("Z:/home/u/sc/LIVE/Bin64/StarCitizen.exe", &prefix).unwrap(),
+            PathBuf::from("/home/u/sc/LIVE/Bin64/StarCitizen.exe")
+        );
+        assert_eq!(
+            wine_path("/home/u/sc/LIVE/Bin64/StarCitizen.exe", &prefix).unwrap(),
+            PathBuf::from("/home/u/sc/LIVE/Bin64/StarCitizen.exe")
+        );
+        assert_eq!(wine_path("StarCitizen.exe", &prefix), None);
+        assert_eq!(wine_path(r"Q:\x.exe", &prefix), None);
+        let _ = std::fs::remove_dir_all(&prefix);
+    }
+
     #[test]
     fn parses_game_log() {
         let mut info = LogInfo::default();
         info.feed(
             "<2026-11-26T10:00:00.000Z> Log started on Thu Nov 26\n\
-             <2026-11-26T10:00:00.001Z> FileVersion: 4.10.3.13220821\n\
+             <2026-11-26T10:00:00.001Z> FileVersion: 5.0.205.13468618\n\
              <2026-11-26T10:00:01.000Z> [User CFG ] server.game.telemetry.enabled=true\n\
              <2026-11-26T10:01:00.000Z> <GameTelemetry> Local services server is running on 127.0.0.1:2942\n",
         );
-        assert_eq!(info.version.as_deref(), Some("4.10.3"));
-        assert_eq!(info.build.as_deref(), Some("13220821"));
+        assert_eq!(info.version.as_deref(), Some("5.0.205"));
+        assert_eq!(info.build.as_deref(), Some("13468618"));
         assert_eq!(info.port, Some(2942));
         assert_eq!(info.telemetry_enabled, Some(true));
+    }
+
+    #[test]
+    fn port_from_live_5_0_log() {
+        let mut info = LogInfo::default();
+        info.feed(
+            "<2026-12-19T06:09:00.541Z> [Notice] <Register Service> Service 'sc.game.telemetry.v1.GameTelemetryService' registered [Team_OnlineTech][gRPC]\n\
+             <2026-12-19T06:09:00.541Z>    Endpoint '127.0.0.1:2943' Secured: False\n\
+             <2026-12-19T06:09:00.545Z>    [sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:2943 [Insecure]\n\
+             <2026-12-19T06:09:00.545Z>    127.0.0.1/8 Loopback\n",
+        );
+        assert_eq!(info.port, Some(2943));
     }
 
     #[test]
@@ -310,8 +461,11 @@ mod tests {
 
     #[test]
     fn channels() {
-        let exe = Path::new(r"C:\Games\RSI\StarCitizen\TECH-PREVIEW\Bin64\StarCitizen.exe");
-        let (name, dir) = channel_of(exe).unwrap();
+        // Built from parts: the same test on Windows and Linux (Wine's path mapped).
+        let exe: PathBuf = ["Games", "RSI", "StarCitizen", "TECH-PREVIEW", "Bin64", EXE]
+            .iter()
+            .collect();
+        let (name, dir) = channel_of(&exe).unwrap();
         assert_eq!(name, "TECH-PREVIEW");
         assert!(dir.ends_with("TECH-PREVIEW"));
     }
@@ -328,13 +482,50 @@ mod tests {
         assert!(user_cfg_enabled(&dir));
         assert_eq!(text.matches("telemetry.enabled").count(), 1);
         assert!(text.starts_with("r_displayinfo = 0\r\n"));
+        // An existing "off" is turned on, not left alone.
+        std::fs::write(
+            dir.join("user.cfg"),
+            "server.game.telemetry.enabled = 0\r\nr_displayinfo = 0\r\n",
+        )
+        .unwrap();
+        enable_user_cfg(&dir).unwrap();
+        assert!(user_cfg_enabled(&dir));
+        let text = std::fs::read_to_string(dir.join("user.cfg")).unwrap();
+        assert_eq!(text.matches("telemetry.enabled").count(), 1);
+        assert!(text.contains("r_displayinfo = 0\r\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn version_split() {
-        assert!(is_v5(Some("LIVE"), Some("5.0.202")));
-        assert!(!is_v5(Some("PTU"), Some("4.10.3")));
-        assert!(is_v5(Some("PTU"), None));
+    fn user_cfg_values() {
+        let text = "; server.game.telemetry.passphrase = commented\r\n\
+                    Server.Game.Telemetry.Passphrase =  pilot-vanguard \r\n\
+                    grpc.client.server.port=2950\r\n\
+                    server.game.telemetry.enabled = 1\r\n";
+        assert_eq!(
+            cfg_value(text, "server.game.telemetry.passphrase").as_deref(),
+            Some("pilot-vanguard")
+        );
+        assert_eq!(
+            cfg_value(text, "grpc.client.server.port").as_deref(),
+            Some("2950")
+        );
+        assert_eq!(
+            cfg_value(text, "server.game.telemetry.debug.displayinfo"),
+            None
+        );
+        assert_eq!(cfg_value("a = 1\na = 2", "a").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn passphrase_hint_first() {
+        let log = LogInfo {
+            version: Some("5.0.4".into()),
+            ..LogInfo::default()
+        };
+        let h = |connected, auth| hint(None, &log, connected, None, auth);
+        assert_eq!(h(false, true).as_deref(), Some("enter_passphrase"));
+        assert_eq!(h(true, false), None);
+        assert_eq!(h(false, false).as_deref(), Some("enable_user_cfg"));
     }
 }

@@ -1,15 +1,33 @@
 # ScMon
-Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that reads it (`ScCoPilot.exe`). Windows only.
+Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that reads it (`ScCoPilot.exe`).
+Windows and Linux (the game in Wine/Proton, ScMon native: one AppImage with both apps; `platform` modules,
+detect.rs maps the Wine path into the prefix). `tools\linux\check.ps1` runs clippy and tests for Linux in Podman.
 Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 
 ## How the game talks
-- The game itself serves gRPC (plaintext HTTP/2, no auth) on 127.0.0.1: package `sc.game.telemetry.v1`, service
+- The game itself serves gRPC (plaintext HTTP/2) on 127.0.0.1: package `sc.game.telemetry.v1`, service
   `GameTelemetryService` (`TelemetryStream`, `ListTriggerableActions`, `TriggerGameAction`). Schema in
-  `crates/scmon/proto` (reconstructed from community projects zolij/verse-data-gateway and Sokren/sc-telemetry-deck).
-- Port: from Game.log (`Local services server is running on 127.0.0.1:<port>`), else settings `game.ports` [2942, 29420].
-- 4.10 LIVE: read only, enabled by the user env var `GRPC_CLIENT_SERVER_ENABLED=true` (RSI Launcher restart); the
-  action RPCs answer UNIMPLEMENTED -> `capabilities.actions = false`. 5.x: `user.cfg` `server.game.telemetry.enabled=1`
-  and `server.game.telemetry.trigger.actions.enabled=1`.
+  `crates/scmon/proto`: our own, wire-identical to the official SDK 5.0.4 protos
+  (https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/, github.com/cig-oss/starcitizen-sdk). The SDK is
+  under the RSI Developer Terms: do not copy its files into this repo; compare and adapt our schema instead.
+- Passphrase (5.0+): every call sends `authorization: Bearer <passphrase>` (game.rs `Bearer` interceptor). From
+  settings `game.passphrase`, else `server.game.telemetry.passphrase` in the channel's user.cfg (a generated one is
+  only in the player's profile: the user copies it from Options > Comms, FOIP, VR & Head Tracking). UNAUTHENTICATED
+  = wrong/missing (and open streams close so when the player regenerates it): hint `enter_passphrase`, the same
+  passphrase is not sent again for 30 s. RESOURCE_EXHAUSTED = throttled up to 1 s after wrong ones. UNAVAILABLE =
+  the game has no passphrase yet. Printable ASCII, max 128, trimmed.
+- Port: from Game.log (5.0 LIVE: `[sc.game.telemetry.v1.GameTelemetryService]: 127.0.0.1:<port> [Insecure]`), then `grpc.client.server.port` in
+  user.cfg, then settings `game.ports` [2942, 29420]. Official default 2942; `grpc.client.server.external=1` opens it
+  to the LAN (unencrypted: passphrase and telemetry readable on the network).
+- Frames ~20 Hz (`server.game.telemetry.stream.interval.ms`, default 50). Actions: only what
+  `ListTriggerableActions` lists; the same action again within 200 ms or during its hold = RATE_LIMITED; `hold_ms`
+  clamped to 10 s; FILTERED = the game blocks it (menu, cutscene, incapacitated). RSI terms: actions only on a
+  deliberate player input, never fired automatically from telemetry.
+- Only 5.0+ is supported (4.10 support was removed). Switched on in Options > Comms, FOIP, VR & Head Tracking
+  (Game Telemetry, Game Telemetry Actions, Debug Info, Passphrase) or the same cvars in `user.cfg`:
+  `server.game.telemetry.enabled=1`, `server.game.telemetry.trigger.actions.enabled=1`,
+  `server.game.telemetry.passphrase`, `server.game.telemetry.debug.displayinfo`. Action RPCs answering UNIMPLEMENTED
+  -> `capabilities.actions = false` (hint `enable_actions`).
 - Frames are partial: sections merge one by one (hub.rs `Snapshot`), stale after 3 s; float max = no value.
 
 ## Layout
@@ -19,10 +37,40 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
-  forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own Win32 thread; app.rs settings window;
-  bin/mock.rs fake game (`scmon-mock --mode v5|live410`, `--sink PORT` prints forwarded data).
+  forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
+  app.rs settings window (rail with page names, first start asks for the passphrase, the simulation switch only with
+  `[general] developer = true`); usage.rs memory/CPU on the Status page and the working set trimmed in the tray (as JoystickGobloon);
+  update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
+  never settings.toml; AppImage replaced; `--wait-pid`);
+  bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS`,
+  `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
-- crates/sccopilot     the dashboard: app.rs shell, character/flight/ship/session.rs pages, widgets.rs painter widgets.
+- crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, TELEMETRY, INTERACTION; only blocks with
+  real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
+  app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops, saved in settings; blocks in a row
+  weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
+  viewports), widgets.rs painter widgets.
+  MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
+  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS) turned by the
+  arrows of the bar under it or a right click.
+  actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
+  pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
+  the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
+  playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
+  in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
+  wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
+  (shard, FPS, ping, server FPS).
+  shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (assets/ships, embedded by build.rs)
+  in rings, outside in: shield faces, armour (empty until the game sends it), hull.
+  weaponsview.rs the WEAPONS page: preset, master mode and weapons power switches, the weapons table (ready / not
+  ready / off, in the preset), decoy and noise counts, the 8 weapon settings as switches (explicit on/off catalog
+  actions; the fallback convergence has none and is only shown).
+  telemetry.rs the TELEMETRY panel: session-info (what does not change: game, shard, mode, player, link, ScMon) over
+  live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
+  interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
+  plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
+  StarDeck icons may not be reused).
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).
@@ -35,9 +83,12 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   never bumped by hand. Work on `dev`; `main` only gets release requests.
 - Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes. User-visible strings through i18n; log
   messages in English. OS code only in `platform` modules.
-- Only the palette of Star Citizen / the RSI launcher (sc-ui constants); no game assets (our own drawings).
+- Only the palette of Star Citizen / the RSI launcher (sc-ui constants); no game assets (our own drawings), except the
+  vehicle images (originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py) and the "Made
+  by the Community" logo in ScMon's About (assets/icon, a small copy in crates/scmon/assets): CIG fan kit terms, see
+  the READMEs.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` before a push.
 
 ## Try it without the game
-`cargo run --bin scmon-mock -- --mode v5`, then ScMon with `[game] assume_running = true` (portable: a settings.toml
+`cargo run --bin scmon-mock` (add `-- --passphrase WORDS` to test the passphrase), then ScMon with `[game] assume_running = true` (the switch for it shows only with `[general] developer = true`) (portable: a settings.toml
 next to the exe), then ScCoPilot. API at http://127.0.0.1:8740 (`/docs`).

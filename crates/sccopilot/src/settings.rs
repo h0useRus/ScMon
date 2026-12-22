@@ -1,4 +1,5 @@
-//! ScCoPilot's settings: `%APPDATA%\ScCoPilot\settings.toml` (or next to the exe).
+//! ScCoPilot's settings: `%APPDATA%\ScCoPilot\settings.toml` (Linux:
+//! `~/.config/ScCoPilot/settings.toml`), or next to the exe.
 
 use std::path::{Path, PathBuf};
 
@@ -14,11 +15,17 @@ pub struct Settings {
     /// UI language code; empty: the system's.
     pub language: String,
     pub always_on_top: bool,
+    /// Ground proximity warnings (TERRAIN, PULL UP) on the flight display.
+    pub terrain_warning: bool,
+    /// Sounds (the spoken warnings); off by default.
+    pub sound: bool,
     /// UI zoom (1.0 = 100 %).
     pub zoom: f32,
     pub window: Option<[f32; 4]>,
-    /// The last page shown.
+    /// The last screen shown (its id).
     pub page: String,
+    /// The screens and their blocks.
+    pub layout: crate::layout::Layout,
 }
 
 impl Default for Settings {
@@ -28,9 +35,12 @@ impl Default for Settings {
             token: String::new(),
             language: String::new(),
             always_on_top: false,
+            terrain_warning: true,
+            sound: false,
             zoom: 1.0,
             window: None,
-            page: "character".into(),
+            page: "mfds".into(),
+            layout: crate::layout::Layout::default(),
         }
     }
 }
@@ -44,7 +54,27 @@ fn dir() -> Option<PathBuf> {
     {
         return exe_dir;
     }
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("ScCoPilot"))
+    let root = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    root.map(|r| r.join("ScCoPilot"))
+}
+
+/// Folders searched for the warning clips (`pull_up.wav`, ...): the settings folder's and the exe's `sounds`.
+pub fn sound_dirs() -> Vec<PathBuf> {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    [dir(), exe]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("sounds"))
+        .collect()
 }
 
 fn path() -> Option<PathBuf> {

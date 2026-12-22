@@ -14,6 +14,67 @@ fn text(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// Drops the entity id the game appends: `DRAK_Corsair_932094968882` -> `DRAK_Corsair`.
+fn strip_id(raw: &str) -> &str {
+    match raw.rsplit_once('_') {
+        Some((head, id)) if id.len() >= 6 && id.bytes().all(|b| b.is_ascii_digit()) => head,
+        _ => raw,
+    }
+}
+
+/// Manufacturer codes that start the game's class names.
+const MAKERS: &[(&str, &str)] = &[
+    ("AEGS", "Aegis Dynamics"),
+    ("ANVL", "Anvil Aerospace"),
+    ("AOPOA", "Aopoa"),
+    ("ARGO", "Argo Astronautics"),
+    ("BANU", "Banu"),
+    ("CNOU", "Consolidated Outland"),
+    ("CRUS", "Crusader Industries"),
+    ("DRAK", "Drake Interplanetary"),
+    ("ESPR", "Esperia"),
+    ("GAMA", "Gatac Manufacture"),
+    ("GRIN", "Greycat Industrial"),
+    ("KRIG", "Kruger Intergalactic"),
+    ("MISC", "MISC"),
+    ("MRAI", "Mirai"),
+    ("ORIG", "Origin Jumpworks"),
+    ("RSI", "Roberts Space Industries"),
+    ("TMBL", "Tumbril Land Systems"),
+    ("VNCL", "Vanduul"),
+    ("XIAN", "Aopoa"),
+    ("XNAA", "Aopoa"),
+];
+
+/// A readable name and the manufacturer from a class name: `DRAK_Corsair` -> (`Corsair`,
+/// `Drake Interplanetary`); unknown prefixes stay in the name.
+fn split_class(class: &str) -> (String, Option<&'static str>) {
+    let class = strip_id(class);
+    let (maker, rest) = match class.split_once('_') {
+        Some((code, rest)) => match MAKERS.iter().find(|(c, _)| c.eq_ignore_ascii_case(code)) {
+            Some((_, name)) => (Some(*name), rest),
+            None => (None, class),
+        },
+        None => (None, class),
+    };
+    // AI and mission variants: `MISC_Freelancer_PU_AI_CRIM`.
+    let rest = rest.split_once("_PU_").map_or(rest, |(head, _)| head);
+    (rest.replace('_', " "), maker)
+}
+
+/// `DRAK_Corsair_Seat_Pilot_932094968980` -> `Pilot`.
+fn seat_name(raw: &str) -> Option<String> {
+    let raw = strip_id(raw);
+    if raw.is_empty() {
+        return None;
+    }
+    let short = match raw.find("_Seat_") {
+        Some(i) if i + 6 < raw.len() => &raw[i + 6..],
+        _ => raw,
+    };
+    Some(short.replace('_', " "))
+}
+
 fn gauge(g: &Option<pb::Gauge>) -> Option<m::Gauge> {
     g.as_ref().map(|g| m::Gauge::new(g.current, g.max))
 }
@@ -107,7 +168,7 @@ pub fn player(a: &pb::ActorFrame) -> Option<m::Player> {
             Ok(pb::ActorCrewRole::Crew) => m::CrewRole::Crew,
             _ => m::CrewRole::None,
         },
-        seat: text(&s.seat_name),
+        seat: seat_name(&s.seat_name),
         operator_mode: s.operator_mode.map(operator_mode),
         crime_stat: s.crime_stat,
     })
@@ -205,10 +266,26 @@ fn state(v: &pb::VehicleFrame) -> Option<&pb::VehicleState> {
 
 pub fn vehicle(v: &pb::VehicleFrame) -> Option<m::Vehicle> {
     let s = state(v)?;
+    // Without a class name, fall back on the entity name (`DRAK_Corsair_932094968882`).
+    let class = if s.class_name.is_empty() {
+        strip_id(&s.name)
+    } else {
+        &s.class_name
+    };
+    let (short, maker) = split_class(class);
+    let raw_name = strip_id(&s.name);
     Some(m::Vehicle {
-        name: s.name.clone(),
+        name: if raw_name.is_empty() || raw_name == class {
+            short
+        } else {
+            s.name.clone()
+        },
         class_name: s.class_name.clone(),
-        manufacturer: s.manufacturer.clone(),
+        manufacturer: if s.manufacturer.is_empty() {
+            maker.unwrap_or_default().to_string()
+        } else {
+            s.manufacturer.clone()
+        },
         kind: match pb::VehicleType::try_from(s.r#type) {
             Ok(pb::VehicleType::Spaceship) => m::VehicleKind::Spaceship,
             Ok(pb::VehicleType::Ground) => m::VehicleKind::Ground,
@@ -234,7 +311,8 @@ pub fn flight(v: &pb::VehicleFrame) -> Option<m::Flight> {
         vertical_speed_mps: i.vertical_speed_indicator,
         heading_deg: i.heading,
         g_load: i.g_meter.as_ref().map(|g| g.current),
-        g_load_max: i.g_meter.as_ref().map(|g| g.max),
+        // 0 while landed / unknown.
+        g_load_max: i.g_meter.as_ref().map(|g| g.max).filter(|m| *m > 0.0),
         atmospheric_density: i.atmospheric_density,
     })
 }
@@ -339,6 +417,8 @@ pub fn power(v: &pb::VehicleFrame) -> Option<m::Power> {
         sensors: p.sensors,
         shield_generators: p.shield_generators,
         shield_emitters: p.shield_emitters,
+        // Not in the telemetry schema (VehiclePowerState has only on/off per system).
+        pips: None,
     })
 }
 
@@ -537,6 +617,25 @@ pub fn action_status(v: i32) -> m::ActionStatus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn game_names() {
+        use super::*;
+        assert_eq!(strip_id("DRAK_Corsair_932094968882"), "DRAK_Corsair");
+        assert_eq!(strip_id("ANVL_F7C_Mk2"), "ANVL_F7C_Mk2");
+        assert_eq!(
+            split_class("DRAK_Corsair"),
+            ("Corsair".to_string(), Some("Drake Interplanetary"))
+        );
+        assert_eq!(split_class("ANVL_F7C_Mk2").0, "F7C Mk2");
+        assert_eq!(split_class("MISC_Freelancer_PU_AI_CRIM").0, "Freelancer");
+        assert_eq!(split_class("Mock Rover"), ("Mock Rover".to_string(), None));
+        assert_eq!(
+            seat_name("DRAK_Corsair_Seat_Pilot_932094968980").as_deref(),
+            Some("Pilot")
+        );
+        assert_eq!(seat_name(""), None);
+    }
+
     use super::*;
 
     #[test]

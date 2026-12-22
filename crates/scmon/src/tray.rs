@@ -1,8 +1,8 @@
 //! The notification area icon: the emblem on a circle colored by the link status (gray: game
 //! not running, blue: no telemetry, green: telemetry flows, red: error).
 //!
-//! It lives on its own thread with its own message loop, so it keeps updating while the
-//! settings window is hidden (eframe runs no frames then).
+//! It lives on its own thread with its own message loop (Win32, or GTK on Linux), so it keeps
+//! updating while the settings window is hidden (eframe runs no frames then).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -48,7 +48,8 @@ pub fn window_icon() -> eframe::egui::IconData {
     }
 }
 
-/// `--render-icons <dir>`: every status at every size, for checking by eye.
+/// `--render-icons <dir>`: every status at every size, for checking by eye, and the app icon
+/// (`ScMon-256.png`, the AppImage's).
 pub fn render_icons(dir: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut n = 0;
@@ -71,7 +72,17 @@ pub fn render_icons(dir: &Path) -> Result<usize, String> {
             n += 1;
         }
     }
-    Ok(n)
+    let app = window_icon();
+    let path = dir.join("ScMon-256.png");
+    image::save_buffer(
+        &path,
+        &app.rgba,
+        app.width,
+        app.height,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(n + 1)
 }
 
 /// Tray menu captions, translated by the window.
@@ -92,12 +103,14 @@ pub trait WindowControl: Send + Sync + 'static {
     fn show(&self);
 }
 
-#[cfg(windows)]
+/// Starts the tray icon on its own thread: a Win32 message loop on Windows, GTK's main loop on
+/// Linux (tray-icon over AppIndicator wants GTK on the thread that made it).
+#[cfg(any(windows, target_os = "linux"))]
 pub fn spawn(hub: Arc<Hub>, captions: Captions, window: impl WindowControl) {
     let spawned = std::thread::Builder::new()
         .name("scmon-tray".into())
         .spawn(move || {
-            if let Err(e) = windows_tray::run(hub, captions, window) {
+            if let Err(e) = live::run(hub, captions, window) {
                 log::error!("tray icon: {e}");
             }
         });
@@ -106,19 +119,15 @@ pub fn spawn(hub: Arc<Hub>, captions: Captions, window: impl WindowControl) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn spawn(_hub: Arc<Hub>, _captions: Captions, _window: impl WindowControl) {}
 
-#[cfg(windows)]
-mod windows_tray {
+#[cfg(any(windows, target_os = "linux"))]
+mod live {
     use super::*;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-    use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
-        TranslateMessage,
-    };
+    use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
     fn icon(
         cache: &mut HashMap<(LinkStatus, u32), tray_icon::Icon>,
@@ -137,83 +146,157 @@ mod windows_tray {
         format!("http://127.0.0.1:{}", hub.settings().api.port)
     }
 
-    pub fn run(hub: Arc<Hub>, c: Captions, window: impl WindowControl) -> Result<(), String> {
-        let mut cache = HashMap::new();
-        let settings = MenuItem::new(&c.settings, true, None);
-        let dashboard = MenuItem::new(&c.dashboard, true, None);
-        let docs = MenuItem::new(&c.docs, true, None);
-        let copilot = MenuItem::new(&c.copilot, copilot_exe().is_some(), None);
-        let pause = CheckMenuItem::new(&c.pause, true, false, None);
-        let quit = MenuItem::new(&c.quit, true, None);
-        let status_item = MenuItem::new("", false, None);
-        let menu = Menu::new();
-        menu.append(&status_item).map_err(|e| e.to_string())?;
-        menu.append(&PredefinedMenuItem::separator())
-            .map_err(|e| e.to_string())?;
-        menu.append(&settings).map_err(|e| e.to_string())?;
-        menu.append(&dashboard).map_err(|e| e.to_string())?;
-        menu.append(&docs).map_err(|e| e.to_string())?;
-        menu.append(&copilot).map_err(|e| e.to_string())?;
-        menu.append(&PredefinedMenuItem::separator())
-            .map_err(|e| e.to_string())?;
-        menu.append(&pause).map_err(|e| e.to_string())?;
-        menu.append(&quit).map_err(|e| e.to_string())?;
+    /// The icon with its menu; [`Tray::tick`] follows the link status.
+    struct Tray {
+        hub: Arc<Hub>,
+        captions: Captions,
+        tray: TrayIcon,
+        status_item: MenuItem,
+        pause: CheckMenuItem,
+        quit_now: Arc<AtomicBool>,
+        cache: HashMap<(LinkStatus, u32), tray_icon::Icon>,
+        shown: Option<(LinkStatus, Option<String>)>,
+    }
 
-        let first = hub.status.borrow().status;
-        let tray = TrayIconBuilder::new()
-            .with_tooltip(crate::APP_NAME)
-            .with_icon(icon(&mut cache, first).ok_or("tray icon image")?)
-            .with_menu(Box::new(menu))
-            .with_menu_on_left_click(false)
-            .build()
+    impl Tray {
+        fn new(hub: Arc<Hub>, c: Captions, window: impl WindowControl) -> Result<Self, String> {
+            let mut cache = HashMap::new();
+            let settings = MenuItem::new(&c.settings, true, None);
+            let dashboard = MenuItem::new(&c.dashboard, true, None);
+            let docs = MenuItem::new(&c.docs, true, None);
+            let copilot = MenuItem::new(&c.copilot, copilot_exe().is_some(), None);
+            let pause = CheckMenuItem::new(&c.pause, true, false, None);
+            let quit = MenuItem::new(&c.quit, true, None);
+            let status_item = MenuItem::new("", false, None);
+            let menu = Menu::new();
+            let separator = PredefinedMenuItem::separator;
+            menu.append_items(&[
+                &status_item,
+                &separator(),
+                &settings,
+                &dashboard,
+                &docs,
+                &copilot,
+                &separator(),
+                &pause,
+                &quit,
+            ])
             .map_err(|e| e.to_string())?;
 
-        let window = Arc::new(window);
-        {
-            let window = window.clone();
-            TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-                if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } = e
+            let first = hub.status.borrow().status;
+            let tray = TrayIconBuilder::new()
+                .with_tooltip(crate::APP_NAME)
+                .with_icon(icon(&mut cache, first).ok_or("tray icon image")?)
+                .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
+                .build()
+                .map_err(|e| e.to_string())?;
+
+            let window = Arc::new(window);
+            {
+                let window = window.clone();
+                TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = e
+                    {
+                        window.show();
+                    }
+                }));
+            }
+            let quit_now = Arc::new(AtomicBool::new(false));
+            {
+                let (window, hub, quit_now) = (window.clone(), hub.clone(), quit_now.clone());
+                let ids = (
+                    settings.id().clone(),
+                    dashboard.id().clone(),
+                    docs.id().clone(),
+                    copilot.id().clone(),
+                    pause.id().clone(),
+                    quit.id().clone(),
+                );
+                MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+                    let (s, d, o, cp, p, q) = &ids;
+                    if e.id == *s {
+                        window.show();
+                    } else if e.id == *d {
+                        crate::platform::open(&format!("{}/", api_base(&hub)));
+                    } else if e.id == *o {
+                        crate::platform::open(&format!("{}/docs", api_base(&hub)));
+                    } else if e.id == *cp {
+                        launch_copilot();
+                    } else if e.id == *p {
+                        let paused = !hub.forwarding_paused.load(Ordering::Relaxed);
+                        hub.forwarding_paused.store(paused, Ordering::Relaxed);
+                        log::info!("forwarding paused: {paused}");
+                    } else if e.id == *q {
+                        quit_now.store(true, Ordering::Relaxed);
+                    }
+                }));
+            }
+            Ok(Self {
+                hub,
+                captions: c,
+                tray,
+                status_item,
+                pause,
+                quit_now,
+                cache,
+                shown: None,
+            })
+        }
+
+        /// Quits when asked to, else shows the current status.
+        fn tick(&mut self) {
+            if self.quit_now.load(Ordering::Relaxed) {
+                log::info!("quit from the tray");
+                // exit() runs no destructors: take the icon away first (Windows leaves a dead
+                // icon in the notification area otherwise).
+                let _ = self.tray.set_visible(false);
+                std::process::exit(0);
+            }
+            let st = self.hub.status.borrow().clone();
+            let now = (st.status, st.reason.clone());
+            if self.shown.as_ref() != Some(&now) {
+                if let Some(i) = icon(&mut self.cache, st.status) {
+                    let _ = self.tray.set_icon(Some(i));
+                }
+                let idx = match st.status {
+                    LinkStatus::Gray => 0,
+                    LinkStatus::Blue => 1,
+                    LinkStatus::Green => 2,
+                    LinkStatus::Red => 3,
+                };
+                let state = &self.captions.states[idx];
+                let mut tip = format!("{} — {state}", crate::APP_NAME);
+                if st.status == LinkStatus::Red
+                    && let Some(r) = &st.reason
                 {
-                    window.show();
+                    tip.push('\n');
+                    tip.push_str(r);
                 }
-            }));
+                // Windows cuts tooltips at 127 characters.
+                let tip: String = tip.chars().take(120).collect();
+                let _ = self.tray.set_tooltip(Some(&tip));
+                self.status_item.set_text(state);
+                self.shown = Some(now);
+            }
+            let paused = self.hub.forwarding_paused.load(Ordering::Relaxed);
+            if self.pause.is_checked() != paused {
+                self.pause.set_checked(paused);
+            }
         }
-        let quit_now = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        {
-            let (window, hub, quit_now) = (window.clone(), hub.clone(), quit_now.clone());
-            let ids = (
-                settings.id().clone(),
-                dashboard.id().clone(),
-                docs.id().clone(),
-                copilot.id().clone(),
-                pause.id().clone(),
-                quit.id().clone(),
-            );
-            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-                let (s, d, o, cp, p, q) = &ids;
-                if e.id == *s {
-                    window.show();
-                } else if e.id == *d {
-                    crate::platform::open(&format!("{}/", api_base(&hub)));
-                } else if e.id == *o {
-                    crate::platform::open(&format!("{}/docs", api_base(&hub)));
-                } else if e.id == *cp {
-                    launch_copilot();
-                } else if e.id == *p {
-                    let paused = !hub.forwarding_paused.load(Ordering::Relaxed);
-                    hub.forwarding_paused.store(paused, Ordering::Relaxed);
-                    log::info!("forwarding paused: {paused}");
-                } else if e.id == *q {
-                    quit_now.store(true, Ordering::Relaxed);
-                }
-            }));
-        }
+    }
 
-        let mut shown: Option<(LinkStatus, Option<String>)> = None;
+    #[cfg(windows)]
+    pub fn run(hub: Arc<Hub>, c: Captions, window: impl WindowControl) -> Result<(), String> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+            TranslateMessage,
+        };
+        let mut tray = Tray::new(hub, c, window)?;
         let mut msg = MSG::default();
         loop {
             // SAFETY: the standard message pump of this thread (tray-icon's hidden window).
@@ -223,44 +306,26 @@ mod windows_tray {
                     DispatchMessageW(&msg);
                 }
             }
-            if quit_now.load(Ordering::Relaxed) {
-                log::info!("quit from the tray");
-                drop(tray);
-                std::process::exit(0);
-            }
-            let st = hub.status.borrow().clone();
-            let now = (st.status, st.reason.clone());
-            if shown.as_ref() != Some(&now) {
-                if let Some(i) = icon(&mut cache, st.status) {
-                    let _ = tray.set_icon(Some(i));
-                }
-                let idx = match st.status {
-                    LinkStatus::Gray => 0,
-                    LinkStatus::Blue => 1,
-                    LinkStatus::Green => 2,
-                    LinkStatus::Red => 3,
-                };
-                let mut tip = format!("{} — {}", crate::APP_NAME, c.states[idx]);
-                if st.status == LinkStatus::Red
-                    && let Some(r) = &st.reason
-                {
-                    tip.push('\n');
-                    tip.push_str(r);
-                }
-                // Windows cuts tooltips at 127 characters.
-                let tip: String = tip.chars().take(120).collect();
-                let _ = tray.set_tooltip(Some(&tip));
-                status_item.set_text(&c.states[idx]);
-                shown = Some(now);
-            }
-            if pause.is_checked() != hub.forwarding_paused.load(Ordering::Relaxed) {
-                pause.set_checked(hub.forwarding_paused.load(Ordering::Relaxed));
-            }
+            tray.tick();
             // SAFETY: waits for input or 250 ms, nothing else.
             unsafe {
                 MsgWaitForMultipleObjects(None, false, 250, QS_ALLINPUT);
             }
         }
+    }
+
+    /// GTK on this thread: the icon (AppIndicator), its menu and a 250 ms status tick.
+    #[cfg(target_os = "linux")]
+    pub fn run(hub: Arc<Hub>, c: Captions, window: impl WindowControl) -> Result<(), String> {
+        crate::platform::tray_supported()?;
+        gtk::init().map_err(|e| format!("GTK: {e}"))?;
+        let mut tray = Tray::new(hub, c, window)?;
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            tray.tick();
+            gtk::glib::ControlFlow::Continue
+        });
+        gtk::main();
+        Ok(())
     }
 }
 

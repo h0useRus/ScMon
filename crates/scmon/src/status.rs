@@ -91,7 +91,7 @@ pub async fn run(hub: Arc<Hub>) {
             game_running: inputs.game_running,
             telemetry_connected: link.connected,
             frame_rate_hz: if flowing {
-                (rate * 10.0).round() / 10.0
+                (rate * 100.0).round() / 100.0
             } else {
                 0.0
             },

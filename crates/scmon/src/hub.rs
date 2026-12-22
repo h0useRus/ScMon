@@ -66,13 +66,40 @@ impl Snapshot {
         }
         put(&mut self.header, frame.header);
         put(&mut self.game, frame.game);
-        put(&mut self.actor, frame.actor);
+        let mut actor = frame.actor;
+        if let Some(a) = actor.as_mut() {
+            keep_contract_details(self.actor.as_ref().map(|s| &s.value), a);
+        }
+        put(&mut self.actor, actor);
         put(&mut self.vehicle, frame.vehicle);
         put(&mut self.weapons, frame.weapons);
         put(&mut self.force_feedback, frame.force_feedback);
         put(&mut self.turret, frame.turret);
     }
+}
 
+/// The tracked contract carries a revision and its details only when they change: a frame
+/// with the same revision and no details keeps the details already known, so the contract
+/// neither blinks out nor counts as new again on the next frame that has them.
+fn keep_contract_details(before: Option<&pb::ActorFrame>, after: &mut pb::ActorFrame) {
+    let Some(old) = before
+        .and_then(|a| a.state.as_ref()?.tracked_contract.as_ref())
+        .filter(|c| c.details.is_some())
+    else {
+        return;
+    };
+    if let Some(new) = after
+        .state
+        .as_mut()
+        .and_then(|s| s.tracked_contract.as_mut())
+        && new.details.is_none()
+        && new.revision == old.revision
+    {
+        new.details = old.details.clone();
+    }
+}
+
+impl Snapshot {
     /// Raw view: every section in proto field names, enums as numbers.
     pub fn raw_json(&self) -> serde_json::Value {
         fn sec<T: serde::Serialize>(s: &Option<Section<T>>) -> serde_json::Value {
@@ -104,6 +131,8 @@ pub struct LinkState {
     pub last_frame: Option<Instant>,
     /// A protocol error: the status turns red.
     pub error: Option<String>,
+    /// The game refused the passphrase (UNAUTHENTICATED); no new call until it changes.
+    pub auth_rejected: bool,
     /// Frames counted for the rate, per second.
     pub rate_hz: f32,
 }
@@ -127,6 +156,8 @@ pub struct Hub {
     pub local_error: RwLock<Option<String>>,
     /// The tray's "pause forwarding".
     pub forwarding_paused: AtomicBool,
+    /// `/navigation/heading-marker` and when it was set (Unix ms).
+    pub heading_marker: RwLock<Option<(scmon_model::HeadingMarker, i64)>>,
     pub started: Instant,
 }
 
@@ -147,6 +178,7 @@ impl Hub {
             catalog: RwLock::new(None),
             local_error: RwLock::new(None),
             forwarding_paused: AtomicBool::new(false),
+            heading_marker: RwLock::default(),
             started: Instant::now(),
         }
     }

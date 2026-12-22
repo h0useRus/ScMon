@@ -1,5 +1,4 @@
 # Posts an existing release to Discord by hand (testing the webhook, or announcing again).
-# Disabled for now (no Discord server for ScMon yet): remove the `if: false` to turn it on.
 name: Announce release
 
 on:
@@ -14,7 +13,6 @@ permissions:
 
 jobs:
   announce:
-    if: false
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

@@ -15,7 +15,7 @@ pub struct GameAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct InvokeRequest {
-    /// Hold the action for this long (1..5000 ms); only holdable actions.
+    /// Hold the action for this long (1..10000 ms; the game clamps to 10 s); only holdable actions.
     pub hold_ms: Option<u32>,
     /// Required for dangerous actions (eject, self destruct, power off...).
     #[serde(default)]

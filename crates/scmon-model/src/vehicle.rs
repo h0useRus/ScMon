@@ -158,6 +158,30 @@ pub struct Power {
     pub sensors: bool,
     pub shield_generators: bool,
     pub shield_emitters: bool,
+    /// Pips per system, as the game's power screen; `null` while the game does not report them
+    /// (no build sends them yet: the telemetry has only on/off per system).
+    pub pips: Option<PowerPips>,
+}
+
+/// Power pips of one system: given to it, and the most it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Pips {
+    pub used: u32,
+    pub capacity: u32,
+}
+
+/// Pips of the systems on the game's power screen; `null` for a system the ship lacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PowerPips {
+    pub weapons: Option<Pips>,
+    pub thrusters: Option<Pips>,
+    pub shields: Option<Pips>,
+    pub quantum_drive: Option<Pips>,
+    pub radar: Option<Pips>,
+    pub life_support: Option<Pips>,
+    pub coolers: Option<Pips>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -329,4 +353,33 @@ pub struct Haptics {
     pub linear: FeedbackAxes,
     pub gunfire: f32,
     pub stick_shaker: f32,
+}
+
+/// `/navigation/heading-marker`: a heading to fly, set by the player or another app; dashboards
+/// show it on their heading scale (ScCoPilot: a purple diamond). ScMon keeps it until it is
+/// cleared or ScMon stops; the game does not know it. The telemetry has no position, so it is a
+/// heading, not a point.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HeadingMarker {
+    /// Heading on the game's compass, degrees (taken modulo 360).
+    pub heading_deg: f32,
+    /// Shown next to the marker, at most 40 characters.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+impl HeadingMarker {
+    /// The heading within 0..360 and a trimmed, shortened label; `None` without a finite heading.
+    pub fn normalized(mut self) -> Option<Self> {
+        if !self.heading_deg.is_finite() {
+            return None;
+        }
+        self.heading_deg = self.heading_deg.rem_euclid(360.0);
+        self.label = self
+            .label
+            .map(|l| l.trim().chars().take(40).collect::<String>())
+            .filter(|l| !l.is_empty());
+        Some(self)
+    }
 }
