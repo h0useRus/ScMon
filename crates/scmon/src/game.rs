@@ -60,7 +60,7 @@ pub fn parse_passphrase(text: &str) -> Result<Option<String>, &'static str> {
 
 /// The passphrase to send: the one in ScMon's settings, else the one in the running channel's
 /// user.cfg.
-fn passphrase(hub: &Hub) -> Result<Option<String>, &'static str> {
+pub(crate) fn passphrase(hub: &Hub) -> Result<Option<String>, &'static str> {
     if let Some(p) = parse_passphrase(&hub.settings().game.passphrase)? {
         return Ok(Some(p));
     }

@@ -66,3 +66,7 @@ pub fn run_installer(_setup: &std::path::Path) -> Result<(), String> {
 }
 
 pub fn wait_for_process(_pid: u32, _timeout: std::time::Duration) {}
+
+pub fn peer_exe(_client: std::net::SocketAddr, _server_port: u16) -> Option<std::path::PathBuf> {
+    None
+}

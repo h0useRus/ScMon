@@ -1,7 +1,9 @@
 //! The local REST API (`/api/v1`), its streams (SSE, WebSocket), the OpenAPI document, the
-//! Swagger page and the dashboard. Loopback requests need no token; other addresses are only
-//! served with "allow LAN" on and a matching Bearer token.
+//! Swagger page and the dashboard, and the OAuth endpoints. Every request is checked against
+//! the scopes of its access token, or without one on this computer the local access level;
+//! other addresses are only served with "allow LAN" on and a token.
 
+mod oauth;
 mod read;
 mod stream;
 mod web;
@@ -19,6 +21,9 @@ use axum::response::{IntoResponse, Response};
 use tower_http::cors::CorsLayer;
 use utoipa::OpenApi;
 
+use scmon_model::{CONFIG, Level, LocalAccess, is_resource, read_scope, write_scope};
+
+use crate::access::Grant;
 use crate::error::Fail;
 use crate::game::GameLink;
 use crate::hub::Hub;
@@ -50,7 +55,12 @@ impl IntoResponse for Fail {
             (subscribe, get, patch, invoke).\n\n\
             **Changes:** PATCH/PUT the wanted state; ScMon sends only the game \
             actions that make a difference. With Game Telemetry Actions off, changes answer 501 \
-            `actions_unsupported`.",
+            `actions_unsupported`.\n\n\
+            **Access:** send `Authorization: Bearer <token>`; without one, this computer gets the \
+            level set in ScMon (everything, read only or nothing) and other computers nothing. A \
+            token lacking a scope answers 403 `insufficient_scope`. Programs get a token by OAuth \
+            2.0 (code + PKCE): `/oauth/authorize`, `/oauth/token`, \
+            `/.well-known/oauth-authorization-server`.",
         version = env!("SCMON_VERSION"),
     ),
     servers((url = "/api/v1")),
@@ -87,50 +97,115 @@ fn router(ctx: Ctx) -> Router {
     Router::new()
         .nest("/api/v1", api)
         .merge(web::routes())
+        .merge(oauth::routes())
         .layer(middleware::from_fn_with_state(ctx.clone(), guard))
         .layer(CorsLayer::permissive())
         .with_state(ctx)
 }
 
-/// Requests from this computer pass; others need LAN access on and the token, given as
-/// `Authorization: Bearer <token>` or `?token=` (EventSource cannot set headers).
+/// Who is asking, and what it may do: an access token's scopes, the fixed LAN token (every
+/// right), or without a token on this computer the local access level. Requests from other
+/// computers always need a token. The scope a route needs is checked here when the path
+/// names it; streams, `/values`, the WebSocket and game actions check theirs on the way
+/// (the [`Grant`] goes along as a request extension).
 async fn guard(
     State(ctx): State<Ctx>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
-    let api = ctx.hub.settings().api;
+    let path = req.uri().path().to_string();
+    // The static pages hold no data (their scripts pass `?token=` on to the API); the OAuth
+    // endpoints are how a program gets its token.
+    if is_page(&path) || path.starts_with("/oauth/") || path.starts_with("/.well-known/") {
+        return next.run(req).await;
+    }
+    let settings = ctx.hub.settings();
+    let local = addr.ip().is_loopback();
+    if !local && !settings.api.allow_lan {
+        return refused(401, "unauthorized", "LAN access is off");
+    }
     let given = token(&headers, &req);
-    let token_ok = !api.token.is_empty() && given.as_deref() == Some(api.token.as_str());
-    if addr.ip().is_loopback() {
-        // Any web page the user opens can reach 127.0.0.1 (CORS is permissive, WebSockets
-        // have no CORS, DNS rebinding changes the Host): changes, the WebSocket and the
-        // settings only for this computer's own pages and programs, or with the token.
-        if sensitive(&req) && !local_browser(&headers) && !token_ok {
-            return Fail::new(
-                403,
-                "forbidden",
-                "changes from other web sites need the Bearer token",
-            )
-            .into_response();
+    let legacy = &settings.api.token;
+    let grant = match &given {
+        Some(t) if !legacy.is_empty() && t == legacy => Grant::level(Level::Full),
+        Some(t) => match ctx.hub.access.verify(&ctx.hub, t) {
+            Ok(g) => g,
+            Err(why) => return refused(401, "invalid_token", why.message()),
+        },
+        None if local => match settings.access.local {
+            LocalAccess::Full => Grant::level(Level::Full),
+            LocalAccess::Read => Grant::level(Level::Read),
+            LocalAccess::None => {
+                return refused(401, "unauthorized", "ScMon wants an access token");
+            }
+        },
+        None => {
+            return refused(
+                401,
+                "unauthorized",
+                "an access token is required from other computers",
+            );
         }
-        return next.run(req).await;
+    };
+    // Any web page the user opens can reach 127.0.0.1 (CORS is permissive, WebSockets have
+    // no CORS, DNS rebinding changes the Host): without a token, changes, the WebSocket and
+    // the settings only for this computer's own pages and programs.
+    if given.is_none() && sensitive(&req) && !local_browser(&headers) {
+        return Fail::new(
+            403,
+            "forbidden",
+            "changes from other web sites need an access token",
+        )
+        .into_response();
     }
-    // The static pages hold no data; their scripts pass `?token=` on to the API.
-    if is_page(req.uri().path()) {
-        return next.run(req).await;
+    if let Some(scope) = needed(req.method(), &path)
+        && !grant.allows(scope)
+    {
+        return Fail::insufficient(scope).into_response();
     }
-    if api.allow_lan && token_ok {
-        return next.run(req).await;
+    req.extensions_mut().insert(grant);
+    next.run(req).await
+}
+
+fn refused(status: u16, code: &'static str, message: &str) -> Response {
+    let mut r = Fail::new(status, code, message).into_response();
+    let challenge = if code == "invalid_token" {
+        format!("Bearer error=\"invalid_token\", error_description=\"{message}\"")
+    } else {
+        "Bearer".to_string()
+    };
+    if let Ok(v) = challenge.parse() {
+        r.headers_mut().insert("www-authenticate", v);
     }
-    Fail::new(
-        401,
-        "forbidden",
-        "a Bearer token is required from other computers",
-    )
-    .into_response()
+    r
+}
+
+/// The scope a request needs by its method and path; `None`: the handler checks (streams of
+/// several resources, `/values`, the WebSocket, game actions by name) or not an API path.
+fn needed(method: &axum::http::Method, path: &str) -> Option<&'static str> {
+    use axum::http::Method;
+    let p = path.strip_prefix("/api/v1/")?.trim_end_matches('/');
+    if *method == Method::GET || *method == Method::HEAD {
+        return Some(match p {
+            "events" | "events/stream" => "events.read",
+            "telemetry/raw" => "telemetry.raw.read",
+            "actions" | "vehicle/actions" | "player/actions" => "system.read",
+            "system/config" => CONFIG,
+            "stream" | "values" | "ws" => return None,
+            r if is_resource(r) => read_scope(r),
+            r => match r.strip_suffix("/stream") {
+                Some(one) if is_resource(one) => read_scope(one),
+                _ => CONFIG,
+            },
+        });
+    }
+    let by_name = ["actions/", "vehicle/actions/", "player/actions/"];
+    if *method == Method::POST && by_name.iter().any(|b| p.starts_with(b)) {
+        return None;
+    }
+    Some(write_scope(p).unwrap_or(CONFIG))
 }
 
 /// `Authorization: Bearer <token>` or `?token=`.
@@ -189,7 +264,7 @@ pub async fn run(ctx: Ctx) {
     let mut settings = ctx.hub.settings.subscribe();
     loop {
         let api = settings.borrow_and_update().api.clone();
-        let ip = if api.allow_lan && !api.token.is_empty() {
+        let ip = if api.allow_lan {
             IpAddr::V4(Ipv4Addr::UNSPECIFIED)
         } else {
             IpAddr::V4(Ipv4Addr::LOCALHOST)
@@ -258,6 +333,41 @@ mod tests {
             assert!(paths.contains_key(p), "missing {p}");
         }
         assert!(json["components"]["schemas"].as_object().unwrap().len() > 20);
+    }
+
+    #[test]
+    fn route_scopes() {
+        use axum::http::Method;
+        let n = |m: Method, p: &str| needed(&m, p);
+        assert_eq!(
+            n(Method::GET, "/api/v1/player/vitals"),
+            Some("player.vitals.read")
+        );
+        assert_eq!(
+            n(Method::GET, "/api/v1/vehicle/power/stream"),
+            Some("vehicle.power.read")
+        );
+        assert_eq!(n(Method::GET, "/api/v1/system/config"), Some(CONFIG));
+        assert_eq!(n(Method::GET, "/api/v1/stream"), None);
+        assert_eq!(n(Method::GET, "/api/v1/nonsense"), Some(CONFIG));
+        assert_eq!(
+            n(Method::PATCH, "/api/v1/vehicle/lights"),
+            Some("vehicle.systems.write")
+        );
+        assert_eq!(n(Method::PUT, "/api/v1/system/config"), Some(CONFIG));
+        assert_eq!(
+            n(Method::POST, "/api/v1/vehicle/emergency/eject"),
+            Some(scmon_model::EMERGENCY)
+        );
+        assert_eq!(
+            n(Method::POST, "/api/v1/actions/v_lights/invocations"),
+            None
+        );
+        assert_eq!(
+            n(Method::DELETE, "/api/v1/navigation/heading-marker"),
+            Some("navigation.write")
+        );
+        assert_eq!(n(Method::GET, "/docs"), None);
     }
 
     #[test]

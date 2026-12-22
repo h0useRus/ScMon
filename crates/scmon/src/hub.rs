@@ -158,6 +158,8 @@ pub struct Hub {
     pub forwarding_paused: AtomicBool,
     /// `/navigation/heading-marker` and when it was set (Unix ms).
     pub heading_marker: RwLock<Option<(scmon_model::HeadingMarker, i64)>>,
+    /// Access tokens and the OAuth requests waiting for the player.
+    pub access: crate::access::Access,
     pub started: Instant,
 }
 
@@ -179,6 +181,7 @@ impl Hub {
             local_error: RwLock::new(None),
             forwarding_paused: AtomicBool::new(false),
             heading_marker: RwLock::default(),
+            access: Default::default(),
             started: Instant::now(),
         }
     }

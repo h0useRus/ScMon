@@ -198,7 +198,12 @@ pub fn set_body(field: &str, msg: &OscMessage) -> Option<Value> {
     Some(json!({ field: on }))
 }
 
+/// OSC sends no token: its commands count as a program on this computer without one, and run
+/// only while those may do everything (ScMon's Access page).
 async fn handle(hub: &Hub, link: &GameLink, msg: &OscMessage) -> Result<(), String> {
+    if hub.settings().access.local != scmon_model::LocalAccess::Full {
+        return Err("commands without a token are off (Access page)".into());
+    }
     let addr = msg.addr.trim_end_matches('/');
     if let Some(name) = addr.strip_prefix("/scmon/action/") {
         if !hub.writable() {
