@@ -39,17 +39,28 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS`,
   `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
-- crates/sccopilot     the dashboard: app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops,
-  saved in settings), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate viewports),
-  character/flight/ship/power/session.rs the blocks (`*_block` methods), widgets.rs painter widgets,
-  MFDs (ship.rs `mfd`): blocks mfd-flight, mfd, mfd-1, mfd-2 (the MFD screen), each with its own page
-  (NAVIGATION, STATUS, POWER, WEAPONS) turned by the arrows of the bar under it or a right click.
+- crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, TELEMETRY, INTERACTION; only blocks with
+  real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
+  app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops, saved in settings; blocks in a row
+  weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
+  viewports), widgets.rs painter widgets.
+  MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
+  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS) turned by the
+  arrows of the bar under it or a right click.
   actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
   the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
-  shipview.rs the STATUS page: the manufacturer and name, the ship's top view (assets/ships, embedded by build.rs)
-  in rings, outside in: shield faces, armour (empty until the game sends it), hull. POWER page = power.rs `power_pips`.
+  playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat,
+  wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
+  (shard, FPS, ping, server FPS).
+  shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (assets/ships, embedded by build.rs)
+  in rings, outside in: shield faces, armour (empty until the game sends it), hull.
+  telemetry.rs the TELEMETRY panel: session-info (what does not change: game, shard, mode, player, link, ScMon) over
+  live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
+  interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
+  plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
+  StarDeck icons may not be reused).
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).

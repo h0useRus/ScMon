@@ -1,68 +1,38 @@
 //! The user's screens: which blocks (cards) sit where. A screen is columns of rows of blocks;
 //! blocks move between screens, hide in a tray, and screens open in their own windows. Saved
-//! in the settings; the defaults are the four classic pages and the MFD screen (two MFDs).
+//! in the settings; the defaults are three 4:3 panels: MFD, TELEMETRY, INTERACTION.
 
 use serde::{Deserialize, Serialize};
 
 /// Every block: its id (saved in the settings) and the i18n key of its name.
 pub const BLOCKS: &[(&str, &str)] = &[
-    ("conditions", "conditions"),
-    ("journal", "journal"),
-    ("health", "health"),
-    ("pulse", "pulse"),
-    ("body-temp", "body-temp"),
-    ("biometrics", "biometrics"),
-    ("hydration", "hydration"),
-    ("oxygen", "oxygen"),
-    ("movement", "locomotion"),
-    ("gravity", "gravity"),
-    ("nutrition", "nutrition"),
-    ("atmosphere", "atmosphere"),
-    ("pressure", "pressure"),
-    ("outside-temp", "ext-temp"),
-    ("intoxication", "intoxication"),
-    ("radiation", "radiation"),
-    ("post", "post"),
-    ("balance", "balance"),
-    ("vehicle", "vehicle"),
-    ("gear-mode", "gear-mode"),
-    ("boost-fuel", "boost-fuel"),
-    ("mfd-flight", "block-mfd-flight"),
-    ("shields", "shields"),
-    ("quantum", "quantum"),
-    ("power", "block-power"),
-    ("power-pips", "block-power-pips"),
-    ("fuel", "block-fuel"),
-    ("mfd", "block-mfd"),
-    ("annunciators", "block-annunciators"),
-    ("landing", "block-landing"),
-    ("controls", "block-controls"),
     ("mfd-1", "block-mfd-1"),
     ("mfd-2", "block-mfd-2"),
-    ("emergency", "block-emergency"),
-    ("player", "player"),
-    ("location", "location"),
-    ("contract", "contract"),
-    ("session", "session"),
-    ("network", "network"),
-    ("scmon", "block-scmon"),
+    ("warning-lamps", "block-warning-lamps"),
+    ("main-actions", "block-main-actions"),
+    ("session-info", "block-session-info"),
+    ("live-charts", "block-live-charts"),
+    ("character-actions", "block-character-actions"),
+    ("emotes", "block-emotes"),
 ];
 
-/// The twelve small CHARACTER cards, in `small_card` index order.
-pub const SMALL: [&str; 12] = [
-    "hydration",
-    "oxygen",
-    "movement",
-    "gravity",
-    "nutrition",
-    "atmosphere",
-    "pressure",
-    "outside-temp",
-    "intoxication",
-    "radiation",
-    "post",
-    "balance",
-];
+/// The built-in screens of earlier versions, gone with their blocks.
+const RETIRED: [&str; 4] = ["character", "flight", "ship", "session"];
+
+/// The width : height a screen keeps, if any: the built-in panels are shaped like an iPad in
+/// landscape (4:3), for a tablet beside the joystick.
+pub fn screen_aspect(id: &str) -> Option<f32> {
+    matches!(id, "mfds" | "telemetry" | "interaction").then_some(4.0 / 3.0)
+}
+
+/// A block's share of its row's width against the others' (1.0): the warning lamps between
+/// two MFDs are a narrow column.
+pub fn block_weight(id: &str) -> f32 {
+    match id {
+        "warning-lamps" => 0.28,
+        _ => 1.0,
+    }
+}
 
 pub fn is_block(id: &str) -> bool {
     BLOCKS.iter().any(|(b, _)| *b == id)
@@ -94,7 +64,7 @@ pub struct Column {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Screen {
-    /// `character`, `flight`, `ship`, `session` or `screen-N` for the user's own.
+    /// `mfds`, `telemetry`, `interaction` or `screen-N` for the user's own.
     pub id: String,
     /// The user's name for it; empty: the built-in name.
     pub name: String,
@@ -122,11 +92,9 @@ impl Screen {
     /// The i18n key of a built-in screen's name.
     pub fn builtin_key(&self) -> Option<&'static str> {
         match self.id.as_str() {
-            "character" => Some("page-character"),
-            "flight" => Some("page-flight"),
-            "ship" => Some("page-ship"),
-            "session" => Some("page-session"),
             "mfds" => Some("page-mfds"),
+            "telemetry" => Some("page-telemetry"),
+            "interaction" => Some("page-interaction"),
             _ => None,
         }
     }
@@ -176,84 +144,30 @@ impl Default for Layout {
         Self {
             screens: vec![
                 screen(
-                    "character",
-                    vec![
-                        col(
-                            0.25,
-                            vec![row(0.42, &["conditions"]), row(0.58, &["journal"])],
-                        ),
-                        col(
-                            0.14,
-                            vec![
-                                row(1.0, &["health"]),
-                                row(1.0, &["pulse"]),
-                                row(1.0, &["body-temp"]),
-                            ],
-                        ),
-                        col(0.2, vec![row(1.0, &["biometrics"])]),
-                        col(
-                            0.41,
-                            vec![
-                                row(1.0, &SMALL[0..4]),
-                                row(1.0, &SMALL[4..8]),
-                                row(1.0, &SMALL[8..12]),
-                            ],
-                        ),
-                    ],
-                ),
-                screen(
-                    "flight",
-                    vec![
-                        col(
-                            0.22,
-                            vec![
-                                row(0.26, &["vehicle"]),
-                                row(0.4, &["gear-mode"]),
-                                row(0.34, &["boost-fuel"]),
-                            ],
-                        ),
-                        col(0.56, vec![row(1.0, &["mfd-flight"])]),
-                        col(0.22, vec![row(0.45, &["shields"]), row(0.55, &["quantum"])]),
-                    ],
-                ),
-                screen(
-                    "ship",
-                    vec![
-                        col(
-                            0.26,
-                            vec![
-                                row(0.5, &["power"]),
-                                row(0.36, &["power-pips"]),
-                                row(0.14, &["fuel"]),
-                            ],
-                        ),
-                        col(0.45, vec![row(1.0, &["mfd"])]),
-                        col(
-                            0.29,
-                            vec![
-                                row(0.6, &["annunciators"]),
-                                row(0.16, &["controls"]),
-                                row(0.12, &["landing"]),
-                                row(0.12, &["emergency"]),
-                            ],
-                        ),
-                    ],
-                ),
-                screen(
                     "mfds",
                     vec![
-                        col(0.5, vec![row(1.0, &["mfd-1"])]),
-                        col(0.5, vec![row(1.0, &["mfd-2"])]),
+                        // The lamps between the MFDs, the buttons along the bottom.
+                        col(
+                            1.0,
+                            vec![
+                                row(0.78, &["mfd-1", "warning-lamps", "mfd-2"]),
+                                row(0.22, &["main-actions"]),
+                            ],
+                        ),
                     ],
                 ),
                 screen(
-                    "session",
+                    "telemetry",
                     vec![col(
                         1.0,
-                        vec![
-                            row(1.0, &["player", "location", "contract"]),
-                            row(1.0, &["session", "network", "scmon"]),
-                        ],
+                        vec![row(0.15, &["session-info"]), row(0.85, &["live-charts"])],
+                    )],
+                ),
+                screen(
+                    "interaction",
+                    vec![col(
+                        1.0,
+                        vec![row(0.17, &["character-actions"]), row(0.83, &["emotes"])],
                     )],
                 ),
             ],
@@ -316,12 +230,36 @@ impl Layout {
     /// Drops unknown blocks and duplicates, puts blocks missing everywhere (new in this version)
     /// where the default layout has them (or in the tray), gives every screen a column.
     pub fn normalize(&mut self) {
+        // The classic screens of earlier versions are gone (their blocks with them).
+        self.screens.retain(|s| !RETIRED.contains(&s.id.as_str()));
         // Built-in screens new in this version, when none of their blocks is placed yet.
         for d in Layout::default().screens {
             let placed = |b: &String| self.find(b).is_some() || self.hidden.contains(b);
             if !self.screens.iter().any(|s| s.id == d.id) && !d.blocks().any(placed) {
                 self.screens.push(d);
             }
+        }
+        // The MFD screen as first released (two MFDs alone) takes the lamps between them and
+        // the buttons under them.
+        let first = [
+            col(0.5, vec![row(1.0, &["mfd-1"])]),
+            col(0.5, vec![row(1.0, &["mfd-2"])]),
+        ];
+        let fresh = self.find("warning-lamps").is_none()
+            && self.find("main-actions").is_none()
+            && !self
+                .hidden
+                .iter()
+                .any(|b| b == "warning-lamps" || b == "main-actions");
+        if fresh
+            && let Some(s) = self.screens.iter_mut().find(|s| s.id == "mfds")
+            && s.columns == first
+            && let Some(d) = Layout::default()
+                .screens
+                .into_iter()
+                .find(|s| s.id == "mfds")
+        {
+            s.columns = d.columns;
         }
         let mut seen = std::collections::HashSet::new();
         for s in &mut self.screens {
@@ -701,79 +639,107 @@ mod tests {
         l.screens[0].columns[0].rows[0]
             .blocks
             .push("nonsense".into());
-        l.screens[1].columns[0].rows[0].blocks.push("health".into()); // duplicate
-        l.take("journal"); // missing everywhere
+        l.screens[1].columns[0].rows[0].blocks.push("mfd-1".into()); // duplicate
+        l.take("emotes"); // missing everywhere
         l.hidden.clear();
         l.normalize();
         every_block_once(&l);
-        assert_eq!(
-            l.find("journal").unwrap().0,
-            0,
-            "back on its default screen"
-        );
-        assert_eq!(l.find("health").unwrap().0, 0, "the first copy stays");
+        assert_eq!(l.find("emotes").unwrap().0, 2, "back on its default screen");
+        assert_eq!(l.find("mfd-1").unwrap().0, 0, "the first copy stays");
+    }
+
+    #[test]
+    fn retired_screens_go_and_the_panels_come() {
+        // A layout of the classic screens only: they go, the three panels take their place.
+        let mut l = Layout {
+            screens: RETIRED
+                .iter()
+                .map(|id| screen(id, vec![col(1.0, vec![row(1.0, &["health", "journal"])])]))
+                .collect(),
+            hidden: vec!["fuel".into()],
+            floating: vec![Floating {
+                id: "journal".into(),
+                ..Default::default()
+            }],
+        };
+        l.normalize();
+        assert_eq!(l, Layout::default());
+        // Beside the user's own screens, which stay.
+        let mut l = Layout::default();
+        l.screens
+            .insert(0, screen("ship", vec![col(1.0, vec![row(1.0, &["mfd"])])]));
+        l.apply(Op::AddScreen("Mine".into()));
+        l.normalize();
+        let ids: Vec<&str> = l.screens.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["mfds", "telemetry", "interaction", "screen-1"]);
+        every_block_once(&l);
     }
 
     #[test]
     fn new_builtin_screen_added() {
-        // A layout saved before the SESSION screen existed.
+        // A layout saved before the TELEMETRY screen existed.
         let mut l = Layout::default();
-        l.screens.retain(|s| s.id != "session");
+        l.screens.retain(|s| s.id != "telemetry");
         l.normalize();
-        let s = l.screens.iter().position(|s| s.id == "session").unwrap();
-        assert_eq!(l.find("network").unwrap().0, s);
+        let s = l.screens.iter().position(|s| s.id == "telemetry").unwrap();
+        assert_eq!(l.find("live-charts").unwrap().0, s);
         // Not when one of its blocks was already placed (or hidden) by the user.
         let mut l = Layout::default();
-        l.screens.retain(|s| s.id != "session");
-        l.hidden.push("network".into());
+        l.screens.retain(|s| s.id != "telemetry");
+        l.hidden.push("live-charts".into());
         l.normalize();
-        assert!(!l.screens.iter().any(|s| s.id == "session"));
+        assert!(!l.screens.iter().any(|s| s.id == "telemetry"));
         every_block_once(&l);
     }
 
     #[test]
-    fn mfd_screen_added_to_an_old_layout() {
-        // A layout saved before the MFD screen: it comes with its two MFDs, the others stay.
+    fn mfd_screen_as_first_released() {
+        // The two MFDs alone: the lamps between them, the buttons under.
         let mut l = Layout::default();
-        l.screens.retain(|s| s.id != "mfds");
+        l.screens[0].columns = vec![
+            col(0.5, vec![row(1.0, &["mfd-1"])]),
+            col(0.5, vec![row(1.0, &["mfd-2"])]),
+        ];
         l.normalize();
-        let s = l.screens.iter().position(|s| s.id == "mfds").unwrap();
-        assert_eq!(l.find("mfd-1").unwrap().0, s);
-        assert_eq!(l.find("mfd-2").unwrap().1, 1);
-        assert_ne!(l.find("mfd").unwrap().0, s);
+        assert_eq!(l, Layout::default());
+        // Not when the user has placed the lamps elsewhere.
+        let mut l = Layout::default();
+        l.screens[0].columns = vec![
+            col(0.5, vec![row(1.0, &["mfd-1"])]),
+            col(0.5, vec![row(1.0, &["mfd-2"])]),
+        ];
+        l.hidden.push("warning-lamps".into());
+        l.normalize();
+        assert_eq!(l.screens[0].columns.len(), 2);
         every_block_once(&l);
     }
 
     #[test]
     fn new_block_goes_to_its_default_place() {
-        // A layout saved before the power pips existed: they join the SHIP screen's first column.
         let mut l = Layout::default();
-        l.take("power-pips");
+        l.take("session-info");
         l.hidden.clear();
         l.normalize();
-        let ship = l.screens.iter().position(|s| s.id == "ship").unwrap();
-        let (s, c, _, _) = l.find("power-pips").unwrap();
-        assert_eq!((s, c), (ship, 0));
+        assert_eq!(l.find("session-info"), Some((1, 0, 0, 0)));
         every_block_once(&l);
         // The tray when that screen is gone.
         let mut l = Layout::default();
-        l.take("power-pips");
-        l.screens.retain(|s| s.id != "ship");
-        l.hidden = vec!["power".into(), "fuel".into(), "mfd".into()];
-        l.hidden
-            .extend(["annunciators", "landing", "emergency"].map(String::from));
+        l.take("emotes");
+        l.screens.retain(|s| s.id != "interaction");
+        l.hidden = vec!["character-actions".into()];
         l.normalize();
-        assert!(l.hidden.contains(&"power-pips".to_string()));
+        assert!(l.hidden.contains(&"emotes".to_string()));
+        every_block_once(&l);
     }
 
     #[test]
     fn swap_across_screens() {
         let mut l = Layout::default();
-        let a = l.find("health").unwrap();
-        let b = l.find("mfd").unwrap();
-        assert!(l.apply(Op::Move("health".into(), Target::Swap("mfd".into()))));
-        assert_eq!(l.find("mfd").unwrap(), a);
-        assert_eq!(l.find("health").unwrap(), b);
+        let a = l.find("mfd-1").unwrap();
+        let b = l.find("emotes").unwrap();
+        assert!(l.apply(Op::Move("mfd-1".into(), Target::Swap("emotes".into()))));
+        assert_eq!(l.find("emotes").unwrap(), a);
+        assert_eq!(l.find("mfd-1").unwrap(), b);
         every_block_once(&l);
     }
 
@@ -781,36 +747,42 @@ mod tests {
     fn beside_and_around() {
         let mut l = Layout::default();
         l.apply(Op::Move(
-            "journal".into(),
-            Target::Beside("vehicle".into(), true),
+            "session-info".into(),
+            Target::Beside("emotes".into(), true),
         ));
-        let (s, c, r, p) = l.find("journal").unwrap();
-        assert_eq!(l.screens[s].id, "flight");
-        assert_eq!(l.screens[s].columns[c].rows[r].blocks[p - 1], "vehicle");
-        // The conditions column lost a row.
-        assert_eq!(l.screens[0].columns[0].rows.len(), 1);
+        let (s, c, r, p) = l.find("session-info").unwrap();
+        assert_eq!(l.screens[s].id, "interaction");
+        assert_eq!(l.screens[s].columns[c].rows[r].blocks[p - 1], "emotes");
+        // The telemetry column lost a row.
+        assert_eq!(l.screens[1].columns[0].rows.len(), 1);
 
         l.apply(Op::Move(
-            "pulse".into(),
-            Target::Around("mfd".into(), false),
+            "live-charts".into(),
+            Target::Around("character-actions".into(), false),
         ));
-        let (s, c, r, _) = l.find("pulse").unwrap();
-        assert_eq!(l.screens[s].id, "ship");
+        let (s, c, r, _) = l.find("live-charts").unwrap();
+        assert_eq!(l.screens[s].id, "interaction");
         assert_eq!(r, 0);
-        assert_eq!(l.screens[s].columns[c].rows[1].blocks, vec!["mfd"]);
+        assert_eq!(
+            l.screens[s].columns[c].rows[1].blocks,
+            vec!["character-actions"]
+        );
         every_block_once(&l);
     }
 
     #[test]
     fn tray_and_back() {
         let mut l = Layout::default();
-        l.apply(Op::Move("radiation".into(), Target::Tray));
-        assert!(l.find("radiation").is_none());
-        assert!(l.hidden.contains(&"radiation".to_string()));
+        l.apply(Op::Move("emotes".into(), Target::Tray));
+        assert!(l.find("emotes").is_none());
+        assert!(l.hidden.contains(&"emotes".to_string()));
         // From the tray onto a block: they trade places.
-        l.apply(Op::Move("radiation".into(), Target::Swap("post".into())));
-        assert!(l.find("radiation").is_some());
-        assert!(l.hidden.contains(&"post".to_string()));
+        l.apply(Op::Move(
+            "emotes".into(),
+            Target::Swap("session-info".into()),
+        ));
+        assert!(l.find("emotes").is_some());
+        assert!(l.hidden.contains(&"session-info".to_string()));
         every_block_once(&l);
     }
 
@@ -821,16 +793,16 @@ mod tests {
         let s = l.screens.len() - 1;
         assert_eq!(l.screens[s].id, "screen-1");
         assert_eq!(l.screens[s].columns.len(), 3);
-        l.apply(Op::Move("mfd".into(), Target::Screen(s)));
-        assert_eq!(l.find("mfd").unwrap().0, s);
+        l.apply(Op::Move("live-charts".into(), Target::Screen(s)));
+        assert_eq!(l.find("live-charts").unwrap().0, s);
         // An empty column goes; one with blocks stays.
-        let c = l.find("mfd").unwrap().1;
+        let c = l.find("live-charts").unwrap().1;
         let empty = (0..3).find(|i| *i != c).unwrap();
         assert!(l.apply(Op::RemoveColumn(s, empty)));
-        assert!(!l.apply(Op::RemoveColumn(s, l.find("mfd").unwrap().1)));
+        assert!(!l.apply(Op::RemoveColumn(s, l.find("live-charts").unwrap().1)));
         // Removing the screen sends its blocks to the tray; built-in screens stay.
         assert!(l.apply(Op::RemoveScreen(s)));
-        assert!(l.hidden.contains(&"mfd".to_string()));
+        assert!(l.hidden.contains(&"live-charts".to_string()));
         assert!(!l.apply(Op::RemoveScreen(0)));
         every_block_once(&l);
     }
@@ -838,27 +810,29 @@ mod tests {
     #[test]
     fn resize_keeps_totals() {
         let mut l = Layout::default();
-        let total: f32 = l.screens[1].columns.iter().map(|c| c.width).sum();
-        l.apply(Op::ResizeColumn(1, 0, 0.1));
-        l.apply(Op::ResizeColumn(1, 1, -5.0)); // clamped
-        let after: f32 = l.screens[1].columns.iter().map(|c| c.width).sum();
+        l.apply(Op::AddScreen("Mine".into()));
+        let s = l.screens.len() - 1;
+        let total: f32 = l.screens[s].columns.iter().map(|c| c.width).sum();
+        l.apply(Op::ResizeColumn(s, 0, 0.1));
+        l.apply(Op::ResizeColumn(s, 1, -5.0)); // clamped
+        let after: f32 = l.screens[s].columns.iter().map(|c| c.width).sum();
         assert!((total - after).abs() < 1e-5);
-        assert!(l.screens[1].columns.iter().all(|c| c.width > 0.0));
+        assert!(l.screens[s].columns.iter().all(|c| c.width > 0.0));
     }
 
     #[test]
     fn floating_blocks() {
         let mut l = Layout::default();
-        assert!(l.apply(Op::Float("mfd".into(), true)));
-        assert!(!l.apply(Op::Float("mfd".into(), true)), "once");
-        assert!(l.floating("mfd"));
-        assert!(l.find("mfd").is_some(), "keeps its place");
-        assert!(l.apply(Op::BlockOnTop("mfd".into(), true)));
+        assert!(l.apply(Op::Float("mfd-1".into(), true)));
+        assert!(!l.apply(Op::Float("mfd-1".into(), true)), "once");
+        assert!(l.floating("mfd-1"));
+        assert!(l.find("mfd-1").is_some(), "keeps its place");
+        assert!(l.apply(Op::BlockOnTop("mfd-1".into(), true)));
         assert_eq!(l.floating[0].on_top, Some(true));
         // Hidden blocks do not float.
-        l.apply(Op::Move("mfd".into(), Target::Tray));
-        assert!(!l.floating("mfd"));
-        assert!(!l.apply(Op::Float("mfd".into(), true)));
+        l.apply(Op::Move("mfd-1".into(), Target::Tray));
+        assert!(!l.floating("mfd-1"));
+        assert!(!l.apply(Op::Float("mfd-1".into(), true)));
         // Unknown or unplaced ones are dropped when loaded.
         l.floating.push(Floating {
             id: "nonsense".into(),
@@ -870,29 +844,23 @@ mod tests {
         // A removed screen's blocks stop floating.
         l.apply(Op::AddScreen("Mine".into()));
         let s = l.screens.len() - 1;
-        l.apply(Op::Move("pulse".into(), Target::Column(s, 0)));
-        assert!(l.apply(Op::Float("pulse".into(), true)));
+        l.apply(Op::Move("emotes".into(), Target::Column(s, 0)));
+        assert!(l.apply(Op::Float("emotes".into(), true)));
         assert!(l.apply(Op::RemoveScreen(s)));
-        assert!(!l.floating("pulse"));
+        assert!(!l.floating("emotes"));
     }
 
     #[test]
     fn a_new_block_takes_the_room_the_default_made_for_it() {
-        // The SHIP screen's right column as it was before CONTROLS.
+        // The INTERACTION panel as it would be before EMOTES.
         let mut l = Layout::default();
-        let c = &mut l.screens[2].columns[2];
-        c.rows = vec![
-            row(0.62, &["annunciators"]),
-            row(0.2, &["landing"]),
-            row(0.18, &["emergency"]),
-        ];
+        l.screens[2].columns[0].rows = vec![row(1.0, &["character-actions"])];
         l.normalize();
-        let rows = &l.screens[2].columns[2].rows;
+        let rows = &l.screens[2].columns[0].rows;
         let names: Vec<&str> = rows.iter().map(|r| r.blocks[0].as_str()).collect();
-        assert_eq!(names, ["annunciators", "controls", "landing", "emergency"]);
+        assert_eq!(names, ["character-actions", "emotes"]);
         let total: f32 = rows.iter().map(|r| r.height).sum();
-        let want = [0.6, 0.16, 0.12, 0.12];
-        for (r, w) in rows.iter().zip(want) {
+        for (r, w) in rows.iter().zip([0.17, 0.83]) {
             assert!((r.height / total - w).abs() < 0.01, "{:?}", rows);
         }
     }
@@ -900,18 +868,18 @@ mod tests {
     #[test]
     fn new_column_and_new_screen_from_a_block() {
         let mut l = Layout::default();
-        let cols = l.screens[2].columns.len();
-        assert!(l.apply(Op::Move("pulse".into(), Target::NewColumn(2))));
-        assert_eq!(l.screens[2].columns.len(), cols + 1);
-        assert_eq!(l.find("pulse").map(|p| (p.0, p.1)), Some((2, cols)));
+        let cols = l.screens[1].columns.len();
+        assert!(l.apply(Op::Move("emotes".into(), Target::NewColumn(1))));
+        assert_eq!(l.screens[1].columns.len(), cols + 1);
+        assert_eq!(l.find("emotes").map(|p| (p.0, p.1)), Some((1, cols)));
         let screens = l.screens.len();
-        assert!(l.apply(Op::Move("pulse".into(), Target::NewScreen)));
+        assert!(l.apply(Op::Move("emotes".into(), Target::NewScreen)));
         assert_eq!(l.screens.len(), screens + 1);
-        assert_eq!(l.find("pulse"), Some((screens, 0, 0, 0)));
+        assert_eq!(l.find("emotes"), Some((screens, 0, 0, 0)));
         assert!(!l.screens[screens].is_builtin());
         // From the tray too.
-        l.apply(Op::Move("fuel".into(), Target::Tray));
-        assert!(l.apply(Op::Move("fuel".into(), Target::NewScreen)));
+        l.apply(Op::Move("session-info".into(), Target::Tray));
+        assert!(l.apply(Op::Move("session-info".into(), Target::NewScreen)));
         assert!(l.hidden.is_empty());
         every_block_once(&l);
     }
@@ -926,7 +894,7 @@ mod tests {
         l.apply(Op::AddScreen("Mine".into()));
         l.apply(Op::Detach(1, true));
         l.apply(Op::ScreenOnTop(1, true));
-        l.apply(Op::Float("pulse".into(), true));
+        l.apply(Op::Float("emotes".into(), true));
         let text = toml::to_string_pretty(&Wrap { layout: l.clone() }).unwrap();
         let back: Wrap = toml::from_str(&text).unwrap();
         assert_eq!(back.layout, l);

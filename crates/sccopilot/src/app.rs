@@ -60,25 +60,17 @@ pub enum MfdPage {
     Navigation,
     /// The ship: its top view in the shield, armour and hull rings, its systems.
     Status,
-    /// Power distribution.
-    Power,
     Weapons,
 }
 
 impl MfdPage {
-    pub const ALL: [MfdPage; 4] = [
-        MfdPage::Navigation,
-        MfdPage::Status,
-        MfdPage::Power,
-        MfdPage::Weapons,
-    ];
+    pub const ALL: [MfdPage; 3] = [MfdPage::Navigation, MfdPage::Status, MfdPage::Weapons];
 
     /// The page's name, under the display.
     pub fn label(self) -> &'static str {
         match self {
             MfdPage::Navigation => "NAVIGATION",
             MfdPage::Status => "STATUS",
-            MfdPage::Power => "POWER",
             MfdPage::Weapons => "WEAPONS",
         }
     }
@@ -163,13 +155,15 @@ pub struct CoPilot {
     rename: Option<(String, String)>,
     /// The page each MFD block shows (absent: its default, see [crate::actions::default_page]).
     pub mfd_pages: std::collections::HashMap<&'static str, MfdPage>,
-    /// Journal entries removed by the user (event seq), and everything up to a "clear".
+    /// The last two minutes of the changing values (TELEMETRY), and the one shown large.
+    pub history: crate::telemetry::History,
+    pub chart: usize,
     /// Journal entries closed by the user: (seq, time), as seq starts over with ScMon.
     pub dismissed: HashSet<(u64, i64)>,
     /// "Clear": events up to this time are hidden.
     pub cleared_at_ms: i64,
-    /// Ship actions from the game catalog (5.x), for LANDING / DOCKING.
-    pub ship_actions: Option<Vec<GameAction>>,
+    /// The game's action catalog (5.x): what the buttons may send.
+    pub game_actions: Option<Vec<GameAction>>,
     actions_asked: Option<Instant>,
     /// The catalog request in flight (it may take seconds: never on the UI thread).
     actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
@@ -177,8 +171,6 @@ pub struct CoPilot {
     show_settings: bool,
     draft: Settings,
     fullscreen: bool,
-    /// Hold-to-activate start per button id.
-    pub holds: std::collections::HashMap<&'static str, Instant>,
 }
 
 impl CoPilot {
@@ -225,15 +217,16 @@ impl CoPilot {
             cmd,
             gpws,
             mfd_pages: Default::default(),
+            history: Default::default(),
+            chart: 0,
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
-            ship_actions: None,
+            game_actions: None,
             actions_asked: None,
             actions_rx: None,
             toast: None,
             show_settings: false,
             fullscreen: false,
-            holds: Default::default(),
         }
     }
 
@@ -263,7 +256,7 @@ impl CoPilot {
             self.settings.sound,
             ctx.clone(),
         );
-        self.ship_actions = None;
+        self.game_actions = None;
         self.actions_rx = None;
     }
 
@@ -296,19 +289,19 @@ impl CoPilot {
             };
             self.toast = Some((text, color, Instant::now()));
         }
-        // The ship action catalog, once per connection while the client takes actions; an
+        // The action catalog, once per connection while the client takes actions; an
         // empty list (before the character spawned) is asked again.
         if let Some(rx) = &self.actions_rx {
             match rx.try_recv() {
                 Ok(list) => {
-                    self.ship_actions = list;
+                    self.game_actions = list;
                     self.actions_rx = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.actions_rx = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if self.ship_actions.is_none()
+        if self.game_actions.is_none()
             && self.actions_rx.is_none()
             && self.writable()
             && self
@@ -319,10 +312,7 @@ impl CoPilot {
             let (tx, rx) = mpsc::channel();
             let (client, ctx) = (self.client.clone(), self.cmd.ctx.clone());
             std::thread::spawn(move || {
-                let list = client
-                    .actions("vehicle/actions")
-                    .ok()
-                    .filter(|l| !l.is_empty());
+                let list = client.actions("actions").ok().filter(|l| !l.is_empty());
                 let _ = tx.send(list);
                 ctx.request_repaint();
             });
@@ -411,11 +401,9 @@ impl CoPilot {
         for si in 0..self.settings.layout.screens.len() {
             let s = &self.settings.layout.screens[si];
             let glyph = match s.id.as_str() {
-                "character" => icon::USER,
-                "flight" => icon::AIRPLANE_TILT,
-                "ship" => icon::ROCKET,
                 "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
-                "session" => icon::LIST_BULLETS,
+                "telemetry" => icon::CHART_LINE,
+                "interaction" => icon::HAND_TAP,
                 _ => icon::SQUARES_FOUR,
             };
             let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
@@ -918,6 +906,7 @@ impl eframe::App for CoPilot {
         egui::Panel::bottom("bottom")
             .frame(bar)
             .show(root, |ui| self.bottom_bar(ui));
+        self.sample_history();
         let mut ops = Vec::new();
         if self.editing {
             let tray = egui::Frame::new()

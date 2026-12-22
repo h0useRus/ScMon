@@ -2,18 +2,12 @@
 //! silhouettes with shield arcs, MFD buttons, annunciator tiles. Everything uses the launcher
 //! palette from sc-ui; the drawings are our own (no game assets).
 
-use std::f32::consts::PI;
-
 use egui::{
     Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Vec2, pos2,
     vec2,
 };
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MUTED, OK, PANEL_2, TEXT, WARN};
+use sc_ui::{ACCENT, BAD, GLOW, LINE, LINE_STRONG, MUTED, OK, PANEL_2, TEXT, WARN};
 use scmon_model::{BodyPart, BodyParts, Injury};
-
-pub fn big(size: f32) -> FontId {
-    FontId::proportional(size)
-}
 
 /// Points along an arc (angles in radians, 0 = right, clockwise on screen).
 pub fn arc_points(center: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
@@ -35,185 +29,6 @@ pub fn glow_line(painter: &egui::Painter, pts: Vec<Pos2>, width: f32, color: Col
     painter.add(Shape::line(pts, Stroke::new(width, color)));
 }
 
-/// 270° arc gauge with an icon in the middle and a value under it (Health, Oxygen...).
-/// `ratio` None: no data (empty track).
-pub fn arc_gauge(ui: &mut egui::Ui, size: f32, ratio: Option<f32>, color: Color32, glyph: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
-    let c = rect.center();
-    let size = size.min(rect.width());
-    let r = size * 0.42;
-    let p = ui.painter();
-    let start = PI * 0.75;
-    let sweep = PI * 1.5;
-    p.add(Shape::line(
-        arc_points(c, r, start, start + sweep),
-        Stroke::new(5.0, LINE),
-    ));
-    if let Some(v) = ratio {
-        let v = v.clamp(0.0, 1.0);
-        if v > 0.002 {
-            glow_line(p, arc_points(c, r, start, start + sweep * v), 5.0, color);
-        }
-    }
-    p.text(
-        c,
-        Align2::CENTER_CENTER,
-        glyph,
-        big(size * 0.3),
-        if ratio.is_some() { TEXT } else { MUTED },
-    );
-}
-
-/// Gradient arc with a marker (Pressure, Outside temperature, Radiation): `t` in 0..1.
-pub fn dial(ui: &mut egui::Ui, size: f32, t: Option<f32>, colors: &[Color32], glyph: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
-    let c = rect.center();
-    let size = size.min(rect.width());
-    let r = size * 0.42;
-    let p = ui.painter();
-    let start = PI * 0.75;
-    let sweep = PI * 1.5;
-    let n = 48;
-    for i in 0..n {
-        let a0 = start + sweep * i as f32 / n as f32;
-        let a1 = start + sweep * (i + 1) as f32 / n as f32;
-        let col = gradient(colors, i as f32 / (n - 1) as f32);
-        p.add(Shape::line(
-            arc_points(c, r, a0, a1 + 0.01),
-            Stroke::new(4.0, col),
-        ));
-    }
-    if let Some(t) = t {
-        let a = start + sweep * t.clamp(0.0, 1.0);
-        let m = c + vec2(a.cos(), a.sin()) * r;
-        p.circle_filled(m, 6.0, Color32::WHITE);
-        p.circle_stroke(m, 8.0, Stroke::new(2.0, GLOW.gamma_multiply(0.5)));
-    }
-    p.text(
-        c,
-        Align2::CENTER_CENTER,
-        glyph,
-        big(size * 0.3),
-        if t.is_some() { TEXT } else { MUTED },
-    );
-}
-
-fn gradient(colors: &[Color32], t: f32) -> Color32 {
-    if colors.len() == 1 {
-        return colors[0];
-    }
-    let x = t.clamp(0.0, 1.0) * (colors.len() - 1) as f32;
-    let i = (x.floor() as usize).min(colors.len() - 2);
-    let f = x - i as f32;
-    let (a, b) = (colors[i], colors[i + 1]);
-    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * f) as u8;
-    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
-}
-
-/// Big number with a small unit, centered: `86 %`.
-pub fn value(ui: &mut egui::Ui, text: &str, unit: &str, color: Color32) {
-    ui.vertical_centered(|ui| {
-        ui.horizontal(|ui| {
-            let w = text.len() as f32 * 11.0 + unit.len() as f32 * 7.0;
-            ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
-            ui.label(
-                egui::RichText::new(text)
-                    .font(big(20.0))
-                    .color(color)
-                    .strong(),
-            );
-            if !unit.is_empty() {
-                ui.label(egui::RichText::new(unit).small().color(MUTED));
-            }
-        });
-    });
-}
-
-/// Horizontal bar 0..1 with a label and percentage (fuel).
-pub fn bar(ui: &mut egui::Ui, label: &str, ratio: Option<f32>, color: Color32) {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(label).color(TEXT).strong());
-        let w = (ui.available_width() - 56.0).max(40.0);
-        let (rect, _) = ui.allocate_exact_size(vec2(w, 12.0), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(rect, 1.0, BG_DEEP);
-        p.rect_stroke(rect, 1.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
-        if let Some(r) = ratio {
-            let fill = Rect::from_min_size(
-                rect.min,
-                vec2(rect.width() * r.clamp(0.0, 1.0), rect.height()),
-            );
-            p.rect_filled(fill.shrink(1.0), 0.0, color);
-        }
-        ui.label(
-            egui::RichText::new(ratio.map_or("—".into(), |r| format!("{:.0} %", r * 100.0)))
-                .color(MUTED)
-                .monospace(),
-        );
-    });
-}
-
-/// Heart-rate trace from recent samples.
-pub fn ecg(ui: &mut egui::Ui, height: f32, history: &[f32], bpm: f32, t: f64) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let p = ui.painter();
-    let mid = rect.center().y;
-    // A synthetic PQRST beat at the reported rate, scrolling.
-    let beat = 60.0 / bpm.max(30.0) as f64;
-    let n = 120;
-    let pts: Vec<Pos2> = (0..n)
-        .map(|i| {
-            let x = rect.left() + rect.width() * i as f32 / (n - 1) as f32;
-            let ts = t - (n - 1 - i) as f64 * 0.025;
-            let ph = (ts / beat).fract() as f32;
-            let y = match ph {
-                v if (0.10..0.14).contains(&v) => -0.15,
-                v if (0.20..0.22).contains(&v) => 0.25,
-                v if (0.22..0.26).contains(&v) => -1.0,
-                v if (0.26..0.29).contains(&v) => 0.45,
-                v if (0.45..0.55).contains(&v) => -0.2,
-                _ => 0.0,
-            };
-            pos2(x, mid + y * height * 0.42)
-        })
-        .collect();
-    let _ = history;
-    glow_line(p, pts, 2.0, GLOW);
-}
-
-/// Vertical thermometer: `ratio` of the column filled.
-pub fn thermometer(ui: &mut egui::Ui, height: f32, ratio: Option<f32>, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let p = ui.painter();
-    let x = rect.center().x + 14.0;
-    let tube = Rect::from_center_size(pos2(x, rect.center().y - 6.0), vec2(8.0, height - 26.0));
-    p.rect_filled(tube, 4.0, BG_DEEP);
-    p.rect_stroke(
-        tube,
-        4.0,
-        Stroke::new(1.0, LINE_STRONG),
-        StrokeKind::Outside,
-    );
-    let bulb = pos2(x, tube.bottom() + 6.0);
-    p.circle_filled(bulb, 8.0, color);
-    if let Some(r) = ratio {
-        let h = tube.height() * r.clamp(0.0, 1.0);
-        let fill = Rect::from_min_max(pos2(tube.left(), tube.bottom() - h), tube.right_bottom());
-        p.rect_filled(fill, 4.0, color);
-    }
-    p.text(
-        pos2(rect.center().x - 22.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        egui_phosphor_person(),
-        big(22.0),
-        TEXT,
-    );
-}
-
-fn egui_phosphor_person() -> &'static str {
-    sc_ui::icon::PERSON
-}
-
 /// The color of an injury tier: amber, orange, red. `None` for no injury.
 pub fn injury_color(injury: Injury) -> Option<Color32> {
     match injury {
@@ -224,24 +39,7 @@ pub fn injury_color(injury: Injury) -> Option<Color32> {
     }
 }
 
-/// The biometrics figure: the X-ray body (assets/body/male.png) on a dot grid. It glows blue,
-/// turning amber and red as health drops; each injured body part takes the color of its injury
-/// tier (severe ones throb); the heart glows orange with the heart rate. Returns the response
-/// and the body part under the pointer.
-pub fn body_figure(
-    ui: &mut egui::Ui,
-    height: f32,
-    health: Option<f32>,
-    injuries: Option<&BodyParts>,
-    bpm: f32,
-    t: f64,
-) -> (Response, Option<BodyPart>) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let part = body_figure_in(ui, rect, &resp, health, injuries, bpm, t);
-    (resp, part)
-}
-
-/// [`body_figure`] drawn in `rect`, which `resp` senses; returns the body part under the pointer.
+/// The body figure drawn in `rect`, which `resp` senses; returns the body part under the pointer.
 pub fn body_figure_in(
     ui: &egui::Ui,
     rect: Rect,
@@ -464,45 +262,6 @@ fn body_textures(ctx: &egui::Context) -> BodyTextures {
     t
 }
 
-/// Big centered icon tile with a caption (Locomotion, Gravity, Atmosphere).
-pub fn icon_tile(ui: &mut egui::Ui, size: f32, glyph: &str, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
-    let size = size.min(rect.width());
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        glyph,
-        big(size * 0.55),
-        color,
-    );
-}
-
-/// A text glyph drawn as the icon (O₂).
-pub fn text_icon(ui: &mut egui::Ui, size: f32, text: &str, ratio: Option<f32>, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), size), Sense::hover());
-    let c = rect.center();
-    let size = size.min(rect.width());
-    let r = size * 0.42;
-    let p = ui.painter();
-    let start = PI * 0.75;
-    let sweep = PI * 1.5;
-    p.add(Shape::line(
-        arc_points(c, r, start, start + sweep),
-        Stroke::new(5.0, LINE),
-    ));
-    if let Some(v) = ratio
-        && v > 0.002
-    {
-        glow_line(
-            p,
-            arc_points(c, r, start, start + sweep * v.clamp(0.0, 1.0)),
-            5.0,
-            color,
-        );
-    }
-    p.text(c, Align2::CENTER_CENTER, text, big(size * 0.26), TEXT);
-}
-
 // ------------------------------------------------------------------ ship
 
 /// Our own generic fighter, top view, in a unit box (-1..1), nose up.
@@ -669,132 +428,6 @@ pub fn annunciator(
     resp
 }
 
-/// Pill switch like the POWER panel's (lit blue when on). Returns the click response.
-pub fn power_switch(ui: &mut egui::Ui, on: Option<bool>, enabled: bool) -> Response {
-    let size = vec2(64.0, 26.0);
-    let (rect, resp) = ui.allocate_exact_size(
-        size,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let p = ui.painter();
-    let lit = on == Some(true);
-    if lit {
-        p.rect_filled(rect.expand(3.0), 16.0, GLOW.gamma_multiply(0.12));
-    }
-    p.rect_filled(rect, 13.0, BG_DEEP);
-    p.rect_stroke(
-        rect,
-        13.0,
-        Stroke::new(1.5, if lit { GLOW } else { LINE_STRONG }),
-        StrokeKind::Inside,
-    );
-    let x = if lit {
-        rect.right() - 13.0
-    } else {
-        rect.left() + 13.0
-    };
-    let knob = pos2(x, rect.center().y);
-    p.circle_filled(
-        knob,
-        8.5,
-        if lit {
-            GLOW
-        } else if on.is_none() {
-            LINE
-        } else {
-            MUTED.gamma_multiply(0.5)
-        },
-    );
-    if lit {
-        p.circle_filled(knob, 4.0, Color32::WHITE);
-    }
-    if enabled && resp.hovered() {
-        p.rect_stroke(
-            rect.expand(1.0),
-            14.0,
-            Stroke::new(1.0, ACCENT),
-            StrokeKind::Outside,
-        );
-    }
-    resp
-}
-
-/// Slanted, framed action button (LANDING/DOCKING, EMERGENCY). `progress` 0..1 draws the
-/// hold-to-activate fill.
-pub fn slant_button(
-    ui: &mut egui::Ui,
-    size: Vec2,
-    title: &str,
-    sub: &str,
-    color: Color32,
-    enabled: bool,
-    progress: f32,
-) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        size,
-        if enabled {
-            Sense::click_and_drag()
-        } else {
-            Sense::hover()
-        },
-    );
-    let p = ui.painter();
-    let k = 8.0;
-    let pts = vec![
-        rect.left_top() + vec2(k, 0.0),
-        rect.right_top(),
-        rect.right_bottom() - vec2(k, 0.0),
-        rect.left_bottom(),
-    ];
-    let fill = if enabled {
-        color.gamma_multiply(0.10)
-    } else {
-        PANEL_2
-    };
-    p.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
-    if progress > 0.0 {
-        let w = rect.width() * progress.clamp(0.0, 1.0);
-        let r = Rect::from_min_size(rect.min, vec2(w, rect.height()));
-        p.with_clip_rect(r).add(Shape::convex_polygon(
-            pts.clone(),
-            color.gamma_multiply(0.45),
-            Stroke::NONE,
-        ));
-    }
-    let stroke_col = if !enabled {
-        LINE
-    } else if resp.hovered() {
-        color
-    } else {
-        color.gamma_multiply(0.7)
-    };
-    p.add(Shape::closed_line(pts, Stroke::new(1.5, stroke_col)));
-    let tc = if enabled {
-        TEXT
-    } else {
-        MUTED.gamma_multiply(0.6)
-    };
-    p.text(
-        rect.center() - vec2(0.0, 7.0),
-        Align2::CENTER_CENTER,
-        title,
-        FontId::proportional(13.5),
-        tc,
-    );
-    p.text(
-        rect.center() + vec2(0.0, 10.0),
-        Align2::CENTER_CENTER,
-        sub,
-        FontId::proportional(10.0),
-        MUTED,
-    );
-    resp
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -842,7 +475,9 @@ mod tests {
                 };
                 let mut out = ctx.run_ui(input, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    found = body_figure(ui, 900.0, Some(1.0), None, 70.0, 0.0).1;
+                    let (rect, resp) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 900.0), Sense::hover());
+                    found = body_figure_in(ui, rect, &resp, Some(1.0), None, 70.0, 0.0);
                 });
                 out.textures_delta.clear();
             }

@@ -38,7 +38,7 @@ impl Default for Settings {
             sound: false,
             zoom: 1.0,
             window: None,
-            page: "character".into(),
+            page: "mfds".into(),
             layout: crate::layout::Layout::default(),
         }
     }

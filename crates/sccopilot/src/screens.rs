@@ -9,7 +9,7 @@ use egui::{
 use sc_ui::{ACCENT, BG_DEEP, GLOW, LINE, MUTED, PANEL, TEXT, icon};
 
 use crate::app::CoPilot;
-use crate::layout::{self, Op, SMALL, Target};
+use crate::layout::{self, Op, Target};
 use crate::settings;
 use crate::ship::Do;
 
@@ -79,39 +79,15 @@ impl CoPilot {
     /// Draws one block.
     fn block(&mut self, id: &str, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         match id {
-            "conditions" => self.conditions_block(ui),
-            "journal" => self.journal(ui),
-            "health" => self.health_block(ui),
-            "pulse" => self.pulse_block(ui),
-            "body-temp" => self.body_temp_block(ui),
-            "biometrics" => self.biometrics_block(ui),
-            "vehicle" => self.vehicle_block(ui),
-            "gear-mode" => self.gear_mode_block(ui),
-            "boost-fuel" => self.boost_fuel_block(ui),
-            "mfd-flight" => self.mfd(ui, todo, "mfd-flight"),
-            "shields" => self.shields_block(ui),
-            "quantum" => self.quantum_block(ui),
-            "power" => self.power_panel(ui, todo),
-            "power-pips" => self.power_pips_block(ui, todo),
-            "fuel" => self.fuel_panel(ui),
-            "mfd" => self.mfd(ui, todo, "mfd"),
             "mfd-1" => self.mfd(ui, todo, "mfd-1"),
             "mfd-2" => self.mfd(ui, todo, "mfd-2"),
-            "annunciators" => self.annunciators(ui, todo),
-            "landing" => self.landing(ui, todo),
-            "controls" => self.controls(ui, todo),
-            "emergency" => self.emergency(ui, todo),
-            "player" => self.player_block(ui),
-            "location" => self.location_block(ui),
-            "contract" => self.contract_block(ui),
-            "session" => self.session_block(ui),
-            "network" => self.network_block(ui),
-            "scmon" => self.scmon_block(ui),
-            other => {
-                if let Some(i) = SMALL.iter().position(|s| *s == other) {
-                    self.small_block(ui, i);
-                }
-            }
+            "warning-lamps" => self.warning_lamps(ui),
+            "main-actions" => self.main_actions(ui, todo),
+            "session-info" => self.session_info(ui),
+            "live-charts" => self.live_charts(ui),
+            "character-actions" => self.character_actions(ui, todo),
+            "emotes" => self.emotes(ui, todo),
+            _ => {}
         }
     }
 
@@ -143,6 +119,12 @@ impl CoPilot {
                 ops.push(Op::Move(d.0.clone(), Target::NewColumn(si)));
             }
         }
+        // A screen of a set shape (the MFD screen: an iPad's 4:3) in the largest such rectangle,
+        // centred.
+        if let Some(aspect) = layout::screen_aspect(&screen.id) {
+            let w = rect.width().min(rect.height() * aspect);
+            rect = Rect::from_center_size(rect.center(), vec2(w, w / aspect));
+        }
         let cols = &screen.columns;
         let wsum: f32 = cols.iter().map(|c| c.width).sum::<f32>().max(1e-3);
         let wpx = rect.width() - GAP * (cols.len().saturating_sub(1)) as f32;
@@ -156,13 +138,15 @@ impl CoPilot {
             for (ri, r) in c.rows.iter().enumerate() {
                 let h = hpx * r.height / hsum;
                 let rrect = Rect::from_min_size(pos2(crect.left(), y), vec2(w, h));
+                // Side by side by their weights (most blocks alike, see layout::block_weight).
                 let n = r.blocks.len().max(1) as f32;
-                let bw = (w - GAP * (n - 1.0)) / n;
-                for (bi, id) in r.blocks.iter().enumerate() {
-                    let brect = Rect::from_min_size(
-                        pos2(rrect.left() + (bw + GAP) * bi as f32, rrect.top()),
-                        vec2(bw, h),
-                    );
+                let free = w - GAP * (n - 1.0);
+                let wsum: f32 = r.blocks.iter().map(|b| layout::block_weight(b)).sum();
+                let mut bx = rrect.left();
+                for id in r.blocks.iter() {
+                    let bw = free * layout::block_weight(id) / wsum.max(1e-3);
+                    let brect = Rect::from_min_size(pos2(bx, rrect.top()), vec2(bw, h));
+                    bx += bw + GAP;
                     let mut child = ui.new_child(
                         UiBuilder::new()
                             .id_salt(("block", id.as_str()))

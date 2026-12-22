@@ -1,11 +1,9 @@
 //! SHIP blocks: POWER (switches, status), FUEL, the MFDs (the display, the arrows under it or a
-//! right click on it turn its page: NAVIGATION, STATUS, POWER, WEAPONS), ANNUNCIATORS (caution/warning, advisory, countermeasures),
+//! right click on it turn its page: NAVIGATION, STATUS, WEAPONS), ANNUNCIATORS (caution/warning, advisory, countermeasures),
 //! LANDING/DOCKING and EMERGENCY.
 
-use std::time::{Duration, Instant};
-
 use egui::{Align2, FontId, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK, TEXT, WARN, level_color};
+use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK, TEXT, WARN};
 use scmon_model::*;
 use serde_json::json;
 
@@ -19,6 +17,10 @@ pub(crate) enum Do {
     Post(&'static str, String, serde_json::Value),
     /// An action ([crate::actions]): an MFD's page.
     Action(Action),
+    /// Journal entries closed (seq, time).
+    Dismiss(Vec<(u64, i64)>),
+    /// The journal's CLEAR: everything so far.
+    ClearJournal,
 }
 
 /// The ship's systems for the SHIP page, most important first: lit green while on, amber or red
@@ -55,6 +57,95 @@ fn ship_status(
     })
 }
 
+/// The caution / warning lamps (ANNUNCIATORS, WARNINGS): caption, second line, lamp and
+/// flashing.
+fn caution_lamps(
+    warn: Option<&Warnings>,
+    fuel: Option<&Fuel>,
+    boost: Option<&Boost>,
+) -> [(&'static str, &'static str, (Lamp, bool)); 12] {
+    let wl = |f: fn(&Warnings) -> WarningLevel| warn.map_or((Lamp::Off, false), |w| lamp_of(f(w)));
+    let low_fuel = fuel.is_some_and(|f| f.hydrogen_ratio < 0.15);
+    let crit = boost.is_some_and(|b| b.critical);
+    [
+        ("MISL", "", wl(|w| w.misl)),
+        ("HIT", "", wl(|w| w.hit)),
+        ("PROX", "", wl(|w| w.prox)),
+        ("PWR", "", wl(|w| w.pwr)),
+        ("THR", "", wl(|w| w.thr)),
+        ("SHLD", "", wl(|w| w.shld)),
+        ("WPN", "", wl(|w| w.wpn)),
+        ("COOL", "", wl(|w| w.cool)),
+        ("RADR", "", wl(|w| w.radr)),
+        ("QDRV", "", wl(|w| w.qdrv)),
+        (
+            "FUEL",
+            "LOW H₂",
+            (if low_fuel { Lamp::Caution } else { Lamp::Off }, false),
+        ),
+        (
+            "BOOST",
+            "CRIT",
+            (if crit { Lamp::Caution } else { Lamp::Off }, true),
+        ),
+    ]
+}
+
+/// One tile of a strip: caption, second line, lamp, flashing, what a click does.
+type Tile = (&'static str, &'static str, Lamp, bool, Option<Do>);
+
+/// Tiles in the grid that suits the block (a strip, or a column when it is narrow and tall);
+/// a click on a tile with an action (and ScMon writable) pushes it.
+fn tile_strip(
+    ui: &mut egui::Ui,
+    tiles: Vec<Tile>,
+    writable: bool,
+    tip: &str,
+    t: f64,
+    todo: &mut Vec<Do>,
+) {
+    let gap = 6.0;
+    let n = tiles.len().max(1);
+    let (per_row, rows) = grid(n, ui.available_size(), gap);
+    let tw = (ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32;
+    let th = ((ui.available_height() - gap * (rows as f32 - 1.0)) / rows as f32).clamp(24.0, 64.0);
+    let mut tiles = tiles.into_iter();
+    for _ in 0..rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (a, b, lamp, flashing, act) in tiles.by_ref().take(per_row) {
+                let clickable = act.is_some() && writable;
+                let mut resp = w::annunciator(ui, vec2(tw, th), a, b, lamp, flashing, clickable, t);
+                if act.is_some() {
+                    resp = resp.on_hover_text(tip);
+                }
+                if resp.clicked()
+                    && clickable
+                    && let Some(d) = act
+                {
+                    todo.push(d);
+                }
+            }
+        });
+    }
+}
+
+/// Columns and rows for `n` tiles in `size`: the largest tiles, a tile counted by the smaller
+/// of its height and a third of its width (they read best about three times as wide as high).
+fn grid(n: usize, size: egui::Vec2, gap: f32) -> (usize, usize) {
+    // Full rows only: no half-empty last row.
+    (1..=n)
+        .filter(|cols| n.is_multiple_of(*cols))
+        .map(|cols| {
+            let rows = n.div_ceil(cols);
+            let tw = (size.x - gap * (cols as f32 - 1.0)) / cols as f32;
+            let th = (size.y - gap * (rows as f32 - 1.0)) / rows as f32;
+            (cols, rows, (tw / 3.0).min(th))
+        })
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+        .map_or((n, 1), |(c, r, _)| (c, r))
+}
+
 fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
     if l.is_major() {
         (Lamp::Warning, l.is_flashing())
@@ -65,8 +156,6 @@ fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
     }
 }
 
-const HOLD: Duration = Duration::from_millis(1500);
-
 impl CoPilot {
     /// Runs what the clicks asked for, after drawing.
     pub(crate) fn apply(&mut self, todo: Vec<Do>) {
@@ -75,6 +164,10 @@ impl CoPilot {
                 Do::Patch(label, res, body) => self.cmd.patch(label, res, body),
                 Do::Post(label, path, body) => self.cmd.post(label, path, body),
                 Do::Action(a) => self.run_action(a),
+                Do::Dismiss(entries) => self.dismissed.extend(entries),
+                Do::ClearJournal => {
+                    self.cleared_at_ms = self.live.events.front().map_or(0, |e| e.at_unix_ms);
+                }
             }
         }
     }
@@ -85,147 +178,6 @@ impl CoPilot {
         } else {
             self.tr("readonly-tip")
         }
-    }
-
-    pub(crate) fn power_panel(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
-        let power = self.live.data::<Power>("vehicle/power");
-        let vehicle = self.live.data::<Vehicle>("vehicle");
-        let writable = self.writable();
-        cell_card(ui, "POWER", ACCENT, |ui| {
-            // Status plate.
-            let (text, color) = match (&vehicle, &power) {
-                (None, _) => (self.tr("no-vehicle"), sc_ui::GRAY),
-                (Some(_), Some(p)) if p.powerplants && p.engines => {
-                    ("FLIGHT READY".to_string(), ACCENT)
-                }
-                (Some(_), Some(p)) if p.powerplants => ("POWER ON".to_string(), WARN),
-                (Some(_), _) => ("POWER OFF".to_string(), BAD),
-            };
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 46.0), egui::Sense::hover());
-            let k = 10.0;
-            let pts = vec![
-                rect.left_top() + vec2(k, 0.0),
-                rect.right_top(),
-                rect.right_bottom() - vec2(k, 0.0),
-                rect.left_bottom(),
-            ];
-            ui.painter().add(egui::Shape::convex_polygon(
-                pts.clone(),
-                color.gamma_multiply(0.22),
-                Stroke::NONE,
-            ));
-            ui.painter()
-                .add(egui::Shape::closed_line(pts, Stroke::new(1.5, color)));
-            ui.painter().text(
-                rect.center() - vec2(0.0, 5.0),
-                Align2::CENTER_CENTER,
-                &text,
-                FontId::proportional(17.0),
-                TEXT,
-            );
-            ui.painter().text(
-                rect.center() + vec2(0.0, 12.0),
-                Align2::CENTER_CENTER,
-                vehicle.as_ref().map(|v| v.name.as_str()).unwrap_or(""),
-                FontId::proportional(10.0),
-                MUTED,
-            );
-            ui.add_space(8.0);
-
-            let h = (ui.available_height() - 130.0).max(120.0);
-            let switches: [(&str, Option<bool>, &str); 4] = [
-                ("PWR PLANT", power.map(|p| p.powerplants), "powerplants"),
-                ("ENGINES", power.map(|p| p.engines), "engines"),
-                (
-                    "SHLD GEN",
-                    power.map(|p| p.shield_generators),
-                    "shield_generators",
-                ),
-                ("WEAPONS", power.map(|p| p.weapons), "weapons"),
-            ];
-            let cell_w = (ui.available_width() - 8.0) / 2.0;
-            for pair in switches.chunks(2) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    for (label, on, field) in pair {
-                        let (rect, _) = ui
-                            .allocate_exact_size(vec2(cell_w, h / 2.0 - 4.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 2.0, sc_ui::PANEL_2);
-                        ui.painter().rect_stroke(
-                            rect,
-                            2.0,
-                            Stroke::new(1.0, LINE),
-                            StrokeKind::Inside,
-                        );
-                        let sw = Rect::from_center_size(
-                            rect.center() - vec2(0.0, 10.0),
-                            vec2(64.0, 26.0),
-                        );
-                        let resp = ui
-                            .scope_builder(egui::UiBuilder::new().max_rect(sw), |ui| {
-                                w::power_switch(ui, *on, writable && on.is_some())
-                            })
-                            .inner;
-                        ui.painter().text(
-                            rect.center() + vec2(0.0, 24.0),
-                            Align2::CENTER_CENTER,
-                            *label,
-                            FontId::proportional(11.5),
-                            TEXT,
-                        );
-                        if resp.on_hover_text(self.readonly_tip()).clicked()
-                            && let Some(cur) = on
-                        {
-                            let mut body = json!({ *field: !cur });
-                            if *field == "powerplants" && *cur {
-                                body["confirm"] = json!(true);
-                            }
-                            todo.push(Do::Patch(label, "vehicle/power", body));
-                        }
-                    }
-                });
-                ui.add_space(4.0);
-            }
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(sc_ui::spaced("status"))
-                    .size(10.0)
-                    .color(MUTED),
-            );
-            let t = ui.input(|i| i.time);
-            let tiles = [
-                ("SHLD EMIT", power.map(|p| p.shield_emitters)),
-                ("COOLERS", power.map(|p| p.coolers)),
-                ("LIFE SUP", power.map(|p| p.life_support)),
-                ("GRAV GEN", power.map(|p| p.gravity_generators)),
-                ("SENSORS", power.map(|p| p.sensors)),
-            ];
-            let tw = (ui.available_width() - 12.0) / 3.0;
-            for chunk in tiles.chunks(3) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for (label, on) in chunk {
-                        let lamp = if *on == Some(true) {
-                            Lamp::Advisory
-                        } else {
-                            Lamp::Off
-                        };
-                        w::annunciator(ui, vec2(tw, 30.0), label, "", lamp, false, false, t);
-                    }
-                });
-            }
-        });
-    }
-
-    pub(crate) fn fuel_panel(&self, ui: &mut egui::Ui) {
-        let fuel = self.live.data::<Fuel>("vehicle/fuel");
-        cell_card(ui, "FUEL", ACCENT, |ui| {
-            let h2 = fuel.map(|f| f.hydrogen_ratio);
-            let qt = fuel.and_then(|f| f.quantum_ratio);
-            w::bar(ui, "H₂", h2, h2.map_or(MUTED, level_color));
-            w::bar(ui, "QT", qt, qt.map_or(MUTED, level_color));
-        });
     }
 
     /// An MFD (one of [crate::actions::MFDS]): the square display, its page's name between two
@@ -271,10 +223,11 @@ impl CoPilot {
         let on_foot = player
             .as_ref()
             .is_some_and(|p| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva));
-        let label = if nav && on_foot {
-            "BIOMETRICS"
-        } else {
-            page.label()
+        // On foot or in EVA, NAVIGATION shows the biometrics and STATUS the player.
+        let label = match page {
+            MfdPage::Navigation if on_foot => "BIOMETRICS",
+            MfdPage::Status if on_foot => "PLAYER",
+            _ => page.label(),
         };
         // Getting into a seat or out of it: CONNECTING for a moment, like a suit or cockpit
         // display handing over.
@@ -335,6 +288,7 @@ impl CoPilot {
             }
             match page {
                 _ if !linked || connecting => {}
+                MfdPage::Status if on_foot => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
                 MfdPage::Status => {
                     let veh = self.live.data::<Vehicle>("vehicle");
                     let power = self.live.data::<Power>("vehicle/power");
@@ -356,7 +310,6 @@ impl CoPilot {
                 }
                 MfdPage::Navigation if on_foot => self.mfd_bio(ui, inner),
                 MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
-                MfdPage::Power => self.power_pips(ui, inner.shrink(6.0 * k), k, todo),
                 MfdPage::Weapons => self.mfd_weapons(ui, inner),
             }
             if nav && linked && !connecting {
@@ -434,6 +387,64 @@ impl CoPilot {
         }
     }
 
+    /// STATUS page on foot or in EVA: the player.
+    fn mfd_player(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
+        let player = self.live.data::<Player>("player");
+        let wallet = self.live.data::<Wallet>("wallet");
+        let loc = self.live.data::<Location>("player/location");
+        let contract = self.live.data::<Contract>("contracts/tracked");
+        let session = self.live.data::<Session>("session");
+        let perf = self.live.data::<Performance>("session/performance");
+        let net = self.live.data::<Network>("session/network");
+        let places: Vec<&str> = loc
+            .as_ref()
+            .map(|l| l.hierarchy.iter().map(|p| p.name.as_str()).collect())
+            .unwrap_or_default();
+        let data = crate::playerview::PlayerData {
+            name: player.as_ref().and_then(|p| p.name.as_deref()),
+            crime_stat: player.as_ref().map(|p| p.crime_stat),
+            balance: wallet.map(|w| self.num(w.balance_auec)),
+            places: &places,
+            jurisdiction: loc
+                .as_ref()
+                .and_then(|l| l.jurisdiction.as_ref())
+                .map(|j| j.name.as_str()),
+            armistice: loc.as_ref().is_some_and(|l| l.armistice_zone),
+            contract: contract.as_ref().map(|c| crate::playerview::ContractData {
+                title: &c.title,
+                giver: &c.giver,
+                objective: c.objective.as_deref(),
+                done: c.objectives_completed,
+                total: c.objectives_total,
+                progress: c.progress_ratio,
+            }),
+            shard: session
+                .as_ref()
+                .and_then(|s| s.shard_name.as_deref().or(s.shard_id.as_deref())),
+            fps: perf.map(|p| p.fps),
+            ping_ms: net.as_ref().and_then(|n| n.ping_ms),
+            server_fps: net.as_ref().and_then(|n| n.server_fps),
+        };
+        // The journal in the room the page leaves for it.
+        let room = crate::playerview::player_page(ui.painter(), r, &data, fs);
+        if room.height() > fs * 3.0 {
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("mfd-journal")
+                    .max_rect(room)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            child.set_clip_rect(room);
+            // The journal block's own sizes; larger only on a large MFD.
+            self.journal_list(
+                &mut child,
+                Some(&self.tr("journal")),
+                (fs / 13.0).max(1.0),
+                todo,
+            );
+        }
+    }
+
     fn mfd_weapons(&self, ui: &mut egui::Ui, r: Rect) {
         let wp = self.live.data::<Weapons>("vehicle/weapons");
         ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
@@ -476,471 +487,145 @@ impl CoPilot {
         });
     }
 
-    pub(crate) fn annunciators(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    /// WARNINGS: the caution / warning lamps alone, in a strip (above the MFDs).
+    pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
         let warn = self.live.data::<Warnings>("vehicle/warnings");
         let fuel = self.live.data::<Fuel>("vehicle/fuel");
         let boost = self.live.data::<Boost>("vehicle/flight/boost");
-        let mm = self.live.data::<MasterMode>("vehicle/master-mode");
-        let veh = self.live.data::<Vehicle>("vehicle");
+        let t = ui.input(|i| i.time);
+        let tiles = caution_lamps(warn.as_ref(), fuel.as_ref(), boost.as_ref())
+            .into_iter()
+            .map(|(a, b, (lamp, fl))| (a, b, lamp, fl, None))
+            .collect();
+        cell_card(ui, "WARNINGS", ACCENT, |ui| {
+            tile_strip(ui, tiles, false, "", t, &mut Vec::new());
+        });
+    }
+
+    /// ACTIONS: the main ship commands in a strip (below the MFDs); a lit tile is on. Commands
+    /// only on a click, never from telemetry.
+    pub(crate) fn main_actions(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+        let power = self.live.data::<Power>("vehicle/power");
         let gear = self.live.data::<LandingGear>("vehicle/landing-gear");
-        let assists = self.live.data::<Assists>("vehicle/flight/assists");
-        let weapons = self.live.data::<Weapons>("vehicle/weapons");
-        let doors = self.live.data::<Doors>("vehicle/doors");
-        let lights = self.live.data::<Lights>("vehicle/lights");
-        let cm = self.live.data::<Countermeasures>("vehicle/countermeasures");
         let writable = self.writable();
         let t = ui.input(|i| i.time);
-        cell_card(ui, "ANNUNCIATORS", ACCENT, |ui| {
-            let tw = (ui.available_width() - 12.0) / 3.0;
-            // 10 rows of tiles and 3 section captions in the space there is.
-            let th = ((ui.available_height() - 3.0 * 18.0 - 10.0 * 6.0) / 10.0).clamp(18.0, 34.0);
-            let section = |ui: &mut egui::Ui, title: &str| {
-                ui.add_space(2.0);
-                ui.label(RichText::new(sc_ui::spaced(title)).size(9.5).color(MUTED));
-            };
-            section(ui, "caution · warning");
-            let wl = |f: fn(&Warnings) -> WarningLevel| {
-                warn.map(|w| lamp_of(f(&w))).unwrap_or((Lamp::Off, false))
-            };
-            let low_fuel = fuel.is_some_and(|f| f.hydrogen_ratio < 0.15);
-            let crit = boost.is_some_and(|b| b.critical);
-            let cw: [(&str, &str, (Lamp, bool)); 12] = [
-                ("MISL", "", wl(|w| w.misl)),
-                ("HIT", "", wl(|w| w.hit)),
-                ("PROX", "", wl(|w| w.prox)),
-                ("PWR", "", wl(|w| w.pwr)),
-                ("THR", "", wl(|w| w.thr)),
-                ("SHLD", "", wl(|w| w.shld)),
-                ("WPN", "", wl(|w| w.wpn)),
-                ("COOL", "", wl(|w| w.cool)),
-                ("RADR", "", wl(|w| w.radr)),
-                ("QDRV", "", wl(|w| w.qdrv)),
-                (
-                    "FUEL",
-                    "LOW H₂",
-                    (if low_fuel { Lamp::Caution } else { Lamp::Off }, false),
-                ),
-                (
-                    "BOOST",
-                    "CRIT",
-                    (if crit { Lamp::Caution } else { Lamp::Off }, true),
-                ),
-            ];
-            for chunk in cw.chunks(3) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for (a, b, (lamp, fl)) in chunk {
-                        w::annunciator(ui, vec2(tw, th), a, b, *lamp, *fl, false, t);
-                    }
-                });
+        // A game action from the catalog (5.x) by name, else by a part of its name.
+        let action = |exact: &str, part: &str| {
+            let list = self.game_actions.as_ref()?;
+            list.iter()
+                .find(|a| a.name == exact)
+                .or_else(|| list.iter().find(|a| a.name.contains(part)))
+                .map(|a| a.name.clone())
+        };
+        let post = |label: &'static str, name: Option<String>| {
+            name.map(|n| Do::Post(label, format!("vehicle/actions/{n}"), json!({})))
+        };
+        let lit = |on: Option<bool>| {
+            if on == Some(true) {
+                Lamp::Advisory
+            } else {
+                Lamp::Off
             }
-            section(ui, "advisory");
-            let active = |a: Option<Assist>| a.is_some_and(|a| a.active);
-            let has = |a: Option<Assist>| a.is_some_and(|a| a.enabled);
-            let a = assists.clone().unwrap_or_default();
-            let gear_out = gear.and_then(|g| g.gear).and_then(|d| d.is_out());
-            let vtol_out = gear.and_then(|g| g.vtol).and_then(|d| d.is_out());
-            let scm = mm.is_some_and(|m| m.mode == MasterModeKind::Scm);
-            let nav = mm.is_some_and(|m| m.mode == MasterModeKind::Nav);
-            let adv: Vec<(&'static str, &'static str, bool, Option<Do>)> = vec![
-                (
-                    "SCM",
-                    "",
-                    scm,
-                    mm.map(|_| Do::Patch("SCM", "vehicle/master-mode", json!({"mode": "scm"}))),
-                ),
-                (
-                    "NAV",
-                    "",
-                    nav,
-                    mm.map(|_| Do::Patch("NAV", "vehicle/master-mode", json!({"mode": "nav"}))),
-                ),
-                (
-                    "LANDED",
-                    "",
-                    veh.as_ref().and_then(|v| v.is_landed) == Some(true),
-                    None,
-                ),
-                (
-                    "GEAR",
-                    "DOWN",
-                    gear_out == Some(true),
-                    gear_out
-                        .map(|c| Do::Patch("GEAR", "vehicle/landing-gear", json!({"gear": !c}))),
-                ),
-                (
-                    "VTOL",
-                    "",
-                    vtol_out == Some(true),
-                    vtol_out
-                        .map(|c| Do::Patch("VTOL", "vehicle/landing-gear", json!({"vtol": !c}))),
-                ),
-                (
-                    "DECPL",
-                    "",
-                    has(a.coupled) && !active(a.coupled),
-                    a.coupled.map(|c| {
-                        Do::Patch(
-                            "DECPL",
-                            "vehicle/flight/assists",
-                            json!({"coupled": !c.active}),
-                        )
-                    }),
-                ),
-                ("CRUISE", "", active(a.cruise), None),
-                (
-                    "ESP",
-                    "",
-                    active(a.esp),
-                    a.esp.map(|c| {
-                        Do::Patch("ESP", "vehicle/flight/assists", json!({"esp": !c.active}))
-                    }),
-                ),
-                (
-                    "G-SAFE",
-                    "",
-                    active(a.g_safe),
-                    a.g_safe.map(|c| {
-                        Do::Patch(
-                            "G-SAFE",
-                            "vehicle/flight/assists",
-                            json!({"g_safe": !c.active}),
-                        )
-                    }),
-                ),
-                ("SPD LIM", "", active(a.speed_limiter), None),
-                ("BOOST", "ON", boost.is_some_and(|b| b.engaged), None),
-                (
-                    "GMBL",
-                    "LOCK",
-                    weapons.as_ref().is_some_and(|w| w.settings.gimbals_locked),
-                    None,
-                ),
-                (
-                    "DOORS",
-                    "OPEN",
-                    doors.and_then(|d| d.open) == Some(true),
-                    None,
-                ),
-                (
-                    "DOORS",
-                    "LOCKED",
-                    doors.and_then(|d| d.locked) == Some(true),
-                    None,
-                ),
-                (
-                    "HDLT",
-                    "",
-                    lights.is_some_and(|l| l.on),
-                    lights.map(|l| Do::Patch("HDLT", "vehicle/lights", json!({"on": !l.on}))),
-                ),
-            ];
-            let mut adv = adv.into_iter();
-            loop {
-                let chunk: Vec<_> = adv.by_ref().take(3).collect();
-                if chunk.is_empty() {
-                    break;
+        };
+        let on_off = |on: Option<bool>| match on {
+            Some(true) => "ON",
+            Some(false) => "OFF",
+            None => "",
+        };
+        // A power switch: the other way from now (switching the plant off asks the game to
+        // confirm nothing more: the click is the confirmation).
+        let switch = |label: &'static str, field: &'static str, on: Option<bool>| {
+            on.map(|cur| {
+                let mut body = json!({ field: !cur });
+                if field == "powerplants" && cur {
+                    body["confirm"] = json!(true);
                 }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for (a, b, on, act) in chunk {
-                        let clickable = act.is_some() && writable;
-                        let lamp = if on { Lamp::Advisory } else { Lamp::Off };
-                        let resp =
-                            w::annunciator(ui, vec2(tw, th), a, b, lamp, false, clickable, t);
-                        if resp.clicked()
-                            && let Some(d) = act
-                        {
-                            todo.push(d);
-                        }
-                    }
-                });
-            }
-            section(ui, "countermeasures");
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let d = cm.and_then(|c| c.decoy);
-                let n = cm.and_then(|c| c.noise);
-                let low = d.is_some_and(|x| x < 5) || n.is_some_and(|x| x < 2);
-                w::annunciator(
-                    ui,
-                    vec2(tw, th),
-                    "DECOY",
-                    &d.map_or("—".into(), |x| x.to_string()),
-                    if d.is_some_and(|x| x > 0) {
-                        Lamp::Advisory
-                    } else {
-                        Lamp::Off
-                    },
-                    false,
-                    false,
-                    t,
-                );
-                w::annunciator(
-                    ui,
-                    vec2(tw, th),
-                    "NOISE",
-                    &n.map_or("—".into(), |x| x.to_string()),
-                    if n.is_some_and(|x| x > 0) {
-                        Lamp::Advisory
-                    } else {
-                        Lamp::Off
-                    },
-                    false,
-                    false,
-                    t,
-                );
-                w::annunciator(
-                    ui,
-                    vec2(tw, th),
-                    "CM",
-                    "LOW",
-                    if low { Lamp::Caution } else { Lamp::Off },
-                    false,
-                    false,
-                    t,
-                );
-            });
-        });
-    }
-
-    pub(crate) fn landing(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
-        let writable = self.writable();
-        let actions: Vec<GameAction> = self
-            .ship_actions
-            .as_ref()
-            .map(|list| {
-                list.iter()
-                    .filter(|a| {
-                        a.category.contains("docking")
-                            || a.category.contains("hailing")
-                            || a.name.contains("landing_request")
-                            || a.name.contains("atc")
-                            || a.name.contains("dock")
-                    })
-                    .take(4)
-                    .cloned()
-                    .collect()
+                Do::Patch(label, "vehicle/power", body)
             })
-            .unwrap_or_default();
-        cell_card(ui, "LANDING / DOCKING", ACCENT, |ui| {
-            let bw = (ui.available_width() - 8.0) / 2.0;
-            let bh = ((ui.available_height() - 8.0) / 2.0).clamp(34.0, 52.0);
-            if actions.is_empty() {
-                ui.horizontal(|ui| {
-                    w::slant_button(
-                        ui,
-                        vec2(bw, bh),
-                        "REQUEST LANDING",
-                        &self.tr("not-available"),
-                        ACCENT,
-                        false,
-                        0.0,
-                    )
-                    .on_hover_text(self.readonly_tip());
-                    w::slant_button(
-                        ui,
-                        vec2(bw, bh),
-                        "REQUEST DOCKING",
-                        &self.tr("not-available"),
-                        ACCENT,
-                        false,
-                        0.0,
-                    );
-                });
-                return;
-            }
-            for chunk in actions.chunks(2) {
-                ui.horizontal(|ui| {
-                    for a in chunk {
-                        let title = a
-                            .name
-                            .trim_start_matches("v_")
-                            .replace('_', " ")
-                            .to_uppercase();
-                        let resp = w::slant_button(
-                            ui,
-                            vec2(bw, bh),
-                            &title,
-                            &a.category,
-                            ACCENT,
-                            writable,
-                            0.0,
-                        );
-                        if resp.clicked() {
-                            todo.push(Do::Post(
-                                "ACTION",
-                                format!("vehicle/actions/{}", a.name),
-                                json!({}),
-                            ));
-                        }
-                    }
-                });
-            }
-        });
-    }
-
-    /// CONTROLS: the ship's switches and one-shot commands (those the MFD bezel had); a lit
-    /// tile is on. Commands only on a click, never from telemetry.
-    pub(crate) fn controls(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
-        let lights = self.live.data::<Lights>("vehicle/lights");
-        let hud = self.live.data::<Hud>("vehicle/hud");
-        let doors = self.live.data::<Doors>("vehicle/doors");
-        let writable = self.writable();
-        let t = ui.input(|i| i.time);
-        let open = doors.and_then(|d| d.open);
-        let locked = doors.and_then(|d| d.locked);
-        let post = |label: &'static str, path: &str| Some(Do::Post(label, path.into(), json!({})));
-        let tiles: [(&'static str, &'static str, bool, Option<Do>); 7] = [
-            ("QT", "ENGAGE", false, post("QT", "vehicle/quantum/engage")),
-            ("PING", "RADAR", false, post("PING", "vehicle/radar/ping")),
+        };
+        let plant = power.map(|p| p.powerplants);
+        let engines = power.map(|p| p.engines);
+        let shields = power.map(|p| p.shield_generators);
+        let weapons = power.map(|p| p.weapons);
+        let ready = power.map(|p| p.powerplants && p.engines);
+        let gear_out = gear.and_then(|g| g.gear).and_then(|d| d.is_out());
+        let tiles: Vec<Tile> = vec![
             (
-                "HDLT",
-                "",
-                lights.is_some_and(|l| l.on),
-                lights.map(|l| Do::Patch("HDLT", "vehicle/lights", json!({"on": !l.on}))),
-            ),
-            (
-                "LT AMP",
-                "",
-                hud.is_some_and(|h| h.night_vision),
-                hud.map(|h| {
-                    Do::Patch(
-                        "LT AMP",
-                        "vehicle/hud",
-                        json!({"night_vision": !h.night_vision}),
-                    )
-                }),
-            ),
-            (
-                "DOORS",
-                if open == Some(true) { "OPEN" } else { "" },
-                open == Some(true),
-                open.map(|c| {
-                    let mut b = json!({"open": !c});
-                    if !c {
-                        b["confirm"] = json!(true);
-                    }
-                    Do::Patch("DOORS", "vehicle/doors", b)
-                }),
-            ),
-            (
-                "DR LK",
-                if locked == Some(true) { "LOCKED" } else { "" },
-                locked == Some(true),
-                locked.map(|c| {
-                    let mut b = json!({"locked": !c});
-                    if c {
-                        b["confirm"] = json!(true);
-                    }
-                    Do::Patch("DR LK", "vehicle/doors", b)
-                }),
-            ),
-            (
-                "FLASH LT",
-                "",
+                "FLIGHT",
+                "READY",
+                lit(ready),
                 false,
-                post("FLASH LT", "player/flashlight/toggle"),
+                match (ready, action("v_flightready", "flightready")) {
+                    (Some(true), _) | (None, _) => None,
+                    (Some(false), Some(n)) => post("FLIGHT READY", Some(n)),
+                    (Some(false), None) => Some(Do::Patch(
+                        "FLIGHT READY",
+                        "vehicle/power",
+                        json!({"powerplants": true, "engines": true}),
+                    )),
+                },
+            ),
+            (
+                "POWER",
+                on_off(plant),
+                lit(plant),
+                false,
+                switch("POWER", "powerplants", plant),
+            ),
+            (
+                "ENGINES",
+                on_off(engines),
+                lit(engines),
+                false,
+                switch("ENGINES", "engines", engines),
+            ),
+            (
+                "SHIELDS",
+                on_off(shields),
+                lit(shields),
+                false,
+                switch("SHIELDS", "shield_generators", shields),
+            ),
+            (
+                "WEAPONS",
+                on_off(weapons),
+                lit(weapons),
+                false,
+                switch("WEAPONS", "weapons", weapons),
+            ),
+            (
+                "GEAR",
+                match gear_out {
+                    Some(true) => "DOWN",
+                    Some(false) => "UP",
+                    None => "",
+                },
+                lit(gear_out),
+                false,
+                gear_out.map(|c| Do::Patch("GEAR", "vehicle/landing-gear", json!({"gear": !c}))),
+            ),
+            (
+                "REQUEST",
+                "LANDING",
+                Lamp::Off,
+                false,
+                post("REQUEST LANDING", action("v_atc_request", "atc_request")),
+            ),
+            (
+                "REQUEST",
+                "DOCKING",
+                Lamp::Off,
+                false,
+                post(
+                    "REQUEST DOCKING",
+                    action("v_toggle_docking_request", "docking_request"),
+                ),
             ),
         ];
-        cell_card(ui, "CONTROLS", ACCENT, |ui| {
-            let tw = (ui.available_width() - 3.0 * 6.0) / 4.0;
-            let th = ((ui.available_height() - 6.0) / 2.0).clamp(24.0, 52.0);
-            let mut tiles = tiles.into_iter();
-            for _ in 0..2 {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    for (a, b, on, act) in tiles.by_ref().take(4) {
-                        let clickable = act.is_some() && writable;
-                        let lamp = if on { Lamp::Advisory } else { Lamp::Off };
-                        let resp =
-                            w::annunciator(ui, vec2(tw, th), a, b, lamp, false, clickable, t)
-                                .on_hover_text(self.readonly_tip());
-                        if resp.clicked()
-                            && clickable
-                            && let Some(d) = act
-                        {
-                            todo.push(d);
-                        }
-                    }
-                });
-            }
+        let tip = self.readonly_tip();
+        cell_card(ui, "ACTIONS", ACCENT, |ui| {
+            tile_strip(ui, tiles, writable, &tip, t, todo);
         });
-    }
-
-    pub(crate) fn emergency(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
-        let writable = self.writable();
-        let mut fire: Option<&'static str> = None;
-        let mut down_ids: Vec<&'static str> = Vec::new();
-        let progress = |id: &str, holds: &std::collections::HashMap<&'static str, Instant>| {
-            holds
-                .get(id)
-                .map_or(0.0, |t| t.elapsed().as_secs_f32() / HOLD.as_secs_f32())
-        };
-        let holds = self.holds.clone();
-        cell_card(ui, "EMERGENCY", BAD, |ui| {
-            let bw = (ui.available_width() - 8.0) / 2.0;
-            let bh = (ui.available_height() - 4.0).clamp(34.0, 50.0);
-            ui.horizontal(|ui| {
-                for (id, title, sub) in [
-                    ("exit", "EXIT", "HOLD 1.5 s"),
-                    ("eject", "EJECT", "HOLD 1.5 s"),
-                ] {
-                    let resp = w::slant_button(
-                        ui,
-                        vec2(bw, bh),
-                        title,
-                        sub,
-                        BAD,
-                        writable,
-                        progress(id, &holds).min(1.0),
-                    );
-                    if resp.is_pointer_button_down_on() {
-                        down_ids.push(id);
-                        if progress(id, &holds) >= 1.0 {
-                            fire = Some(id);
-                        }
-                    }
-                }
-            });
-        });
-        // Holding starts the timer; releasing resets it; a full hold fires once.
-        self.holds
-            .retain(|id, _| down_ids.contains(id) || id.ends_with("-done"));
-        for id in down_ids {
-            if !self.holds.contains_key(id) && !self.holds.contains_key(done(id)) {
-                self.holds.insert(id, Instant::now());
-            }
-        }
-        if !self.holds.contains_key("exit") {
-            self.holds.remove("exit-done");
-        }
-        if !self.holds.contains_key("eject") {
-            self.holds.remove("eject-done");
-        }
-        if let Some(id) = fire
-            && !self.holds.contains_key(done(id))
-        {
-            self.holds.insert(done(id), Instant::now());
-            let path = if id == "eject" {
-                "vehicle/emergency/eject"
-            } else {
-                "vehicle/emergency/exit"
-            };
-            todo.push(Do::Post(
-                if id == "eject" { "EJECT" } else { "EXIT" },
-                path.into(),
-                json!({"confirm": true}),
-            ));
-        }
-    }
-}
-
-fn done(id: &str) -> &'static str {
-    if id == "eject" {
-        "eject-done"
-    } else {
-        "exit-done"
     }
 }
 
@@ -1097,6 +782,14 @@ mod tests {
         assert_eq!(mode_label(OperatorMode::Combat), Some("GUN"));
         assert_eq!(mode_label(OperatorMode::Missile), Some("MSL"));
         assert_eq!(mode_label(OperatorMode::Inactive), None);
+    }
+
+    #[test]
+    fn tile_grids() {
+        // A wide strip: one row; a narrow tall column: one column.
+        assert_eq!(grid(12, egui::vec2(1600.0, 50.0), 6.0), (12, 1));
+        assert_eq!(grid(12, egui::vec2(130.0, 500.0), 6.0), (1, 12));
+        assert_eq!(grid(8, egui::vec2(520.0, 90.0), 6.0), (4, 2));
     }
 
     #[test]

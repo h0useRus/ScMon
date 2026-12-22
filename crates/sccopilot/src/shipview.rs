@@ -26,7 +26,7 @@ const HIT_WINDOW_S: f64 = 0.5;
 pub struct ShipData<'a> {
     /// Display name, for the title.
     pub name: &'a str,
-    /// The manufacturer, before the name in the title.
+    /// The manufacturer, under the name in the title.
     pub maker: &'a str,
     /// The top view's image (see [`find`]).
     pub image: Option<&'static str>,
@@ -210,44 +210,37 @@ fn hits(ctx: &egui::Context, faces: &[f32], t: f64) -> Vec<bool> {
     out
 }
 
-/// Draws the page in `r` (the display below the mode box); `fs` the MFD's text size.
-/// The manufacturer and the name on one line at the top of `r`, as large as 1.5 `fs` allows.
+/// The name at the top of `r`, as large as 1.5 `fs` allows, the manufacturer small under it.
 fn title(p: &egui::Painter, r: Rect, maker: &str, name: &str, fs: f32) {
     let name = name.to_uppercase();
-    let maker = maker.trim().to_uppercase();
-    // A name that already starts with the manufacturer keeps it alone.
-    let maker = if maker.is_empty() || name.starts_with(&maker) {
-        String::new()
-    } else {
-        maker
-    };
-    let gap = if maker.is_empty() { "" } else { "  " };
-    let mut size = fs * 1.5;
-    let line = |size: f32| {
-        let mut job = egui::text::LayoutJob::default();
-        let f = |c| egui::TextFormat::simple(FontId::proportional(size), c);
-        job.append(&maker, 0.0, f(MUTED));
-        job.append(gap, 0.0, f(MUTED));
-        job.append(&name, 0.0, f(TEXT));
-        p.layout_job(job)
-    };
-    let mut g = line(size);
+    let mut g = p.layout_no_wrap(name.clone(), FontId::proportional(fs * 1.5), TEXT);
     if g.size().x > r.width() && g.size().x > 0.0 {
-        size = (size * r.width() / g.size().x).max(fs * 0.7);
-        g = line(size);
+        let size = (fs * 1.5 * r.width() / g.size().x).max(fs * 0.7);
+        g = p.layout_no_wrap(name, FontId::proportional(size), TEXT);
     }
-    let at = pos2(
-        r.center().x - g.size().x / 2.0,
-        r.top() + fs * 0.8 - g.size().y / 2.0,
+    p.galley(
+        pos2(
+            r.center().x - g.size().x / 2.0,
+            r.top() + fs * 0.8 - g.size().y / 2.0,
+        ),
+        g,
+        TEXT,
     );
-    p.galley(at, g, TEXT);
+    p.text(
+        pos2(r.center().x, r.top() + fs * 1.95),
+        Align2::CENTER_CENTER,
+        maker.trim().to_uppercase(),
+        FontId::proportional((fs * 0.7).max(9.0)),
+        MUTED,
+    );
 }
 
+/// Draws the page in `r`; `fs` the MFD's text size.
 pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
     let p = ui.painter_at(r);
     let font = |k: f32| FontId::proportional(fs * k);
 
-    // Title: the manufacturer (dimmer) and the name, smaller when they do not fit.
+    // Title: the name, the manufacturer under it.
     title(&p, r, d.maker, d.name, fs);
 
     // The ship's systems along the bottom, most important first, in two rows.
@@ -273,14 +266,14 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
 
-    // The three layers above them, outside in: one line each.
+    // The shield and the hull above them, one line each (no armour value from the game yet).
     let box_h = fs * 2.4;
     let row = Rect::from_min_size(
         pos2(r.left(), lamps_top - fs * 0.5 - box_h),
         vec2(r.width(), box_h),
     );
     let gap = fs * 0.5;
-    let bw = (row.width() - 2.0 * gap) / 3.0;
+    let bw = (row.width() - gap) / 2.0;
     let n = d.faces.map_or(0, <[f32]>::len);
     let pct = |v: Option<f32>| v.map_or("—".to_string(), |v| format!("{:.0}%", v * 100.0));
     let cols = [
@@ -289,7 +282,6 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
             pct(d.shield),
             d.shield.map_or(LINE_STRONG, shield_color),
         ),
-        ("ARMOR", "—".to_string(), LINE_STRONG),
         ("HULL", pct(d.hull), d.hull.map_or(LINE_STRONG, level_color)),
     ];
     for (i, (label, value, color)) in cols.into_iter().enumerate() {
@@ -318,7 +310,7 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
 
     // The rings, with room round them for the face labels.
     let area = Rect::from_min_max(
-        pos2(r.left(), r.top() + fs * 2.2),
+        pos2(r.left(), r.top() + fs * 2.6),
         pos2(r.right(), row.top() - fs * 0.6),
     );
     let c = area.center();

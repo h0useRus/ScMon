@@ -3,8 +3,8 @@
 
 use crate::app::{CoPilot, MfdPage};
 
-/// The MFD blocks: the FLIGHT and SHIP screens' ones, and the two of the MFD screen.
-pub const MFDS: [&str; 4] = ["mfd-flight", "mfd", "mfd-1", "mfd-2"];
+/// The MFD blocks: the two of the MFD panel.
+pub const MFDS: [&str; 2] = ["mfd-1", "mfd-2"];
 
 pub fn is_mfd(id: &str) -> bool {
     MFDS.contains(&id)
@@ -13,7 +13,7 @@ pub fn is_mfd(id: &str) -> bool {
 /// The page an MFD starts on.
 pub fn default_page(mfd: &str) -> MfdPage {
     match mfd {
-        "mfd-flight" | "mfd-1" => MfdPage::Navigation,
+        "mfd-1" => MfdPage::Navigation,
         _ => MfdPage::Status,
     }
 }

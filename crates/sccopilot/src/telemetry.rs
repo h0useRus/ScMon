@@ -1,0 +1,650 @@
+//! TELEMETRY panel: SESSION (what does not change while playing: game, shard, mode, player,
+//! the telemetry link, ScMon) and LIVE (what does, like the Windows Task Manager's performance
+//! tab: each value with a small moving chart, the chosen one large with its statistics).
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align2, Color32, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
+};
+use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MUTED, OK, PANEL_2, TEXT, WARN};
+use scmon_model::*;
+
+use crate::app::{CoPilot, cell_card};
+use crate::playerview::{fps_color, ping_color, server_fps_color};
+
+/// One sample every this long, this many kept (two minutes).
+const STEP: Duration = Duration::from_millis(250);
+const KEEP: usize = 480;
+
+/// A changing value.
+pub struct Metric {
+    pub label: &'static str,
+    /// The large chart's title.
+    pub title: &'static str,
+    pub unit: &'static str,
+    pub decimals: usize,
+    /// The chart's top at least this (the values may push it higher).
+    pub min_top: f32,
+    pub color: fn(f32) -> Color32,
+}
+
+fn glow(_: f32) -> Color32 {
+    GLOW
+}
+fn accent(_: f32) -> Color32 {
+    ACCENT
+}
+fn loss_color(pct: f32) -> Color32 {
+    if pct < 0.5 {
+        OK
+    } else if pct < 2.0 {
+        WARN
+    } else {
+        BAD
+    }
+}
+
+pub const METRICS: [Metric; 8] = [
+    Metric {
+        label: "FPS",
+        title: "Frames per second",
+        unit: "fps",
+        decimals: 0,
+        min_top: 90.0,
+        color: fps_color,
+    },
+    Metric {
+        label: "FRAME",
+        title: "Frame time",
+        unit: "ms",
+        decimals: 1,
+        min_top: 40.0,
+        color: glow,
+    },
+    Metric {
+        label: "PING",
+        title: "Ping",
+        unit: "ms",
+        decimals: 0,
+        min_top: 150.0,
+        color: ping_color,
+    },
+    Metric {
+        label: "SERVER FPS",
+        title: "Server frames per second",
+        unit: "fps",
+        decimals: 0,
+        min_top: 30.0,
+        color: server_fps_color,
+    },
+    Metric {
+        label: "INBOUND",
+        title: "Inbound",
+        unit: "kbit/s",
+        decimals: 0,
+        min_top: 100.0,
+        color: glow,
+    },
+    Metric {
+        label: "OUTBOUND",
+        title: "Outbound",
+        unit: "kbit/s",
+        decimals: 0,
+        min_top: 100.0,
+        color: accent,
+    },
+    Metric {
+        label: "PACKET LOSS",
+        title: "Packet loss",
+        unit: "%",
+        decimals: 1,
+        min_top: 2.0,
+        color: loss_color,
+    },
+    Metric {
+        label: "VRAM",
+        title: "Video memory",
+        unit: "GB",
+        decimals: 1,
+        min_top: 1.0,
+        color: glow,
+    },
+];
+
+/// The values of [METRICS] now, `None` where the game sends none (or it is stale).
+pub fn sample(perf: Option<&Performance>, net: Option<&Network>) -> [Option<f32>; 8] {
+    let kbit = |b: Option<u32>| b.map(|b| b as f32 / 1000.0);
+    [
+        perf.map(|p| p.fps),
+        perf.map(|p| p.frame_time_ms),
+        net.and_then(|n| n.ping_ms),
+        net.and_then(|n| n.server_fps),
+        net.and_then(|n| kbit(n.bits_per_second_in)),
+        net.and_then(|n| kbit(n.bits_per_second_out)),
+        net.and_then(|n| n.packet_loss_ratio).map(|r| r * 100.0),
+        perf.and_then(|p| p.vram_used_mb).map(|m| m as f32 / 1024.0),
+    ]
+}
+
+/// The last two minutes of every metric, kept whatever screen is shown.
+#[derive(Default)]
+pub struct History {
+    last: Option<Instant>,
+    series: [VecDeque<Option<f32>>; 8],
+}
+
+impl History {
+    /// Adds `now` when a step has passed; true when it did.
+    pub fn push(&mut self, now: [Option<f32>; 8]) -> bool {
+        if self.last.is_some_and(|t| t.elapsed() < STEP) {
+            return false;
+        }
+        self.last = Some(Instant::now());
+        for (s, v) in self.series.iter_mut().zip(now) {
+            s.push_back(v);
+            while s.len() > KEEP {
+                s.pop_front();
+            }
+        }
+        true
+    }
+
+    pub fn series(&self, i: usize) -> &VecDeque<Option<f32>> {
+        &self.series[i]
+    }
+}
+
+/// Now, average, low and high of a series (its values only).
+pub fn stats(s: &VecDeque<Option<f32>>) -> Option<(f32, f32, f32, f32)> {
+    let now = s.back().copied().flatten()?;
+    let vals: Vec<f32> = s.iter().flatten().copied().collect();
+    let avg = vals.iter().sum::<f32>() / vals.len() as f32;
+    let lo = vals.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = vals.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    Some((now, avg, lo, hi))
+}
+
+fn fmt(v: f32, decimals: usize) -> String {
+    format!("{v:.decimals$}")
+}
+
+/// A chart of `s` in `r` (the newest at the right edge, `slots` samples across), filled under
+/// the line; gaps where there was no value.
+fn chart(
+    p: &egui::Painter,
+    r: Rect,
+    s: &VecDeque<Option<f32>>,
+    slots: usize,
+    top: f32,
+    color: Color32,
+    grid: bool,
+) {
+    p.rect_filled(r, 2.0, BG_DEEP);
+    if grid {
+        for i in 1..4 {
+            let y = r.top() + r.height() * i as f32 / 4.0;
+            p.line_segment(
+                [pos2(r.left(), y), pos2(r.right(), y)],
+                Stroke::new(1.0, LINE),
+            );
+        }
+        for i in 1..10 {
+            let x = r.left() + r.width() * i as f32 / 10.0;
+            p.line_segment(
+                [pos2(x, r.top()), pos2(x, r.bottom())],
+                Stroke::new(1.0, LINE.gamma_multiply(0.6)),
+            );
+        }
+    }
+    let n = s.len();
+    let dx = r.width() / (slots.max(2) - 1) as f32;
+    let at = |i: usize, v: f32| {
+        pos2(
+            r.right() - (n - 1 - i) as f32 * dx,
+            r.bottom() - r.height() * (v / top.max(1e-6)).clamp(0.0, 1.0),
+        )
+    };
+    let fill = color.gamma_multiply(0.16);
+    let mut run: Vec<Pos2> = Vec::new();
+    let flush = |run: &mut Vec<Pos2>| {
+        if run.len() > 1 {
+            let mut mesh = Mesh::default();
+            for w in run.windows(2) {
+                let i = mesh.vertices.len() as u32;
+                mesh.colored_vertex(w[0], fill);
+                mesh.colored_vertex(w[1], fill);
+                mesh.colored_vertex(pos2(w[1].x, r.bottom()), fill);
+                mesh.colored_vertex(pos2(w[0].x, r.bottom()), fill);
+                mesh.add_triangle(i, i + 1, i + 2);
+                mesh.add_triangle(i, i + 2, i + 3);
+            }
+            p.add(Shape::mesh(mesh));
+            p.add(Shape::line(std::mem::take(run), Stroke::new(1.6, color)));
+        }
+        run.clear();
+    };
+    // Only the last `slots` samples fit.
+    for (i, v) in s.iter().enumerate().skip(n.saturating_sub(slots.max(2))) {
+        match v {
+            Some(v) => run.push(at(i, *v)),
+            None => flush(&mut run),
+        }
+    }
+    flush(&mut run);
+    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+}
+
+/// The chart's top: the metric's least, raised to fit the last `slots` values with some room.
+fn top_of(m: &Metric, s: &VecDeque<Option<f32>>, slots: usize) -> f32 {
+    let hi = s
+        .iter()
+        .skip(s.len().saturating_sub(slots))
+        .flatten()
+        .copied()
+        .fold(0.0f32, f32::max);
+    m.min_top.max(hi * 1.15)
+}
+
+fn uptime(s: u64) -> String {
+    let (h, m) = (s / 3600, s % 3600 / 60);
+    if h > 0 {
+        format!("up {h} h {m} min")
+    } else {
+        format!("up {m} min")
+    }
+}
+
+impl CoPilot {
+    /// Samples the live values (every frame; a sample per step).
+    pub fn sample_history(&mut self) {
+        let perf = self.live.get::<Performance>("session/performance");
+        let net = self.live.get::<Network>("session/network");
+        let perf = perf.data.filter(|_| !perf.meta.stale);
+        let net = net.data.filter(|_| !net.meta.stale);
+        self.history.push(sample(perf.as_ref(), net.as_ref()));
+    }
+
+    /// SESSION: game, shard, mode, player, telemetry link, ScMon, one card each.
+    pub fn session_info(&self, ui: &mut egui::Ui) {
+        let client = self.live.data::<ClientInfo>("system/client");
+        let status = self.live.data::<SystemStatus>("system/status");
+        let session = self.live.data::<Session>("session");
+        let player = self.live.data::<Player>("player");
+        let loc = self.live.data::<Location>("player/location");
+        let dash = || "—".to_string();
+        let linked = status.as_ref().is_some_and(|s| s.telemetry_connected);
+        let cards: [(&str, String, String, Color32); 6] = [
+            (
+                "GAME",
+                client
+                    .as_ref()
+                    .map(|c| {
+                        format!(
+                            "{}  {}",
+                            c.version.as_deref().unwrap_or("—"),
+                            c.channel.as_deref().unwrap_or("")
+                        )
+                    })
+                    .unwrap_or_else(dash),
+                client
+                    .as_ref()
+                    .and_then(|c| c.build.as_deref())
+                    .map_or(String::new(), |b| format!("build {b}")),
+                TEXT,
+            ),
+            (
+                "SHARD",
+                session
+                    .as_ref()
+                    .and_then(|s| s.shard_name.clone())
+                    .unwrap_or_else(dash),
+                session
+                    .as_ref()
+                    .and_then(|s| s.shard_id.clone())
+                    .unwrap_or_default(),
+                TEXT,
+            ),
+            (
+                "MODE",
+                session
+                    .as_ref()
+                    .and_then(|s| s.game_mode.clone())
+                    .map_or_else(dash, |m| m.to_uppercase()),
+                session.as_ref().map_or(String::new(), |s| match s.state {
+                    GameState::InGame => "in game".into(),
+                    GameState::Loading => "loading".into(),
+                    GameState::FrontEnd => "menu".into(),
+                    GameState::Unknown => String::new(),
+                }),
+                TEXT,
+            ),
+            (
+                "PLAYER",
+                player
+                    .as_ref()
+                    .and_then(|p| p.name.clone())
+                    .map_or_else(dash, |n| n.to_uppercase()),
+                loc.as_ref().map_or(String::new(), |l| {
+                    let names: Vec<&str> = l.hierarchy.iter().map(|p| p.name.as_str()).collect();
+                    names[names.len().saturating_sub(2)..].join(" › ")
+                }),
+                TEXT,
+            ),
+            (
+                "TELEMETRY",
+                if linked { "CONNECTED" } else { "NOT CONNECTED" }.to_string(),
+                match (&client, &status) {
+                    (Some(c), Some(s)) if linked => format!(
+                        "127.0.0.1:{} · {:.0} Hz",
+                        c.grpc_port.map_or("—".into(), |p| p.to_string()),
+                        s.frame_rate_hz
+                    ),
+                    _ => String::new(),
+                },
+                if linked { OK } else { BAD },
+            ),
+            (
+                "SCMON",
+                status.as_ref().map_or_else(dash, |s| s.version.clone()),
+                status
+                    .as_ref()
+                    .map_or(String::new(), |s| uptime(s.uptime_s)),
+                TEXT,
+            ),
+        ];
+        cell_card(ui, "SESSION", ACCENT, |ui| {
+            let r = ui.available_rect_before_wrap();
+            ui.allocate_rect(r, Sense::hover());
+            let p = ui.painter();
+            let gap = 10.0;
+            let w = (r.width() - gap * 5.0) / 6.0;
+            let h = r.height().min(90.0);
+            let fs = (h / 5.2).clamp(9.0, 17.0);
+            for (i, (k, v, sub, color)) in cards.iter().enumerate() {
+                let b =
+                    Rect::from_min_size(pos2(r.left() + i as f32 * (w + gap), r.top()), vec2(w, h));
+                p.rect_filled(b, 3.0, BG_DEEP);
+                p.rect_stroke(b, 3.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+                let pad = fs * 0.8;
+                let clip = p.with_clip_rect(b.shrink(2.0));
+                clip.text(
+                    pos2(b.left() + pad, b.top() + h * 0.2),
+                    Align2::LEFT_CENTER,
+                    sc_ui::spaced(k),
+                    FontId::proportional(fs * 0.62),
+                    MUTED,
+                );
+                clip.text(
+                    pos2(b.left() + pad, b.top() + h * 0.48),
+                    Align2::LEFT_CENTER,
+                    v,
+                    FontId::proportional(fs * 1.05),
+                    *color,
+                );
+                clip.text(
+                    pos2(b.left() + pad, b.top() + h * 0.78),
+                    Align2::LEFT_CENTER,
+                    sub,
+                    FontId::proportional(fs * 0.7),
+                    MUTED,
+                );
+            }
+        });
+    }
+
+    /// LIVE: every changing value with its small chart on the left (a click chooses it), the
+    /// chosen one large on the right.
+    pub fn live_charts(&mut self, ui: &mut egui::Ui) {
+        let perf = self.live.data::<Performance>("session/performance");
+        let net = self.live.data::<Network>("session/network");
+        let mut chosen = self.chart.min(METRICS.len() - 1);
+        cell_card(ui, "LIVE", ACCENT, |ui| {
+            let r = ui.available_rect_before_wrap();
+            ui.allocate_rect(r, Sense::hover());
+            let p = ui.painter().clone();
+            let gap = 8.0;
+            let lw = (r.width() * 0.3).clamp(200.0, 420.0);
+            let list = Rect::from_min_size(r.min, vec2(lw, r.height()));
+            let big = Rect::from_min_max(pos2(list.right() + gap * 2.0, r.top()), r.max);
+
+            // The list.
+            let n = METRICS.len();
+            let rh = (list.height() - gap * (n as f32 - 1.0)) / n as f32;
+            let fs = (rh / 4.2).clamp(9.0, 15.0);
+            for (i, m) in METRICS.iter().enumerate() {
+                let s = self.history.series(i);
+                let row = Rect::from_min_size(
+                    pos2(list.left(), list.top() + i as f32 * (rh + gap)),
+                    vec2(lw, rh),
+                );
+                let resp = ui.interact(row, ui.scope_id().with(("live-row", i)), Sense::click());
+                if resp.clicked() {
+                    chosen = i;
+                }
+                let sel = i == chosen;
+                p.rect_filled(
+                    row,
+                    4.0,
+                    if sel {
+                        GLOW.gamma_multiply(0.12)
+                    } else {
+                        PANEL_2
+                    },
+                );
+                p.rect_stroke(
+                    row,
+                    4.0,
+                    Stroke::new(
+                        if sel { 2.0 } else { 1.0 },
+                        if sel {
+                            ACCENT
+                        } else if resp.hovered() {
+                            LINE_STRONG
+                        } else {
+                            LINE
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                let pad = (rh * 0.12).clamp(4.0, 10.0);
+                let cw = (lw * 0.38).min(150.0);
+                let cr = Rect::from_min_size(row.min + vec2(pad, pad), vec2(cw, rh - 2.0 * pad));
+                let now = s.back().copied().flatten();
+                let color = now.map_or(MUTED, m.color);
+                chart(&p, cr, s, KEEP / 2, top_of(m, s, KEEP / 2), color, false);
+                let tx = cr.right() + pad * 1.6;
+                p.text(
+                    pos2(tx, row.top() + rh * 0.3),
+                    Align2::LEFT_CENTER,
+                    m.label,
+                    FontId::proportional(fs * 0.85),
+                    MUTED,
+                );
+                let value = now.map_or("—".to_string(), |v| fmt(v, m.decimals));
+                let g = p.layout_no_wrap(value, FontId::proportional(fs * 1.5), TEXT);
+                let vy = row.top() + rh * 0.68;
+                let vw = g.size().x;
+                p.galley(pos2(tx, vy - g.size().y / 2.0), g, TEXT);
+                p.text(
+                    pos2(tx + vw + 5.0, vy + fs * 0.2),
+                    Align2::LEFT_CENTER,
+                    m.unit,
+                    FontId::proportional(fs * 0.75),
+                    MUTED,
+                );
+            }
+
+            // The chosen one.
+            let m = &METRICS[chosen];
+            let s = self.history.series(chosen);
+            let fs = (big.width() / 48.0).clamp(11.0, 22.0);
+            p.text(
+                big.left_top(),
+                Align2::LEFT_TOP,
+                m.title,
+                FontId::proportional(fs * 1.1),
+                TEXT,
+            );
+            p.text(
+                big.right_top() + vec2(0.0, fs * 0.2),
+                Align2::RIGHT_TOP,
+                "last 2 min",
+                FontId::proportional(fs * 0.65),
+                MUTED,
+            );
+            let stats_h = fs * 6.4;
+            let cr = Rect::from_min_max(
+                big.left_top() + vec2(0.0, fs * 2.2),
+                pos2(big.right(), big.bottom() - stats_h),
+            );
+            let top = top_of(m, s, KEEP);
+            let now = s.back().copied().flatten();
+            chart(&p, cr, s, KEEP, top, now.map_or(MUTED, m.color), true);
+            for i in 0..3 {
+                let v = top * (1.0 - i as f32 / 4.0);
+                p.text(
+                    pos2(
+                        cr.right() - 6.0,
+                        cr.top() + cr.height() * i as f32 / 4.0 + 4.0,
+                    ),
+                    Align2::RIGHT_TOP,
+                    fmt(v, if top < 10.0 { 1 } else { 0 }),
+                    FontId::proportional(fs * 0.55),
+                    MUTED,
+                );
+            }
+            // Now, average, low, high; then the values that go with this one.
+            let st = stats(s);
+            let f = |v: Option<f32>, u: &str| {
+                v.map_or("—".to_string(), |v| format!("{} {u}", fmt(v, m.decimals)))
+                    .trim_end()
+                    .to_string()
+            };
+            let ms = |v: Option<f32>| v.map_or("—".to_string(), |v| format!("{v:.1} ms"));
+            let mut cells: Vec<(&str, String, Color32)> = vec![
+                (
+                    "NOW",
+                    f(st.map(|s| s.0), m.unit),
+                    st.map_or(MUTED, |s| (m.color)(s.0)),
+                ),
+                ("AVERAGE", f(st.map(|s| s.1), m.unit), TEXT),
+                ("LOW", f(st.map(|s| s.2), m.unit), TEXT),
+                ("HIGH", f(st.map(|s| s.3), m.unit), TEXT),
+            ];
+            if chosen <= 1 || chosen == 7 {
+                cells.extend([
+                    ("FRAME", ms(perf.as_ref().map(|p| p.frame_time_ms)), TEXT),
+                    ("GPU", ms(perf.as_ref().and_then(|p| p.gpu_ms)), TEXT),
+                    (
+                        "MAIN THREAD",
+                        ms(perf.as_ref().map(|p| p.main_thread_ms)),
+                        TEXT,
+                    ),
+                    (
+                        "RENDER THREAD",
+                        ms(perf.as_ref().map(|p| p.render_thread_ms)),
+                        TEXT,
+                    ),
+                ]);
+            } else {
+                let n = net.as_ref();
+                cells.extend([
+                    (
+                        "PING",
+                        n.and_then(|n| n.ping_ms)
+                            .map_or("—".into(), |v| format!("{v:.0} ms")),
+                        TEXT,
+                    ),
+                    (
+                        "PACKET LOSS",
+                        n.and_then(|n| n.packet_loss_ratio)
+                            .map_or("—".into(), |v| format!("{:.1} %", v * 100.0)),
+                        TEXT,
+                    ),
+                    (
+                        "SERVER FRAME",
+                        match n.and_then(|n| {
+                            n.server_min_frame_time_ms.zip(n.server_max_frame_time_ms)
+                        }) {
+                            Some((a, b)) => format!("{a:.0}–{b:.0} ms"),
+                            None => "—".into(),
+                        },
+                        TEXT,
+                    ),
+                    (
+                        "HITCHES",
+                        n.and_then(|n| n.server_hitch_count)
+                            .map_or("—".into(), |h| h.to_string()),
+                        TEXT,
+                    ),
+                ]);
+            }
+            let sw = (big.width() - 3.0 * 12.0) / 4.0;
+            let sy = cr.bottom() + fs * 0.8;
+            for (i, (k, v, c)) in cells.iter().enumerate() {
+                let x = big.left() + (i % 4) as f32 * (sw + 12.0);
+                let y = sy + (i / 4) as f32 * fs * 2.8;
+                p.text(
+                    pos2(x, y),
+                    Align2::LEFT_TOP,
+                    sc_ui::spaced(k),
+                    FontId::proportional(fs * 0.5),
+                    MUTED,
+                );
+                p.text(
+                    pos2(x, y + fs * 0.85),
+                    Align2::LEFT_TOP,
+                    v,
+                    FontId::proportional(fs * 1.05),
+                    *c,
+                );
+            }
+        });
+        self.chart = chosen;
+        ui.ctx().request_repaint_after(STEP);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_keeps_two_minutes_and_stats_skip_gaps() {
+        let mut h = History::default();
+        for i in 0..KEEP + 20 {
+            h.last = None; // no waiting in the test
+            let v = if i % 10 == 0 { None } else { Some(i as f32) };
+            h.push([v; 8]);
+        }
+        assert_eq!(h.series(0).len(), KEEP);
+        let (now, _, lo, hi) = stats(h.series(0)).unwrap();
+        assert_eq!(now, (KEEP + 19) as f32);
+        assert_eq!(lo, 21.0);
+        assert_eq!(hi, now);
+        // A gap now: no statistics.
+        h.last = None;
+        h.push([None; 8]);
+        assert!(stats(h.series(0)).is_none());
+    }
+
+    #[test]
+    fn samples_in_display_units() {
+        let net = Network {
+            bits_per_second_in: Some(412_000),
+            packet_loss_ratio: Some(0.002),
+            ..Default::default()
+        };
+        let perf = Performance {
+            vram_used_mb: Some(2048),
+            ..Default::default()
+        };
+        let s = sample(Some(&perf), Some(&net));
+        assert_eq!(s[4], Some(412.0));
+        assert!((s[6].unwrap() - 0.2).abs() < 1e-4);
+        assert_eq!(s[7], Some(2.0));
+        assert_eq!(s[2], None);
+    }
+}
