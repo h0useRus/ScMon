@@ -21,6 +21,10 @@ serde_json.workspace = true
 toml.workspace = true
 image.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+winit.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
@@ -39,3 +43,7 @@ windows = { workspace = true, features = [
 [build-dependencies]
 image.workspace = true
 winresource = "0.1"
+
+# Only for its Linux features (window decorations, Wayland loaded at run time).
+[package.metadata.cargo-machete]
+ignored = ["winit"]

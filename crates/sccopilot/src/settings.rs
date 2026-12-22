@@ -1,4 +1,5 @@
-//! ScCoPilot's settings: `%APPDATA%\ScCoPilot\settings.toml` (or next to the exe).
+//! ScCoPilot's settings: `%APPDATA%\ScCoPilot\settings.toml` (Linux:
+//! `~/.config/ScCoPilot/settings.toml`), or next to the exe.
 
 use std::path::{Path, PathBuf};
 
@@ -53,7 +54,15 @@ fn dir() -> Option<PathBuf> {
     {
         return exe_dir;
     }
-    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("ScCoPilot"))
+    let root = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    root.map(|r| r.join("ScCoPilot"))
 }
 
 /// Folders searched for the warning clips (`pull_up.wav`, ...): the settings folder's and the exe's `sounds`.

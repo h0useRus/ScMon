@@ -1,4 +1,5 @@
-//! Windows bits: one running copy, local time, the UI language, sound and speech.
+//! System bits: one running copy, local time, the UI language, sound and speech (Windows;
+//! Linux has the first three, sound and speech stay off).
 
 #[cfg(windows)]
 pub fn claim_instance() -> bool {
@@ -17,7 +18,34 @@ pub fn claim_instance() -> bool {
     }
 }
 
-#[cfg(not(windows))]
+/// Linux: an abstract Unix socket named after the user, held while the app runs (nothing is
+/// left behind after a crash).
+#[cfg(target_os = "linux")]
+pub fn claim_instance() -> bool {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    use std::sync::OnceLock;
+    static HELD: OnceLock<UnixListener> = OnceLock::new();
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let base = if cfg!(debug_assertions) {
+        "ScCoPilot.debug"
+    } else {
+        "ScCoPilot"
+    };
+    let Ok(addr) = SocketAddr::from_abstract_name(format!("{base}.{uid}").as_bytes()) else {
+        return true;
+    };
+    match UnixListener::bind_addr(&addr) {
+        Ok(l) => {
+            let _ = HELD.set(l);
+            true
+        }
+        Err(e) => e.kind() != std::io::ErrorKind::AddrInUse,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn claim_instance() -> bool {
     true
 }
@@ -30,7 +58,20 @@ pub fn local_time() -> (u16, u16, u16) {
     (t.wHour, t.wMinute, t.wSecond)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn local_time() -> (u16, u16, u16) {
+    // SAFETY: localtime_r fills the struct it is given; time(NULL) takes no pointer.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            return (0, 0, 0);
+        }
+        (tm.tm_hour as u16, tm.tm_min as u16, tm.tm_sec as u16)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn local_time() -> (u16, u16, u16) {
     let s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -51,10 +92,12 @@ pub fn system_language() -> &'static str {
 
 #[cfg(not(windows))]
 pub fn system_language() -> &'static str {
-    match std::env::var("LANG") {
-        Ok(l) if l.starts_with("ru") => "ru",
-        _ => "en",
-    }
+    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    if lang.starts_with("ru") { "ru" } else { "en" }
 }
 
 /// Plays a WAV file to the end; false when it could not be played.
