@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="site/img/copilot-character.png" width="860" alt="ScCoPilot, character page: vitals, biometrics, environment, journal">
+  <img src="site/img/copilot-mfd.png" width="860" alt="ScCoPilot, MFD panel in a fight: primary flight display with a missile warning, the warning lamps, the ship's shield faces, the main actions">
 </p>
 
 ---
@@ -59,13 +59,20 @@ lights, landing gear, power, IFCS assists, quantum drive.
   extra headers and a resource filter.
 - **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
   read them as an OSC device) or Bitfocus Companion, commands in from any OSC button.
-- **ScCoPilot dashboard**: Character (vitals, biometrics, conditions, journal), Flight (primary flight display, quantum),
-  Ship (an MFD with power, shield faces, annunciators, landing and emergency, the systems
-  as pips with SCM / NAV), Session (location, contract, shard, network). Lay the screens out yourself: drag blocks between screens, resize them, hide them, add your
-  own screens, and open any screen in its own window (another monitor).
+- **ScCoPilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
+  - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
+    ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
+    arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
+    (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
+    journal) and WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches).
+  - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
+    loss and VRAM over the last two minutes.
+  - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
+
+  Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
 
 <p align="center">
-  <img src="site/img/copilot-ship.png" width="860" alt="ScCoPilot, ship page: power, MFD with shield faces, annunciators">
+  <img src="site/img/copilot-onfoot.png" width="860" alt="ScCoPilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">
 </p>
 
 ## Quick start
@@ -118,8 +125,11 @@ the community projects [verse-data-gateway](https://github.com/zolij/verse-data-
 [sc-telemetry-deck](https://github.com/Sokren/sc-telemetry-deck). The UI is built on
 [gobloon-common-ui](https://github.com/h0useRus/gobloon-common-ui) and [egui](https://github.com/emilk/egui).
 
+<a href="https://robertsspaceindustries.com"><img src="site/img/made-by-the-community.png" width="96" alt="Made by the Community"></a>
+
 ScMon is a fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen® is
-a registered trademark of Cloud Imperium Rights LLC.
+a registered trademark of Cloud Imperium Rights LLC. The "Made by the Community" logo is CIG's, from the
+[RSI fan kit](https://robertsspaceindustries.com/fankit).
 
 ## Support
 

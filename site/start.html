@@ -7,7 +7,7 @@
 <meta name="description" content="Install ScMon and switch on Star Citizen telemetry (5.0 and later).">
 <meta property="og:title" content="Getting started — ScMon">
 <meta property="og:description" content="Install ScMon and switch on Star Citizen telemetry (5.0 and later).">
-<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="styles.css">
@@ -56,15 +56,15 @@ server.game.telemetry.passphrase=your-own-words</code></pre>
 <p>The game starts the service only after your character spawns: blue in the menu, green in the verse. Then open <a href="http://127.0.0.1:8740/">http://127.0.0.1:8740/</a> (live dashboard) or <a href="http://127.0.0.1:8740/docs">/docs</a> (try every endpoint).</p>
 
 <h2 id="settings">Settings</h2>
-<img src="img/scmon-settings.png" alt="ScMon settings window" width="736" loading="lazy">
+<img src="img/scmon-settings.png" alt="ScMon settings window" width="720" loading="lazy">
 <table>
   <tr><th>Page</th><th>What</th></tr>
-  <tr><td>Status</td><td>Link state, client channel, version, build, telemetry port, capabilities, frame rate; fixes for missing telemetry.</td></tr>
+  <tr><td>Status</td><td>Link state, client channel, version, build, telemetry port, capabilities, frame rate; fixes for missing telemetry; open the dashboard, the API explorer or ScCoPilot; ScMon's memory and CPU use.</td></tr>
   <tr><td>Game</td><td>Which client to follow (Auto / LIVE / PTU / EPTU / Tech-Preview), the telemetry passphrase (5.0+), read the port from Game.log, ports to try (2942, 29420).</td></tr>
   <tr><td>Local API</td><td>Port (8740), access from the local network with a token, stream rate limit.</td></tr>
   <tr><td>Forwarding</td><td>Send telemetry to your site: HTTP POST or WebSocket, interval, token, headers, resources.</td></tr>
   <tr><td>OSC bridge</td><td>Values out (target, rate, resource fields with ranges), commands in (listening port).</td></tr>
-  <tr><td>General</td><td>Start when you sign in, language, log level, the log file, updates (final releases only, or alpha builds too), support the project.</td></tr>
+  <tr><td>General</td><td>Start when you sign in, language, log level, the log file, updates (final releases only, or alpha builds too), support the project, the source code and a link to report a bug.</td></tr>
 </table>
 <p>Settings live in <code>%APPDATA%\ScMon\settings.toml</code> (Linux: <code>~/.config/ScMon/settings.toml</code>; portable copy: next to <code>ScMon.exe</code>), the log in <code>ScMon.log</code> beside it.</p>
 
@@ -83,6 +83,7 @@ server.game.telemetry.passphrase=your-own-words</code></pre>
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
     <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <a href="https://robertsspaceindustries.com" class="community"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>

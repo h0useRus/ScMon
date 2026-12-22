@@ -7,7 +7,7 @@
 <meta name="description" content="Star Citizen telemetry as a local REST API with live streams and OpenAPI docs, plus ScCoPilot, a dashboard in the game's colors.">
 <meta property="og:title" content="ScMon — Star Citizen telemetry API">
 <meta property="og:description" content="Star Citizen telemetry as a local REST API with live streams and OpenAPI docs, plus ScCoPilot, a dashboard in the game's colors.">
-<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-character.png">
+<meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="styles.css">
@@ -34,7 +34,7 @@
       <a class="btn" href="start.html"><i class="ph ph-rocket-launch" aria-hidden="true"></i> Get started</a>
     </div>
   </div>
-  <img class="shot" src="img/copilot-character.png" alt="ScCoPilot showing vitals, biometrics and environment" width="1296" height="839">
+  <img class="shot" src="img/copilot-mfd.png" alt="ScCoPilot MFD panel: primary flight display with a missile warning, warning lamps, shield faces and the main actions" width="1256" height="1008">
 </section>
 
 <h2>What it does</h2>
@@ -47,7 +47,7 @@
   <div class="card"><i class="ph ph-brackets-curly ico" aria-hidden="true"></i><h3>OpenAPI explorer</h3><p>Every endpoint documented and runnable at <code>/docs</code>, a live dashboard at <code>/</code>, the schema at <code>/openapi.json</code>.</p></div>
   <div class="card"><i class="ph ph-cloud-arrow-up ico" aria-hidden="true"></i><h3>Forward to your site</h3><p>JSON batches by HTTP POST or a WebSocket stream to your own server, with a token, headers and a resource filter.</p></div>
   <div class="card"><i class="ph ph-waveform ico" aria-hidden="true"></i><h3>OSC bridge</h3><p>Values out to Joystick Gobloon's Lua scripts or Bitfocus Companion, commands in from any OSC button.</p></div>
-  <div class="card"><i class="ph ph-gauge ico" aria-hidden="true"></i><h3>ScCoPilot included</h3><p>A second-screen dashboard in the game's colors: character, flight, an MFD for your ship, session.</p></div>
+  <div class="card"><i class="ph ph-gauge ico" aria-hidden="true"></i><h3>ScCoPilot included</h3><p>A second-screen dashboard in the game's colors: two MFDs with warning lamps and the main actions, live telemetry charts, character actions and emotes.</p></div>
 </div>
 
 <h2>Always know the link</h2>
@@ -62,8 +62,10 @@
 <h2>ScCoPilot</h2>
 <p class="sub">Put it on a second screen next to the game.</p>
 <div class="shots">
-  <figure><img src="img/copilot-ship.png" alt="Ship page: power, MFD with shield faces, annunciators" loading="lazy"><figcaption>Ship: power switches and pips, an MFD with shield faces, annunciators, landing and emergency.</figcaption></figure>
-  <figure><img src="img/copilot-flight.png" alt="Flight page: primary flight display with speed and altitude tapes, horizon, heading and G" loading="lazy"><figcaption>Flight: the MFD with an airliner-style primary flight display (G, speed, horizon, altitude, vertical speed, heading, flight modes), or a drive display in ground vehicles.</figcaption></figure>
+  <figure><img src="img/copilot-flight.png" alt="MFD panel: primary flight display and the ship's status" loading="lazy"><figcaption>MFD: an airliner-style primary flight display (G, speed, horizon, altitude, vertical speed, heading, flight modes) beside the ship in its shield faces, the warning lamps between them, the main actions below.</figcaption></figure>
+  <figure><img src="img/copilot-onfoot.png" alt="MFD panel on foot: biometrics and the player page" loading="lazy"><figcaption>On foot the MFDs turn into biometrics and the player page: CrimeStat, wallet, location, tracked contract, journal and the session.</figcaption></figure>
+  <figure><img src="img/copilot-telemetry.png" alt="TELEMETRY panel: session and live charts" loading="lazy"><figcaption>TELEMETRY: the session at a glance and two minutes of FPS, frame time, ping, server FPS, bandwidth, packet loss and VRAM.</figcaption></figure>
+  <figure><img src="img/copilot-interaction.png" alt="INTERACTION panel: character actions and emotes" loading="lazy"><figcaption>INTERACTION: mobiGlas, inventory, helmet, flashlight, starmap and every emote, one tap each.</figcaption></figure>
 </div>
 
 <h2>Five lines to start</h2>
@@ -93,6 +95,7 @@ start http://127.0.0.1:8740/docs</code></pre>
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
     <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <a href="https://robertsspaceindustries.com" class="community"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>
