@@ -37,14 +37,19 @@ const MAX_CS: u32 = 5;
 
 /// One line, cut with an ellipsis where it does not fit `w`.
 fn line(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> Arc<Galley> {
+    lines(p, text, size, color, w, 1)
+}
+
+/// Up to `rows` lines broken at words, `…` when it runs longer.
+fn lines(p: &Painter, text: &str, size: f32, color: Color32, w: f32, rows: usize) -> Arc<Galley> {
     let mut job = egui::text::LayoutJob::single_section(
         text.to_string(),
         egui::TextFormat::simple(FontId::proportional(size), color),
     );
     job.wrap = egui::text::TextWrapping {
         max_width: w.max(1.0),
-        max_rows: 1,
-        break_anywhere: true,
+        max_rows: rows,
+        break_anywhere: rows == 1,
         overflow_character: Some('…'),
     };
     p.layout_job(job)
@@ -221,8 +226,8 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     let top = y + fs * 0.9;
     let gap = fs * 1.2;
     let cw = (w - gap) / 2.0;
-    let left = Rect::from_min_size(pos2(r.left(), top), vec2(cw, fs * 8.0));
-    let right = Rect::from_min_size(pos2(r.right() - cw, top), vec2(cw, fs * 8.0));
+    let left = Rect::from_min_size(pos2(r.left(), top), vec2(cw, fs * 10.0));
+    let right = Rect::from_min_size(pos2(r.right() - cw, top), vec2(cw, fs * 10.0));
     let mut bottom = left.bottom();
 
     // Location: the narrowest place large, the way there small above it.
@@ -235,26 +240,27 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     match d.places.split_last() {
         Some((here, up)) => {
             if !up.is_empty() {
-                let g = line(p, &up.join(" › "), fs * 1.05, MUTED, cw);
+                let g = lines(p, &up.join(" › "), fs * 1.2, MUTED, cw, 2);
                 text_at(&mut y, g, left.left(), MUTED, 0.15);
             }
-            let g = line(
+            let g = lines(
                 p,
                 &format!("{}  {here}", icon::MAP_PIN),
-                fs * 1.45,
+                fs * 1.65,
                 TEXT,
                 cw,
+                2,
             );
             text_at(&mut y, g, left.left(), TEXT, 0.3);
             if let Some(j) = d.jurisdiction {
-                let g = line(p, j, fs * 1.05, MUTED, cw);
+                let g = line(p, j, fs * 1.2, MUTED, cw);
                 text_at(&mut y, g, left.left(), MUTED, 0.15);
             }
             if d.armistice {
                 let g = line(
                     p,
                     &format!("{} ARMISTICE ZONE", icon::SHIELD_CHECK),
-                    fs * 1.05,
+                    fs * 1.2,
                     OK,
                     cw,
                 );
@@ -262,7 +268,7 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
             }
         }
         None => {
-            let g = line(p, "NO LOCATION", fs * 1.2, MUTED, cw);
+            let g = line(p, "NO LOCATION", fs * 1.35, MUTED, cw);
             text_at(&mut y, g, left.left(), MUTED, 0.0);
         }
     }
@@ -273,15 +279,22 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     let mut y = caption(p, right, right.top(), "contract", fs) + fs * 0.4;
     match &d.contract {
         Some(c) => {
-            for (text, size, color) in [(c.title, 1.25, TEXT), (c.giver, 1.05, MUTED)] {
+            for (text, size, color, rows) in [(c.title, 1.25, TEXT, 3), (c.giver, 1.05, MUTED, 1)] {
                 if !text.is_empty() {
-                    let g = line(p, text, fs * size, color, cw);
+                    let g = lines(p, text, fs * size, color, cw, rows);
                     text_at(&mut y, g, x, color, 0.15);
                 }
             }
             if let Some(o) = c.objective {
                 y += fs * 0.2;
-                let g = line(p, &format!("{}  {o}", icon::CROSSHAIR), fs * 1.1, GLOW, cw);
+                let g = lines(
+                    p,
+                    &format!("{}  {o}", icon::CROSSHAIR),
+                    fs * 1.1,
+                    GLOW,
+                    cw,
+                    2,
+                );
                 text_at(&mut y, g, x, GLOW, 0.4);
             }
             if c.total > 0 {

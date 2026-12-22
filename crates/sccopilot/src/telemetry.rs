@@ -399,6 +399,11 @@ impl CoPilot {
     pub fn live_charts(&mut self, ui: &mut egui::Ui) {
         let perf = self.live.data::<Performance>("session/performance");
         let net = self.live.data::<Network>("session/network");
+        let linked = self
+            .live
+            .data::<SystemStatus>("system/status")
+            .is_some_and(|s| s.telemetry_connected);
+        let no_debug = (linked && perf.is_none() && net.is_none()).then(|| self.tr("tel-no-debug"));
         let mut chosen = self.chart.min(METRICS.len() - 1);
         cell_card(ui, "LIVE", ACCENT, |ui| {
             let r = ui.available_rect_before_wrap();
@@ -502,6 +507,22 @@ impl CoPilot {
             let top = top_of(m, s, KEEP);
             let now = s.back().copied().flatten();
             chart(&p, cr, s, KEEP, top, now.map_or(MUTED, m.color), true);
+            // FPS, ping and the rest come only with the game's Debug Info switched on.
+            if let Some(hint) = &no_debug {
+                let g = p.layout(
+                    hint.clone(),
+                    FontId::proportional(fs * 0.85),
+                    TEXT,
+                    (cr.width() * 0.8).max(100.0),
+                );
+                let at = cr.center() - g.size() / 2.0;
+                p.rect_filled(
+                    Rect::from_min_size(at, g.size()).expand(fs * 0.8),
+                    4.0,
+                    BG_DEEP,
+                );
+                p.galley(at, g, TEXT);
+            }
             for i in 0..3 {
                 let v = top * (1.0 - i as f32 / 4.0);
                 p.text(

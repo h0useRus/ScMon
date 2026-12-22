@@ -108,6 +108,7 @@ balance = Balance
 
 no-vehicle = Not in a vehicle
 no-data = No data
+tel-no-debug = No FPS, ping or network data from the game: switch on Debug Info in Options > Comms, FOIP, VR & Head Tracking (or add server.game.telemetry.debug.displayinfo = 1 to user.cfg).
 not-available = not available
 vehicle = Vehicle
 hull = Hull

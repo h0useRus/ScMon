@@ -40,7 +40,9 @@ impl CoPilot {
             })
             .cloned()
             .collect();
-        let events = collapse(&shown);
+        // The last five.
+        let mut events = collapse(&shown);
+        events.truncate(JOURNAL_SHOWN);
         ui.horizontal(|ui| {
             if let Some(c) = caption {
                 ui.label(RichText::new(sc_ui::spaced(c)).size(11.0 * z).color(MUTED));
@@ -72,32 +74,40 @@ impl CoPilot {
                         .inner_margin(egui::Margin::symmetric(8, 6))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
+                            ui.horizontal_top(|ui| {
                                 ui.label(RichText::new(glyph).color(color).size(16.0 * z));
-                                ui.vertical(|ui| {
-                                    let kind = self.tr(&format!("ev-{}", kind_key(e.kind)));
-                                    let mut text = match &e.detail {
-                                        Some(d) => format!("{kind} : {d}"),
-                                        None => kind,
-                                    };
-                                    if same.len() > 1 {
-                                        text = format!("{text}  ×{}", same.len());
-                                    }
-                                    ui.label(
-                                        RichText::new(text).color(TEXT).strong().size(12.5 * z),
-                                    );
-                                    ui.label(
-                                        RichText::new(clock(e.at_unix_ms))
-                                            .color(MUTED)
-                                            .size(10.5 * z),
-                                    );
-                                });
+                                // The close button first, on the right: the text wraps in
+                                // what is left and never runs under it.
                                 ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    egui::Layout::right_to_left(egui::Align::Min),
                                     |ui| {
                                         if ui.button(icon::X).clicked() {
                                             todo.push(Do::Dismiss(same.clone()));
                                         }
+                                        ui.vertical(|ui| {
+                                            let kind = self.tr(&format!("ev-{}", kind_key(e.kind)));
+                                            let mut text = match &e.detail {
+                                                Some(d) => format!("{kind} : {d}"),
+                                                None => kind,
+                                            };
+                                            if same.len() > 1 {
+                                                text = format!("{text}  ×{}", same.len());
+                                            }
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(text)
+                                                        .color(TEXT)
+                                                        .strong()
+                                                        .size(12.5 * z),
+                                                )
+                                                .wrap(),
+                                            );
+                                            ui.label(
+                                                RichText::new(clock(e.at_unix_ms))
+                                                    .color(MUTED)
+                                                    .size(10.5 * z),
+                                            );
+                                        });
                                     },
                                 );
                             });
@@ -161,6 +171,9 @@ fn event_look(k: EventKind) -> (&'static str, Color32) {
         TelemetryLost => (icon::PLUGS, WARN),
     }
 }
+
+/// Journal entries shown, newest first.
+pub const JOURNAL_SHOWN: usize = 5;
 
 /// The journal without repeats: an event the same as the one before it (kind and detail) joins
 /// it, shown once with a count. Newest first, the newest of a run shown; with every

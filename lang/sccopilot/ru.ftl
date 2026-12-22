@@ -108,6 +108,7 @@ balance = Баланс
 
 no-vehicle = Не в транспорте
 no-data = Нет данных
+tel-no-debug = Игра не присылает FPS, пинг и данные сети: включите Debug Info в Options > Comms, FOIP, VR & Head Tracking (или добавьте server.game.telemetry.debug.displayinfo = 1 в user.cfg).
 not-available = недоступно
 vehicle = Транспорт
 hull = Корпус
