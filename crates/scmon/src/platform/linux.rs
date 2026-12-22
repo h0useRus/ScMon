@@ -125,7 +125,9 @@ fn wayland() -> bool {
 
 /// To the tray: hidden on X11; on Wayland, where a window cannot hide itself, minimized.
 pub fn hide_to_tray(_: Window) {
-    if wayland() {
+    // Without a tray icon (no AppIndicator library) a hidden window could never come back:
+    // minimized then too.
+    if wayland() || tray_supported().is_err() {
         command(egui::ViewportCommand::Minimized(true));
     } else {
         HIDDEN.store(true, Ordering::Relaxed);

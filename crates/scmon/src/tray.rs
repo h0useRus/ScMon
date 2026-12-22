@@ -252,6 +252,9 @@ mod live {
         fn tick(&mut self) {
             if self.quit_now.load(Ordering::Relaxed) {
                 log::info!("quit from the tray");
+                // exit() runs no destructors: take the icon away first (Windows leaves a dead
+                // icon in the notification area otherwise).
+                let _ = self.tray.set_visible(false);
                 std::process::exit(0);
             }
             let st = self.hub.status.borrow().clone();

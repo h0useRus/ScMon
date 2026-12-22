@@ -496,19 +496,21 @@ fn prepare(release: &Release) -> Result<Prepared, String> {
         .limit(300 * 1024 * 1024)
         .read_to_vec()
         .map_err(|e| e.to_string())?;
-    if let Some(digest) = release
+    // Never an update without its digest (as on the release pages).
+    let Some(digest) = release
         .asset
         .digest
         .as_deref()
         .and_then(|d| d.strip_prefix("sha256:"))
-    {
-        let got = sha256_hex(&bytes);
-        if !got.eq_ignore_ascii_case(digest) {
-            return Err(format!(
-                "{}: SHA-256 {got}, expected {digest}",
-                release.asset.name
-            ));
-        }
+    else {
+        return Err(format!("{}: no SHA-256 digest", release.asset.name));
+    };
+    let got = sha256_hex(&bytes);
+    if !got.eq_ignore_ascii_case(digest) {
+        return Err(format!(
+            "{}: SHA-256 {got}, expected {digest}",
+            release.asset.name
+        ));
     }
     let file = dir.join(&release.asset.name);
     std::fs::write(&file, &bytes).map_err(|e| e.to_string())?;
@@ -736,12 +738,24 @@ fn copy_portable_with(
         undo.run();
         return Err(e);
     }
-    let set_aside: Vec<String> = undo
+    // What an earlier cleanup could not remove stays listed with what this update set aside.
+    let mut set_aside: Vec<String> = read_list(&to.join(ASIDE))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .iter()
+        .map(|a| a.to_string_lossy().replace('\\', "/"))
+        .collect();
+    for a in undo
         .files
         .iter()
         .filter_map(|(_, a)| a.as_ref()?.strip_prefix(to).ok())
         .map(|a| a.to_string_lossy().replace('\\', "/"))
-        .collect();
+    {
+        if !set_aside.contains(&a) {
+            set_aside.push(a);
+        }
+    }
     let list = toml::to_string(&Manifest { files: set_aside }).unwrap_or_default();
     let _ = std::fs::write(to.join(ASIDE), list);
     Ok(())
@@ -772,8 +786,15 @@ impl Undo {
             }
         }
         let moved = if target.exists() {
-            let moved = aside(target);
-            let _ = std::fs::remove_file(&moved);
+            // The `.old` of an earlier update may still be in use (that ScCoPilot still open):
+            // then a numbered `.<n>.old` name, so the rename never has to replace it.
+            let mut moved = aside(target);
+            let mut n = 1;
+            while moved.exists() && std::fs::remove_file(&moved).is_err() && n <= 9 {
+                let name = target.file_name().unwrap_or_default().to_string_lossy();
+                moved = target.with_file_name(format!("{name}.{n}.{OLD_SUFFIX}"));
+                n += 1;
+            }
             std::fs::rename(target, &moved)?;
             Some(moved)
         } else {
