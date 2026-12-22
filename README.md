@@ -12,6 +12,7 @@
   <a href="https://github.com/h0useRus/ScMon/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/h0useRus/ScMon?label=release"></a>
   <a href="https://github.com/h0useRus/ScMon/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/h0useRus/ScMon/ci.yml?branch=dev&label=CI"></a>
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-AppImage-FCC624">
   <img alt="OpenAPI 3.1" src="https://img.shields.io/badge/OpenAPI-3.1-4FA3E0">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-green"></a>
   <a href="https://www.paypal.com/paypalme/h0userus"><img alt="Donate" src="https://img.shields.io/badge/donate-PayPal-00457C?logo=paypal&logoColor=white"></a>
@@ -70,7 +71,9 @@ lights, landing gear, power, IFCS assists, quantum drive.
 ## Quick start
 
 1. Download `ScMon-<version>-setup.exe` (or the portable zip) from the
-   [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it.
+   [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it. On Linux (the game in Wine,
+   Proton or Lutris) take `ScMon-<version>-x86_64.AppImage`, make it executable and start it. ScMon updates itself
+   (General page: final releases only, or alpha builds too).
 2. Switch telemetry on in the game (Star Citizen 5.0 or later): **Options > Comms, FOIP, VR & Head Tracking**, set
    **Game Telemetry** (and **Game Telemetry Actions** for commands) to **Yes**, click **Game Telemetry Passphrase** to
    copy the passphrase and paste it into ScMon's **Game** page. Or in `StarCitizen\<channel>\user.cfg` (ScMon reads

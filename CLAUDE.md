@@ -1,5 +1,7 @@
 # ScMon
-Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that reads it (`ScCoPilot.exe`). Windows only.
+Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that reads it (`ScCoPilot.exe`).
+Windows and Linux (the game in Wine/Proton, ScMon native: one AppImage with both apps; `platform` modules,
+detect.rs maps the Wine path into the prefix). `tools\linux\check.ps1` runs clippy and tests for Linux in Podman.
 Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 
 ## How the game talks
@@ -35,7 +37,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
-  forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own Win32 thread; app.rs settings window;
+  forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
+  app.rs settings window (rail with page names, first start asks for the passphrase, the simulation switch only with
+  `[general] developer = true`); usage.rs memory/CPU on the Status page and the working set trimmed in the tray (as JoystickGobloon);
+  update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
+  never settings.toml; AppImage replaced; `--wait-pid`);
   bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS`,
   `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
@@ -78,10 +84,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes. User-visible strings through i18n; log
   messages in English. OS code only in `platform` modules.
 - Only the palette of Star Citizen / the RSI launcher (sc-ui constants); no game assets (our own drawings), except the
-  vehicle images: originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py (CIG fan kit
-  terms, see the READMEs).
+  vehicle images (originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py) and the "Made
+  by the Community" logo in ScMon's About (assets/icon, a small copy in crates/scmon/assets): CIG fan kit terms, see
+  the READMEs.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` before a push.
 
 ## Try it without the game
-`cargo run --bin scmon-mock` (add `-- --passphrase WORDS` to test the passphrase), then ScMon with `[game] assume_running = true` (portable: a settings.toml
+`cargo run --bin scmon-mock` (add `-- --passphrase WORDS` to test the passphrase), then ScMon with `[game] assume_running = true` (the switch for it shows only with `[general] developer = true`) (portable: a settings.toml
 next to the exe), then ScCoPilot. API at http://127.0.0.1:8740 (`/docs`).

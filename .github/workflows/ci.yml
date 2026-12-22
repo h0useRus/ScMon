@@ -1,6 +1,6 @@
 # Checks every push to a work branch (dev and main run release.yml) and pull requests from forks.
 # A pull request from a branch of this repository shows the checks of that branch's push run, so
-# the same commit is not checked twice. ScMon is Windows only: no Linux job.
+# the same commit is not checked twice. Windows and Linux (the AppImage's build).
 name: CI
 
 on:
@@ -45,6 +45,31 @@ jobs:
           tool: cargo-machete
       - name: Unused dependencies
         run: cargo machete
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+
+  linux:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Fresh package lists: on a cache miss the runner image's may name .deb files the mirror
+      # no longer has (404), and the action would cache that empty install.
+      - name: Package lists
+        run: sudo apt-get update -q
+      # Cached .deb packages instead of downloading them on every run (tools/linux/Containerfile
+      # has the same list).
+      - name: System libraries
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: pkg-config libgtk-3-dev libxdo-dev libayatana-appindicator3-dev libssl-dev libxkbcommon-dev libwayland-dev
+          version: 1
+      # Installs the Rust version pinned in rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test

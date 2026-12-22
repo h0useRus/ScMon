@@ -23,6 +23,7 @@ $lines = @(
     "",
     "**Installer:** [ScMon-$Version-setup.exe]($download/ScMon-$Version-setup.exe)",
     "**Portable:** [ScMon-$Version-portable.zip]($download/ScMon-$Version-portable.zip)",
+    "**Linux:** [ScMon-$Version-x86_64.AppImage]($download/ScMon-$Version-x86_64.AppImage)",
     "",
     "[What's new]($page)"
 )

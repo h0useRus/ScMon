@@ -1,7 +1,8 @@
 # main: release v<version>, dev: pre-release v<version>-alpha.<run number>. The version comes
 # from the Conventional Commits since the last release (.github/scripts/next-version.sh).
-# Builds ScMon and ScCoPilot, the Windows installer and the portable zip, after the same checks as
-# CI. Same pipeline as Joystick Gobloon, Windows only; the Discord announcement is disabled.
+# Builds ScMon and ScCoPilot: the Windows installer and portable zip and the Linux AppImage, after
+# the same checks as CI. Same pipeline as Joystick Gobloon: the Linux and Windows builds run side
+# by side; `publish` waits for both, then announces the release on Discord.
 name: Release
 
 on:
@@ -12,7 +13,7 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# The build only reads; the publish job alone may write (the release and its tag).
+# The builds only read; the publish job alone may write (the release and its tag).
 permissions:
   contents: read
 
@@ -22,6 +23,66 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Linux: the AppImage (tools/linux/appimage.sh) with both apps. Ubuntu 22.04: its older glibc
+  # keeps the AppImage running on newer systems too (Steam Deck included).
+  appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Fresh package lists: on a cache miss the runner image's lists may name versions the
+      # mirror no longer has (404), which leaves an empty cache behind.
+      - name: Package lists
+        run: sudo apt-get update -q
+      # Cached .deb packages instead of downloading them on every run.
+      - name: System libraries
+        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
+        with:
+          packages: pkg-config libgtk-3-dev libxdo-dev libayatana-appindicator3-dev libssl-dev libxkbcommon-dev libwayland-dev libxkbcommon-x11-0 libxcb-xkb1
+          version: 1
+      # Packages restored from the cache skip the install scripts: refresh the library list, which
+      # appimage.sh reads (ldconfig -p) to find the libraries it bundles.
+      - name: Library cache
+        run: sudo ldconfig
+      # Installs the Rust version pinned in rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # Same version as the Windows job: same script, commit and run number.
+      - name: Version
+        id: version
+        run: |
+          base=$(bash .github/scripts/next-version.sh)
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            version="$base"
+          else
+            version="$base-alpha.${{ github.run_number }}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build
+        env:
+          SCMON_VERSION: ${{ steps.version.outputs.version }}
+        # Only the two shipped apps: the fake game (scmon-mock) is a developer tool, never released.
+        run: cargo build --release -p scmon -p sccopilot --bin ScMon --bin ScCoPilot
+
+      - name: AppImage
+        run: sh tools/linux/appimage.sh "${{ steps.version.outputs.version }}" target/appimage target/release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: target/appimage/ScMon-${{ steps.version.outputs.version }}-x86_64.AppImage
+          if-no-files-found: error
+
+  # Windows: both apps, the installer and the portable zip, at the same time as the AppImage.
   windows:
     runs-on: windows-latest
     permissions:
@@ -71,7 +132,8 @@ jobs:
       - name: Build
         env:
           SCMON_VERSION: ${{ steps.version.outputs.version }}
-        run: cargo build --release -p scmon -p sccopilot
+        # Only the two shipped apps: the fake game (scmon-mock) is a developer tool, never released.
+        run: cargo build --release -p scmon -p sccopilot --bin ScMon --bin ScCoPilot
 
       - name: Upload the apps for signing
         if: env.SIGN == 'true'
@@ -152,6 +214,8 @@ jobs:
           Copy-Item LICENSE $dir
           # An empty settings.toml next to the exe makes ScMon keep its settings and log there.
           Set-Content "$dir\settings.toml" "# ScMon settings (portable: kept next to ScMon.exe)" -Encoding utf8NoBOM
+          # What an update of this copy replaces (update.rs; never settings.toml).
+          Set-Content "$dir\files.gob" 'files = ["ScMon.exe", "ScCoPilot.exe", "LICENSE"]' -Encoding utf8NoBOM
           Compress-Archive -Path $dir -DestinationPath "target\ScMon-${{ steps.version.outputs.version }}-portable.zip" -Force
 
       - uses: actions/upload-artifact@v7
@@ -164,7 +228,7 @@ jobs:
 
   # The release with every file, once the build is done.
   publish:
-    needs: [windows]
+    needs: [appimage, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -174,6 +238,10 @@ jobs:
       VERSION: ${{ needs.windows.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: appimage
+          path: target/release-files
       - uses: actions/download-artifact@v8
         with:
           name: windows
@@ -214,11 +282,11 @@ jobs:
           files: |
             target/release-files/installer/ScMon-${{ env.VERSION }}-setup.exe
             target/release-files/ScMon-${{ env.VERSION }}-portable.zip
+            target/release-files/ScMon-${{ env.VERSION }}-x86_64.AppImage
 
-      # Discord: disabled for now (no Discord server for ScMon yet). Remove the `if: false` to post
-      # final releases to DISCORD_WEBHOOK and alpha builds to DISCORD_WEBHOOK_ALPHA.
+      # Discord: final releases to DISCORD_WEBHOOK, alpha builds to DISCORD_WEBHOOK_ALPHA
+      # (repository secrets; without the matching one nothing is posted).
       - name: Announce on Discord
-        if: false
         continue-on-error: true
         shell: pwsh
         env:
