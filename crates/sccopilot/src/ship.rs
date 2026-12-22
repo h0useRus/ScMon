@@ -2,8 +2,8 @@
 //! right click on it turn its page: NAVIGATION, STATUS, WEAPONS), ANNUNCIATORS (caution/warning, advisory, countermeasures),
 //! LANDING/DOCKING and EMERGENCY.
 
-use egui::{Align2, FontId, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK, TEXT, WARN};
+use egui::{Align2, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
+use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK};
 use scmon_model::*;
 use serde_json::json;
 
@@ -306,11 +306,23 @@ impl CoPilot {
                         shield: shields.as_ref().map(|s| s.level_ratio),
                         status: &status,
                     };
-                    crate::shipview::ship_page(ui, inner, &data, (13.0 * k).max(8.0), t);
+                    let fs = (13.0 * k).max(8.0);
+                    crate::shipview::ship_page(ui, inner, &data, fs, t);
+                    // The pilot's CrimeStat and the armistice zone, top left as on the visor.
+                    let player = self.live.data::<Player>("player");
+                    let loc = self.live.data::<Location>("player/location");
+                    let bh = fs * 2.4;
+                    let at = inner.left_top() + vec2(fs * 0.6, fs * 0.6);
+                    let br = Rect::from_min_size(at, vec2(bh * 0.85, bh));
+                    crate::playerview::crime_badge(&p, br, player.map(|p| p.crime_stat));
+                    if loc.is_some_and(|l| l.armistice_zone) {
+                        let c = pos2(br.right() + fs * 0.6 + bh * 0.45, br.center().y);
+                        crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::GLOW);
+                    }
                 }
                 MfdPage::Navigation if on_foot => self.mfd_bio(ui, inner),
                 MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
-                MfdPage::Weapons => self.mfd_weapons(ui, inner),
+                MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
             }
             if nav && linked && !connecting {
                 crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
@@ -443,48 +455,6 @@ impl CoPilot {
                 todo,
             );
         }
-    }
-
-    fn mfd_weapons(&self, ui: &mut egui::Ui, r: Rect) {
-        let wp = self.live.data::<Weapons>("vehicle/weapons");
-        ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
-            let Some(wp) = wp else {
-                ui.label(RichText::new(self.tr("no-data")).color(MUTED));
-                return;
-            };
-            ui.label(
-                RichText::new(format!("PRESET {} · {}", wp.preset_index, wp.preset_name))
-                    .color(GLOW)
-                    .size(15.0),
-            );
-            ui.label(
-                RichText::new(if wp.settings.gimbals_locked {
-                    "GIMBALS LOCKED"
-                } else {
-                    "GIMBALS FREE"
-                })
-                .color(MUTED)
-                .size(12.0),
-            );
-            ui.add_space(6.0);
-            for weapon in &wp.weapons {
-                ui.horizontal(|ui| {
-                    let (c, s) = if weapon.ready {
-                        (OK, "READY")
-                    } else if weapon.powered {
-                        (WARN, "PWR")
-                    } else {
-                        (MUTED, "OFF")
-                    };
-                    ui.label(RichText::new(s).color(c).monospace().size(12.0));
-                    ui.label(
-                        RichText::new(&weapon.name)
-                            .color(if weapon.in_preset { TEXT } else { MUTED })
-                            .size(13.0),
-                    );
-                });
-            }
-        });
     }
 
     /// WARNINGS: the caution / warning lamps alone, in a strip (above the MFDs).

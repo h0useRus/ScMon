@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Galley, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MUTED, OK, TEXT, WARN, icon};
+use sc_ui::{BAD, BG_DEEP, GLOW, LINE, MODE, MUTED, OK, TEXT, WARN, icon};
 
 pub struct PlayerData<'a> {
     pub name: Option<&'a str>,
@@ -32,8 +32,85 @@ pub struct ContractData<'a> {
     pub progress: Option<f32>,
 }
 
-/// The highest CrimeStat the game gives.
-const MAX_CS: u32 = 5;
+/// The CrimeStat's colour: cyan when clean, amber for 1 and 2, red from 3.
+pub fn cs_color(cs: Option<u32>) -> Color32 {
+    match cs {
+        None => MUTED,
+        Some(0) => MODE,
+        Some(1..=2) => WARN,
+        Some(_) => BAD,
+    }
+}
+
+/// The CrimeStat badge: a shield with the level in it, a second outline inside.
+pub fn crime_badge(p: &Painter, r: Rect, cs: Option<u32>) {
+    let color = cs_color(cs);
+    let shield = |r: Rect| -> Vec<egui::Pos2> {
+        [
+            (0.0, 0.06),
+            (0.5, 0.0),
+            (1.0, 0.06),
+            (1.0, 0.5),
+            (0.94, 0.7),
+            (0.78, 0.87),
+            (0.5, 1.0),
+            (0.22, 0.87),
+            (0.06, 0.7),
+            (0.0, 0.5),
+        ]
+        .iter()
+        .map(|(u, v)| pos2(r.left() + u * r.width(), r.top() + v * r.height()))
+        .collect()
+    };
+    let w = (r.height() * 0.05).max(1.0);
+    p.add(egui::Shape::convex_polygon(
+        shield(r),
+        color.gamma_multiply(0.18),
+        Stroke::new(w * 1.4, color),
+    ));
+    p.add(egui::Shape::closed_line(
+        shield(r.shrink2(vec2(r.width() * 0.13, r.height() * 0.11))),
+        Stroke::new(w, color.gamma_multiply(0.6)),
+    ));
+    p.text(
+        pos2(r.center().x, r.top() + r.height() * 0.46),
+        Align2::CENTER_CENTER,
+        cs.map_or("—".to_string(), |c| c.to_string()),
+        FontId::proportional(r.height() * 0.42),
+        color,
+    );
+}
+
+/// The armistice zone mark: a blade crossed out in a ring (our own drawing).
+pub fn armistice_mark(p: &Painter, c: egui::Pos2, r: f32, color: Color32) {
+    let w = (r * 0.13).max(1.0);
+    p.circle_stroke(c, r, Stroke::new(w, color));
+    // The blade points up right, its grip down left.
+    let d = vec2(1.0, -1.0).normalized();
+    let n = vec2(d.y, -d.x);
+    let tip = c + d * r * 0.72;
+    let heel = c - d * r * 0.12;
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            tip,
+            c + d * r * 0.35 + n * r * 0.2,
+            heel + n * r * 0.2,
+            heel - n * r * 0.05,
+        ],
+        color,
+        Stroke::NONE,
+    ));
+    let guard = c - d * r * 0.18;
+    p.line_segment(
+        [guard + n * r * 0.32, guard - n * r * 0.22],
+        Stroke::new(w * 1.2, color),
+    );
+    p.line_segment([guard, c - d * r * 0.62], Stroke::new(w * 1.8, color));
+    // The slash, top left to bottom right, cut out of the blade by a dark edge.
+    let s = vec2(-1.0, -1.0).normalized() * r * 0.95;
+    p.line_segment([c - s, c + s], Stroke::new(w * 3.2, BG_DEEP));
+    p.line_segment([c - s, c + s], Stroke::new(w, color));
+}
 
 /// One line, cut with an ellipsis where it does not fit `w`.
 fn line(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> Arc<Galley> {
@@ -123,35 +200,32 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
         y,
     );
 
-    // CrimeStat: five boxes, the level's lit red; CLEAN in green at zero.
+    // CrimeStat in a shield as in the game's visor, its colour by the level; the armistice
+    // zone mark beside it while in one.
     y += fs * 0.5;
+    let bh = fs * 3.0;
     let cs = d.crime_stat;
-    let (text, color) = match cs {
-        Some(0) => ("CLEAN".to_string(), OK),
-        Some(n) => (format!("CRIMESTAT {n}"), BAD),
-        None => ("CRIMESTAT —".to_string(), MUTED),
+    let color = cs_color(cs);
+    let text = match cs {
+        Some(0) => "CLEAN".to_string(),
+        Some(_) => "CRIMESTAT".to_string(),
+        None => "CRIMESTAT —".to_string(),
     };
     let g = p.layout_no_wrap(text, FontId::proportional(fs * 1.1), color);
-    let bs = fs * 1.1;
-    let bgap = fs * 0.3;
-    let boxes_w = MAX_CS as f32 * bs + (MAX_CS - 1) as f32 * bgap;
-    let total = g.size().x + fs * 0.8 + boxes_w;
+    let bw = bh * 0.85;
+    let gap = fs * 0.6;
+    let mark = if d.armistice { gap * 2.0 + bh } else { 0.0 };
+    let total = bw + gap + g.size().x + mark;
     let left = x - total / 2.0;
-    let mid = y + bs / 2.0;
-    p.galley(pos2(left, mid - g.size().y / 2.0), g, color);
-    let bx = left + total - boxes_w;
-    for i in 0..MAX_CS {
-        let b = Rect::from_min_size(
-            pos2(bx + i as f32 * (bs + bgap), mid - bs / 2.0),
-            vec2(bs, bs),
-        );
-        if cs.is_some_and(|c| i < c) {
-            p.rect_filled(b, 1.0, BAD);
-        } else {
-            p.rect_stroke(b, 1.0, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
-        }
+    let mid = y + bh / 2.0;
+    crime_badge(p, Rect::from_min_size(pos2(left, y), vec2(bw, bh)), cs);
+    let tx = left + bw + gap;
+    p.galley(pos2(tx, mid - g.size().y / 2.0), g.clone(), color);
+    if d.armistice {
+        let c = pos2(tx + g.size().x + gap * 2.0 + bh / 2.0, mid);
+        armistice_mark(p, c, bh * 0.46, GLOW);
     }
-    y = mid + bs / 2.0;
+    y += bh;
 
     // Wallet.
     y += fs * 0.8;
@@ -339,6 +413,14 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crime_stat_colours() {
+        assert_eq!(cs_color(None), MUTED);
+        assert_eq!(cs_color(Some(0)), MODE);
+        assert_eq!(cs_color(Some(2)), WARN);
+        assert_eq!(cs_color(Some(5)), BAD);
+    }
 
     #[test]
     fn session_colours() {

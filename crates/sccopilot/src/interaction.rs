@@ -80,7 +80,7 @@ const PER_ROW: usize = 9;
 
 impl CoPilot {
     /// Whether the game takes `action` now (ScMon writable, the catalog lists it).
-    fn can(&self, action: &str) -> bool {
+    pub(crate) fn can(&self, action: &str) -> bool {
         self.writable()
             && self
                 .game_actions

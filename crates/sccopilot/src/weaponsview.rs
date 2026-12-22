@@ -1,0 +1,480 @@
+//! The WEAPONS page of an MFD: the preset large with the master mode and weapons power beside
+//! it, a table of the weapons (state, in the preset), the countermeasures, and the weapon
+//! settings as switches. A switch sends the game's own on or off action (only on a tap, only
+//! when the game lists it); the fallback convergence has no action and is only shown.
+
+use egui::{Align2, Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use sc_ui::{BG_DEEP, GLOW, GRAY, LINE, LINE_STRONG, MODE, MUTED, OK, PANEL_2, TEXT, WARN};
+use scmon_model::{
+    Countermeasures, MasterMode, MasterModeKind, Power, Weapon, WeaponSettings, Weapons,
+};
+use serde_json::json;
+
+use crate::app::CoPilot;
+use crate::ship::Do;
+
+/// A weapon setting: its label, the game's actions to switch it on and off (none: shown only).
+type Setting = (
+    &'static str,
+    fn(&WeaponSettings) -> bool,
+    Option<(&'static str, &'static str)>,
+);
+
+pub const SETTINGS: [Setting; 8] = [
+    (
+        "GIMBAL LOCK",
+        |s| s.gimbals_locked,
+        Some((
+            "v_weapon_gimbals_state_set_locked",
+            "v_weapon_gimbals_state_set_unlocked",
+        )),
+    ),
+    (
+        "STAGGER",
+        |s| s.staggered_fire,
+        Some(("v_weapon_staggered_fire_on", "v_weapon_staggered_fire_off")),
+    ),
+    (
+        "LAG PIPS",
+        |s| s.lag_pips,
+        Some(("v_weapon_pip_set_lag", "v_weapon_pip_set_lead")),
+    ),
+    (
+        "SINGLE PIPS",
+        |s| s.single_pips,
+        Some((
+            "v_weapon_pip_combination_type_set_single",
+            "v_weapon_pip_combination_type_set_combined_weapon_group",
+        )),
+    ),
+    (
+        "FADE PIPS",
+        |s| s.fading_pips,
+        Some(("v_weapon_pip_fade_on", "v_weapon_pip_fade_off")),
+    ),
+    (
+        "PREC LINES",
+        |s| s.precision_lines,
+        Some(("v_weapon_pip_prec_line_on", "v_weapon_pip_prec_line_off")),
+    ),
+    (
+        "MAG UI",
+        |s| s.magnified_ui,
+        Some(("v_weapon_ui_scale_on", "v_weapon_ui_scale_off")),
+    ),
+    ("CONVERGE", |s| s.fallback_convergence_distance, None),
+];
+
+/// A weapon's state: ready, powered but not ready, off.
+pub fn state(w: &Weapon) -> (&'static str, Color32) {
+    if w.ready {
+        ("READY", OK)
+    } else if w.powered {
+        ("NOT RDY", WARN)
+    } else {
+        ("OFF", GRAY)
+    }
+}
+
+/// `text` in one line, cut with `…` to `w`.
+fn fit(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_string(),
+        egui::TextFormat::simple(FontId::proportional(size), color),
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: w.max(1.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    p.layout_job(job)
+}
+
+impl CoPilot {
+    pub(crate) fn mfd_weapons(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
+        let p = ui.painter().clone().with_clip_rect(r);
+        let Some(wp) = self.live.data::<Weapons>("vehicle/weapons") else {
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "NO WEAPONS DATA",
+                FontId::proportional(fs * 1.3),
+                MUTED,
+            );
+            return;
+        };
+        let cm = self.live.data::<Countermeasures>("vehicle/countermeasures");
+        let mode = self.live.data::<MasterMode>("vehicle/master-mode");
+        let power = self.live.data::<Power>("vehicle/power");
+        let writable = self.writable();
+        let pad = fs * 0.6;
+        let r = r.shrink(pad * 0.5);
+
+        // Header: the preset, then the master mode and weapons power (switches).
+        let head = Rect::from_min_size(r.min, vec2(r.width(), fs * 4.0));
+        p.text(
+            head.left_top() + vec2(pad, 0.0),
+            Align2::LEFT_TOP,
+            format!("PRESET {}", wp.preset_index),
+            FontId::proportional(fs * 1.0),
+            MUTED,
+        );
+        let bw = fs * 7.5;
+        let name = fit(
+            &p,
+            &wp.preset_name.to_uppercase(),
+            fs * 2.1,
+            GLOW,
+            head.width() - 2.0 * bw - pad * 3.0,
+        );
+        p.galley(head.left_top() + vec2(pad, fs * 1.05), name, GLOW);
+        let by = head.top() + fs * 0.9;
+        let pwr_r = Rect::from_min_size(pos2(head.right() - bw, by), vec2(bw, fs * 2.8));
+        let mode_r = pwr_r.translate(vec2(-bw - pad, 0.0));
+        let kind = mode.map(|m| m.mode);
+        let (mode_text, mode_to) = match kind {
+            Some(MasterModeKind::Scm) => ("SCM", Some("nav")),
+            Some(MasterModeKind::Nav) => ("NAV", Some("scm")),
+            Some(MasterModeKind::Stealth) => ("STEALTH", None),
+            _ => ("—", None),
+        };
+        if self.switch(
+            ui,
+            &p,
+            mode_r,
+            ("mode", 0),
+            mode_text,
+            None,
+            MODE,
+            false,
+            writable && mode_to.is_some(),
+            fs * 1.4,
+        ) && let Some(to) = mode_to
+        {
+            todo.push(Do::Patch(
+                "MASTER MODE",
+                "vehicle/master-mode",
+                json!({ "mode": to }),
+            ));
+        }
+        let on = power.map(|p| p.weapons);
+        let (pwr_text, pwr_color) = match on {
+            Some(true) => ("PWR ON", OK),
+            Some(false) => ("PWR OFF", GRAY),
+            None => ("PWR —", GRAY),
+        };
+        if self.switch(
+            ui,
+            &p,
+            pwr_r,
+            ("pwr", 0),
+            pwr_text,
+            None,
+            pwr_color,
+            on == Some(true),
+            writable && on.is_some(),
+            fs * 1.25,
+        ) && let Some(cur) = on
+        {
+            todo.push(Do::Patch(
+                "WEAPONS",
+                "vehicle/power",
+                json!({ "weapons": !cur }),
+            ));
+        }
+
+        // The settings along the bottom: two rows of four switches.
+        let sh = r.height() * 0.3;
+        let sets = Rect::from_min_max(pos2(r.left(), r.bottom() - sh), r.max);
+        p.text(
+            pos2(sets.left() + pad, sets.top() - fs * 0.3),
+            Align2::LEFT_BOTTOM,
+            "SETTINGS",
+            FontId::proportional(fs * 0.95),
+            MUTED,
+        );
+        let gap = fs * 0.45;
+        let tw = (sets.width() - 3.0 * gap) / 4.0;
+        let th = (sets.height() - gap) / 2.0;
+        for (i, (label, get, actions)) in SETTINGS.iter().enumerate() {
+            let t = Rect::from_min_size(
+                pos2(
+                    sets.left() + (i % 4) as f32 * (tw + gap),
+                    sets.top() + (i / 4) as f32 * (th + gap),
+                ),
+                vec2(tw, th),
+            );
+            let lit = get(&wp.settings);
+            let send = actions.map(|(on, off)| if lit { off } else { on });
+            let can = send.is_some_and(|a| self.can(a));
+            let sub = if lit { "ON" } else { "OFF" };
+            if self.switch(
+                ui,
+                &p,
+                t,
+                ("set", i),
+                label,
+                Some(sub),
+                OK,
+                lit,
+                can,
+                (th * 0.2).clamp(fs * 0.85, fs * 1.4),
+            ) && let Some(a) = send
+            {
+                todo.push(Do::Post(label, format!("vehicle/actions/{a}"), json!({})));
+            }
+        }
+
+        // Between: the weapons table and the countermeasures beside it.
+        let mid = Rect::from_min_max(
+            pos2(r.left(), head.bottom() + fs * 0.6),
+            pos2(r.right(), sets.top() - fs * 1.6),
+        );
+        let cmw = (mid.width() * 0.24).max(fs * 6.0);
+        let table = Rect::from_min_max(mid.min, pos2(mid.right() - cmw - gap, mid.bottom()));
+        let rows = wp.weapons.len().max(1);
+        let rh = (table.height() / rows as f32).clamp(fs * 1.7, fs * 4.4);
+        let fit_rows = ((table.height() + gap * 0.5) / rh).floor().max(1.0) as usize;
+        let shown = if wp.weapons.len() > fit_rows {
+            fit_rows - 1
+        } else {
+            wp.weapons.len()
+        };
+        let rfs = (rh / 3.2).clamp(fs * 0.8, fs * 1.4);
+        if wp.weapons.is_empty() {
+            p.text(
+                table.center(),
+                Align2::CENTER_CENTER,
+                "NO WEAPONS",
+                FontId::proportional(fs),
+                MUTED,
+            );
+        }
+        for (i, w) in wp.weapons.iter().take(shown).enumerate() {
+            let row = Rect::from_min_size(
+                pos2(table.left(), table.top() + i as f32 * rh),
+                vec2(table.width(), rh - gap * 0.6),
+            );
+            let (st, col) = state(w);
+            p.rect_filled(row, 2.0, PANEL_2);
+            p.rect_stroke(row, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            p.rect_filled(
+                Rect::from_min_size(row.min, vec2(fs * 0.35, row.height())),
+                1.0,
+                col,
+            );
+            let cy = row.center().y;
+            p.text(
+                pos2(row.left() + fs * 1.1, cy),
+                Align2::LEFT_CENTER,
+                (i + 1).to_string(),
+                FontId::proportional(rfs),
+                MUTED,
+            );
+            let pill_w = rfs * 5.2;
+            let pill = Rect::from_center_size(
+                pos2(row.right() - pad - pill_w / 2.0, cy),
+                vec2(pill_w, (row.height() * 0.62).min(rfs * 1.9)),
+            );
+            p.rect_filled(pill, 3.0, col.gamma_multiply(0.22));
+            p.rect_stroke(pill, 3.0, Stroke::new(1.0, col), StrokeKind::Inside);
+            p.text(
+                pill.center(),
+                Align2::CENTER_CENTER,
+                st,
+                FontId::proportional(rfs * 0.85),
+                col,
+            );
+            let mut right = pill.left() - pad;
+            if w.in_preset {
+                let b =
+                    Rect::from_center_size(pos2(right - rfs * 0.9, cy), vec2(rfs * 1.8, rfs * 1.4));
+                p.rect_stroke(b, 2.0, Stroke::new(1.0, GLOW), StrokeKind::Inside);
+                p.text(
+                    b.center(),
+                    Align2::CENTER_CENTER,
+                    "P",
+                    FontId::proportional(rfs * 0.8),
+                    GLOW,
+                );
+                right = b.left() - pad;
+            }
+            let nx = row.left() + fs * 2.6;
+            let color = if w.in_preset { TEXT } else { MUTED };
+            let g = fit(&p, &w.name.to_uppercase(), rfs * 1.1, color, right - nx);
+            p.galley(pos2(nx, cy - g.size().y / 2.0), g, color);
+        }
+        if shown < wp.weapons.len() {
+            p.text(
+                pos2(table.center().x, table.top() + shown as f32 * rh + rh * 0.4),
+                Align2::CENTER_CENTER,
+                format!("+{} MORE", wp.weapons.len() - shown),
+                FontId::proportional(rfs),
+                MUTED,
+            );
+        }
+        let cmx = mid.right() - cmw;
+        let ch = ((mid.height() - gap) / 2.0).min(fs * 7.5);
+        for (k, (label, n, color)) in [
+            ("DECOY", cm.and_then(|c| c.decoy), TEXT),
+            ("NOISE", cm.and_then(|c| c.noise), WARN),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b =
+                Rect::from_min_size(pos2(cmx, mid.top() + k as f32 * (ch + gap)), vec2(cmw, ch));
+            p.rect_filled(b, 2.0, PANEL_2);
+            p.rect_stroke(b, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            p.text(
+                pos2(b.center().x, b.top() + fs * 0.9),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(fs * 0.95),
+                MUTED,
+            );
+            let (text, c) = match n {
+                Some(0) => ("0".to_string(), sc_ui::BAD),
+                Some(n) => (n.to_string(), color),
+                None => ("—".to_string(), MUTED),
+            };
+            p.text(
+                pos2(b.center().x, b.center().y + fs * 0.5),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional((ch * 0.42).min(fs * 2.8)),
+                c,
+            );
+        }
+    }
+
+    /// A switch tile: lit while on; true when tapped (only when `can`).
+    #[allow(clippy::too_many_arguments)]
+    fn switch(
+        &self,
+        ui: &mut egui::Ui,
+        p: &Painter,
+        r: Rect,
+        key: (&'static str, usize),
+        label: &str,
+        sub: Option<&str>,
+        color: Color32,
+        lit: bool,
+        can: bool,
+        size: f32,
+    ) -> bool {
+        let resp = ui.interact(
+            r,
+            ui.scope_id().with(("weapons", key)),
+            if can { Sense::click() } else { Sense::hover() },
+        );
+        let down = resp.is_pointer_button_down_on();
+        let hot = can && (resp.hovered() || down);
+        let fill = if down {
+            GLOW.gamma_multiply(0.25)
+        } else if lit {
+            color.gamma_multiply(0.2)
+        } else if hot {
+            GLOW.gamma_multiply(0.1)
+        } else {
+            BG_DEEP
+        };
+        p.rect_filled(r, 3.0, fill);
+        let edge = if hot {
+            GLOW
+        } else if lit {
+            color
+        } else if can {
+            LINE_STRONG
+        } else {
+            LINE
+        };
+        p.rect_stroke(
+            r,
+            3.0,
+            Stroke::new(if lit || hot { 1.5 } else { 1.0 }, edge),
+            StrokeKind::Inside,
+        );
+        let text = if lit {
+            TEXT
+        } else if can {
+            MUTED
+        } else {
+            MUTED.gamma_multiply(0.6)
+        };
+        match sub {
+            Some(s) => {
+                p.text(
+                    r.center() - vec2(0.0, size * 0.55),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(size),
+                    text,
+                );
+                p.text(
+                    r.center() + vec2(0.0, size * 0.75),
+                    Align2::CENTER_CENTER,
+                    s,
+                    FontId::proportional(size * 0.85),
+                    if lit { color } else { GRAY },
+                );
+            }
+            None => {
+                p.text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(size),
+                    if lit || matches!(label, "SCM" | "NAV") {
+                        color
+                    } else {
+                        text
+                    },
+                );
+            }
+        }
+        let clicked = resp.clicked();
+        if !can && resp.hovered() && !self.writable() {
+            resp.on_hover_text(self.readonly_tip());
+        }
+        clicked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_switch_with_explicit_actions() {
+        // Every setting but the convergence has an on and an off action, all different.
+        let mut names: Vec<&str> = SETTINGS
+            .iter()
+            .filter_map(|(_, _, a)| *a)
+            .flat_map(|(on, off)| [on, off])
+            .collect();
+        assert_eq!(names.len(), 14);
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 14);
+        let s = WeaponSettings {
+            gimbals_locked: true,
+            ..Default::default()
+        };
+        assert!(SETTINGS[0].1(&s));
+        assert!(!SETTINGS[1].1(&s));
+    }
+
+    #[test]
+    fn weapon_states() {
+        let w = |powered, ready| Weapon {
+            powered,
+            ready,
+            ..Default::default()
+        };
+        assert_eq!(state(&w(true, true)).0, "READY");
+        assert_eq!(state(&w(true, false)).0, "NOT RDY");
+        assert_eq!(state(&w(false, false)).0, "OFF");
+    }
+}

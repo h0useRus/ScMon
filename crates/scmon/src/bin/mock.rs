@@ -49,6 +49,14 @@ struct ShipState {
     doors_open: bool,
     doors_locked: bool,
     quantum_since: Option<Instant>,
+    /// Weapon settings.
+    gimbals: bool,
+    stagger: bool,
+    lag_pips: bool,
+    single_pips: bool,
+    fade_pips: bool,
+    prec_lines: bool,
+    mag_ui: bool,
 }
 
 impl Default for ShipState {
@@ -70,6 +78,13 @@ impl Default for ShipState {
             doors_open: false,
             doors_locked: true,
             quantum_since: None,
+            gimbals: true,
+            stagger: false,
+            lag_pips: false,
+            single_pips: false,
+            fade_pips: true,
+            prec_lines: true,
+            mag_ui: false,
         }
     }
 }
@@ -210,6 +225,36 @@ const ACTIONS: &[(&str, &str, bool)] = &[
     ("v_flightready", "spaceship_general", false),
     ("v_atc_request", "spaceship_movement", false),
     ("v_toggle_docking_request", "spaceship_docking", false),
+    (
+        "v_weapon_gimbals_state_set_locked",
+        "spaceship_weapons",
+        false,
+    ),
+    (
+        "v_weapon_gimbals_state_set_unlocked",
+        "spaceship_weapons",
+        false,
+    ),
+    ("v_weapon_staggered_fire_on", "spaceship_weapons", false),
+    ("v_weapon_staggered_fire_off", "spaceship_weapons", false),
+    ("v_weapon_pip_set_lag", "spaceship_weapons", false),
+    ("v_weapon_pip_set_lead", "spaceship_weapons", false),
+    (
+        "v_weapon_pip_combination_type_set_single",
+        "spaceship_weapons",
+        false,
+    ),
+    (
+        "v_weapon_pip_combination_type_set_combined_weapon_group",
+        "spaceship_weapons",
+        false,
+    ),
+    ("v_weapon_pip_fade_on", "spaceship_weapons", false),
+    ("v_weapon_pip_fade_off", "spaceship_weapons", false),
+    ("v_weapon_pip_prec_line_on", "spaceship_weapons", false),
+    ("v_weapon_pip_prec_line_off", "spaceship_weapons", false),
+    ("v_weapon_ui_scale_on", "spaceship_weapons", false),
+    ("v_weapon_ui_scale_off", "spaceship_weapons", false),
     ("emote_wave", "player_emotes", false),
 ];
 
@@ -248,6 +293,20 @@ fn apply(s: &mut ShipState, action: &str) -> bool {
         "v_light_amplification_off" => s.night_vision = false,
         "v_open_all_doors" => s.doors_open = true,
         "v_close_all_doors" => s.doors_open = false,
+        "v_weapon_gimbals_state_set_locked" => s.gimbals = true,
+        "v_weapon_gimbals_state_set_unlocked" => s.gimbals = false,
+        "v_weapon_staggered_fire_on" => s.stagger = true,
+        "v_weapon_staggered_fire_off" => s.stagger = false,
+        "v_weapon_pip_set_lag" => s.lag_pips = true,
+        "v_weapon_pip_set_lead" => s.lag_pips = false,
+        "v_weapon_pip_combination_type_set_single" => s.single_pips = true,
+        "v_weapon_pip_combination_type_set_combined_weapon_group" => s.single_pips = false,
+        "v_weapon_pip_fade_on" => s.fade_pips = true,
+        "v_weapon_pip_fade_off" => s.fade_pips = false,
+        "v_weapon_pip_prec_line_on" => s.prec_lines = true,
+        "v_weapon_pip_prec_line_off" => s.prec_lines = false,
+        "v_weapon_ui_scale_on" => s.mag_ui = true,
+        "v_weapon_ui_scale_off" => s.mag_ui = false,
         "v_lock_all_doors" => s.doors_locked = true,
         "v_unlock_all_doors" => s.doors_locked = false,
         "v_toggle_qdrive_engagement" => {
@@ -642,24 +701,31 @@ impl Mock {
             });
             frame.weapons = Some(pb::WeaponsFrame {
                 settings: Some(pb::WeaponsSettings {
-                    gimbals_locked: true,
-                    staggered_fire: false,
-                    ..Default::default()
+                    gimbals_locked: s.gimbals,
+                    staggered_fire: s.stagger,
+                    use_lag_pips: s.lag_pips,
+                    use_single_pips: s.single_pips,
+                    use_fading_pips: s.fade_pips,
+                    precision_lines: s.prec_lines,
+                    magnified_ui: s.mag_ui,
+                    fallback_convergence_distance: true,
                 }),
                 preset_index: 1,
                 preset_name: "Guns".into(),
+                // Two in the preset ready, a third still charging after power on, a fourth
+                // outside the preset.
                 weapons: [
-                    "CF-337 Panther",
-                    "CF-337 Panther",
-                    "CF-337 Panther",
-                    "CF-337 Panther",
+                    ("CF-337 Panther", true, true),
+                    ("CF-337 Panther", true, true),
+                    ("CF-227 Badger", (t % 6.0) > 2.0, true),
+                    ("CF-227 Badger", true, false),
                 ]
                 .iter()
-                .map(|n| pb::WeaponState {
+                .map(|(n, ready, preset)| pb::WeaponState {
                     name: (*n).into(),
-                    is_powered: s.weapons,
-                    ready_to_fire: s.weapons,
-                    contained_in_preset: true,
+                    is_powered: s.weapons && *preset,
+                    ready_to_fire: s.weapons && *ready && *preset,
+                    contained_in_preset: *preset,
                 })
                 .collect(),
                 countermeasures: vec![

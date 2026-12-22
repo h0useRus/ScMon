@@ -51,11 +51,15 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
   the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
-  playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat,
+  playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
+  in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
   wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
   (shard, FPS, ping, server FPS).
   shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (assets/ships, embedded by build.rs)
   in rings, outside in: shield faces, armour (empty until the game sends it), hull.
+  weaponsview.rs the WEAPONS page: preset, master mode and weapons power switches, the weapons table (ready / not
+  ready / off, in the preset), decoy and noise counts, the 8 weapon settings as switches (explicit on/off catalog
+  actions; the fallback convergence has none and is only shown).
   telemetry.rs the TELEMETRY panel: session-info (what does not change: game, shard, mode, player, link, ScMon) over
   live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck

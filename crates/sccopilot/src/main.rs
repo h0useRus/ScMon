@@ -20,6 +20,7 @@ mod settings;
 mod ship;
 mod shipview;
 mod telemetry;
+mod weaponsview;
 mod widgets;
 
 pub const APP_NAME: &str = "ScCoPilot";
