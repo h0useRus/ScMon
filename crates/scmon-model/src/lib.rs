@@ -6,6 +6,7 @@
 //! `altitude_m`), fractions are `*_ratio` in 0..1, enums are short lowercase strings, and
 //! "no value" is `null`.
 
+pub mod access;
 pub mod actions;
 pub mod config;
 pub mod envelope;
@@ -17,6 +18,7 @@ pub mod system;
 pub mod vehicle;
 pub mod weapons;
 
+pub use access::*;
 pub use actions::*;
 pub use config::*;
 pub use envelope::*;
