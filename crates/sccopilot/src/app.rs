@@ -17,6 +17,13 @@ use crate::layout::{Op, Target};
 use crate::screens::Dragged;
 use crate::settings::{self, Settings};
 
+/// How often ScCoPilot tries again to take its own token while ScMon cannot give one yet.
+const OWN_RETRY: Duration = Duration::from_secs(30);
+/// The least time between two own tokens taken.
+const OWN_AGAIN: Duration = Duration::from_secs(5);
+/// Its own token is renewed this long before it expires (seconds).
+const RENEW_BEFORE: i64 = 7 * 86_400;
+
 /// The game's own frame rate (20 Hz): the flight display eases between frames.
 const STREAM_HZ: f32 = 20.0;
 
@@ -168,6 +175,19 @@ pub struct CoPilot {
     /// The catalog request in flight (it may take seconds: never on the UI thread).
     actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
     toast: Option<(String, Color32, Instant)>,
+    /// The access request to ScMon in flight (the player approves it in ScMon's window).
+    auth: Option<Receiver<Result<String, scmon_client::Error>>>,
+    auth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Access was asked for by itself once this run (again only by the button).
+    auth_asked: bool,
+    /// ScCoPilot's own token being taken from the ScMon of its folder (no player involved).
+    own: Option<Receiver<Result<String, scmon_client::Error>>>,
+    /// When it was last tried.
+    own_at: Option<Instant>,
+    /// That ScMon gives no own token (older ScMon, turned off or revoked, another folder).
+    own_off: bool,
+    /// ScMon refused a command (401, or a scope missing).
+    refused: bool,
     show_settings: bool,
     draft: Settings,
     fullscreen: bool,
@@ -225,6 +245,13 @@ impl CoPilot {
             actions_asked: None,
             actions_rx: None,
             toast: None,
+            auth: None,
+            auth_cancel: Default::default(),
+            auth_asked: false,
+            own: None,
+            own_at: None,
+            own_off: false,
+            refused: false,
             show_settings: false,
             fullscreen: false,
         }
@@ -260,6 +287,124 @@ impl CoPilot {
         self.actions_rx = None;
     }
 
+    /// Asks ScMon for an access token: ScMon shows the request in its window.
+    fn ask_access(&mut self) {
+        if self.auth.is_some() {
+            return;
+        }
+        self.auth_asked = true;
+        self.auth_cancel = Default::default();
+        let (tx, rx) = mpsc::channel();
+        let (base, cancel, ctx) = (
+            self.settings.url.clone(),
+            self.auth_cancel.clone(),
+            self.cmd.ctx.clone(),
+        );
+        std::thread::spawn(move || {
+            // Everything the panels read and the buttons send, and the channel switch.
+            let scopes = copilot_scopes();
+            let r = scmon_client::authorize(&base, COPILOT, "ScCoPilot", &scopes, &cancel);
+            let _ = tx.send(r);
+            ctx.request_repaint();
+        });
+        self.auth = Some(rx);
+    }
+
+    /// Whether ScCoPilot may take its own token: from a ScMon on this computer that gives one.
+    fn own_possible(&self) -> bool {
+        !self.own_off && scmon_client::is_local(&self.settings.url)
+    }
+
+    /// Keeps ScCoPilot's own token: takes one on the first start (also on an install from
+    /// before tokens), renews it a week before it expires and when ScMon refuses it. The ScMon
+    /// of its folder gives it without asking the player.
+    fn poll_own(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.own {
+            match rx.try_recv() {
+                Ok(Ok(token)) => {
+                    self.own = None;
+                    self.refused = false;
+                    // A refusal of this token is answered within seconds, not after the
+                    // pause between failed tries.
+                    self.own_at = Instant::now().checked_sub(OWN_RETRY - OWN_AGAIN);
+                    if token != self.settings.token {
+                        self.settings.token = token.clone();
+                        self.draft.token = token;
+                        settings::save(&self.settings);
+                        self.reconnect(ctx);
+                    }
+                }
+                Ok(Err(scmon_client::Error::Api { status, error }))
+                    if status == 404
+                        || matches!(
+                            error.error.as_str(),
+                            "unauthorized_client" | "access_denied" | "unsupported_grant_type"
+                        ) =>
+                {
+                    self.own = None;
+                    self.own_off = true;
+                }
+                // ScMon not running, or no passphrase yet: again later.
+                Ok(Err(_)) | Err(mpsc::TryRecvError::Disconnected) => self.own = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            return;
+        }
+        if !self.own_possible() || self.own_at.is_some_and(|t| t.elapsed() < OWN_RETRY) {
+            return;
+        }
+        let token = &self.settings.token;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let wanted = token.is_empty()
+            || scmon_client::token_expiry(token).is_some_and(|e| e - now < RENEW_BEFORE)
+            || self.live.denied == Some(401)
+            || self.refused;
+        if !wanted {
+            return;
+        }
+        self.own_at = Some(Instant::now());
+        let (tx, rx) = mpsc::channel();
+        let (base, ctx) = (self.settings.url.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(scmon_client::companion_token(&base));
+            ctx.request_repaint();
+        });
+        self.own = Some(rx);
+    }
+
+    /// The access request's answer: the token is kept and used from now on.
+    fn poll_access(&mut self, ctx: &egui::Context) {
+        self.poll_own(ctx);
+        let Some(rx) = &self.auth else {
+            // Refused by ScMon and no own token to be had: ask the player once by itself.
+            let refused = self.live.denied.is_some() || self.refused;
+            if refused && !self.auth_asked && !self.own_possible() && self.own.is_none() {
+                self.ask_access();
+            }
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(token)) => {
+                self.auth = None;
+                self.refused = false;
+                self.settings.token = token.clone();
+                self.draft.token = token;
+                settings::save(&self.settings);
+                self.reconnect(ctx);
+                self.toast = Some((self.tr("access-granted"), OK, Instant::now()));
+            }
+            Ok(Err(e)) => {
+                self.auth = None;
+                let text = format!("{}: {e}", self.tr("access-refused"));
+                self.toast = Some((text, BAD, Instant::now()));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => self.auth = None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
     fn poll(&mut self) {
         self.live.drain();
         while let Ok((label, r)) = self.cmd.rx.try_recv() {
@@ -276,6 +421,15 @@ impl CoPilot {
                         .collect::<Vec<_>>()
                         .join(", ");
                     (format!("{label}: {s}"), sc_ui::WARN)
+                }
+                Err(scmon_client::Error::Api { status, error })
+                    if status == 401 || error.error == "insufficient_scope" =>
+                {
+                    self.refused = true;
+                    (
+                        format!("{label}: {}", self.tr("toast-no-access")),
+                        sc_ui::WARN,
+                    )
                 }
                 Err(scmon_client::Error::Api { error, .. })
                     if error.error == "actions_unsupported" =>
@@ -662,11 +816,19 @@ impl CoPilot {
                         ui.add(sc_ui::text_field(&mut self.draft.url).desired_width(260.0));
                         ui.end_row();
                         ui.label(self.i18n.tr("set-token"));
-                        ui.add(
-                            sc_ui::text_field(&mut self.draft.token)
-                                .desired_width(260.0)
-                                .password(true),
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                sc_ui::text_field(&mut self.draft.token)
+                                    .desired_width(230.0)
+                                    .password(true),
+                            );
+                            let tip = self.i18n.tr("access-ask");
+                            if sc_ui::icon_button(ui, self.auth.is_none(), icon::KEY, &tip)
+                                .clicked()
+                            {
+                                self.ask_access();
+                            }
+                        });
                         ui.end_row();
                         ui.label(self.i18n.tr("set-language"));
                         let mut options = vec![(String::new(), self.i18n.tr("language-system"))];
@@ -795,8 +957,45 @@ impl CoPilot {
         });
     }
 
+    /// Shown while ScMon refuses ScCoPilot: waiting for the player's approval, or a button
+    /// to ask again.
+    fn no_access(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.28);
+            ui.label(
+                RichText::new(icon::SHIELD_WARNING)
+                    .size(56.0)
+                    .color(sc_ui::WARN),
+            );
+            ui.add_space(8.0);
+            ui.label(RichText::new(self.tr("no-access")).size(22.0).color(TEXT));
+            ui.add_space(4.0);
+            if self.auth.is_some() {
+                ui.label(RichText::new(self.tr("access-waiting")).color(MUTED));
+                ui.add_space(12.0);
+                if ui.button(self.tr("cancel")).clicked() {
+                    self.auth_cancel
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            } else {
+                ui.label(RichText::new(self.tr("access-explain")).color(MUTED));
+                ui.add_space(12.0);
+                if ui
+                    .button(format!("{}  {}", icon::KEY, self.tr("access-ask")))
+                    .clicked()
+                {
+                    self.ask_access();
+                }
+            }
+        });
+    }
+
     /// Shown while ScMon does not answer.
     fn no_scmon(&mut self, ui: &mut egui::Ui) {
+        if self.live.denied.is_some() {
+            self.no_access(ui);
+            return;
+        }
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.28);
             ui.label(RichText::new(icon::PLUGS).size(56.0).color(MUTED));
@@ -876,6 +1075,7 @@ impl CoPilot {
 impl eframe::App for CoPilot {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
+        self.poll_access(ctx);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)
         // at the screen's rate, about 60 per second; nothing is drawn while minimized.
         ctx.request_repaint_after(Duration::from_millis(16));

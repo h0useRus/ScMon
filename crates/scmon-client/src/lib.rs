@@ -1,5 +1,10 @@
-//! Client of the ScMon API for ScCoPilot: blocking requests (ureq) and one background thread
-//! that follows the multiplexed SSE stream and keeps the latest value of every resource.
+//! Client of the ScMon API for ScCoPilot: blocking requests (ureq), one background thread
+//! that follows the multiplexed SSE stream and keeps the latest value of every resource, and
+//! the OAuth request for an access token ([`authorize`]).
+
+mod oauth;
+
+pub use oauth::{authorize, companion_token, is_local, token_expiry};
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -143,6 +148,9 @@ impl Client {
 pub enum Msg {
     Connected,
     Disconnected(String),
+    /// ScMon refused the stream: 401 (a token is wanted, or this one is no good) or 403 (the
+    /// token lacks a scope).
+    Denied(u16),
     Update(ResourceUpdate),
     Event(GameEvent),
 }
@@ -156,6 +164,8 @@ pub struct Live {
     pub connected: bool,
     pub last_error: Option<String>,
     pub last_update: Option<Instant>,
+    /// ScMon refused the stream (401 or 403) on the last try.
+    pub denied: Option<u16>,
 }
 
 /// Events kept for the journal.
@@ -189,6 +199,7 @@ impl Live {
             connected: false,
             last_error: None,
             last_update: None,
+            denied: None,
         }
     }
 
@@ -199,6 +210,13 @@ impl Live {
                 Msg::Connected => {
                     self.connected = true;
                     self.last_error = None;
+                    self.denied = None;
+                }
+                Msg::Denied(status) => {
+                    self.connected = false;
+                    self.denied = Some(status);
+                    self.last_error = Some(format!("HTTP {status}"));
+                    self.values.clear();
                 }
                 Msg::Disconnected(e) => {
                     self.connected = false;
@@ -279,6 +297,12 @@ fn follow(
                 wake();
                 let reason = read_events(resp.into_body().into_reader(), &tx, &stop, &wake);
                 if tx.send(Msg::Disconnected(reason)).is_err() {
+                    return;
+                }
+                wake();
+            }
+            Err(ureq::Error::StatusCode(status @ (401 | 403))) => {
+                if tx.send(Msg::Denied(status)).is_err() {
                     return;
                 }
                 wake();

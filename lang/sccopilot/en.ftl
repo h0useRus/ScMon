@@ -13,7 +13,7 @@ link-green = Game connected
 link-red = Error
 
 set-url = ScMon address
-set-token = Token (other computer)
+set-token = Access token
 set-language = Language
 language-system = System
 set-zoom = Zoom
@@ -181,3 +181,11 @@ block-character-actions = Character
 block-emotes = Emotes
 block-unknown = Block
 mfd-too-small = Make this block bigger to show the MFD
+
+no-access = ScMon wants ScCoPilot to ask for access
+access-explain = ScMon only lets programs in that the player approved.
+access-ask = Ask ScMon for access
+access-waiting = Approve the request in the ScMon window.
+access-granted = ScMon approved ScCoPilot
+access-refused = No access
+toast-no-access = ScMon did not allow this (approve ScCoPilot in ScMon)

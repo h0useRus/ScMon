@@ -13,7 +13,7 @@ link-green = Игра подключена
 link-red = Ошибка
 
 set-url = Адрес ScMon
-set-token = Токен (другой компьютер)
+set-token = Токен доступа
 set-language = Язык
 language-system = Системный
 set-zoom = Масштаб
@@ -181,3 +181,11 @@ block-character-actions = Персонаж
 block-emotes = Эмоции
 block-unknown = Блок
 mfd-too-small = Увеличьте этот блок, чтобы показать МФД
+
+no-access = ScMon просит ScCoPilot запросить доступ
+access-explain = ScMon пускает только программы, одобренные игроком.
+access-ask = Запросить доступ у ScMon
+access-waiting = Одобрите запрос в окне ScMon.
+access-granted = ScMon одобрил ScCoPilot
+access-refused = Нет доступа
+toast-no-access = ScMon не разрешил это (одобрите ScCoPilot в ScMon)
