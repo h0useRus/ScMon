@@ -53,7 +53,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`, `denied` on 401/403) for ScCoPilot;
   oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
-- crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, TELEMETRY, INTERACTION; only blocks with
+- crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, INTERACTION, TELEMETRY; only blocks with
   real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
   app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops, saved in settings; blocks in a row
   weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate

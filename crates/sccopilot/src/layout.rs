@@ -1,6 +1,6 @@
 //! The user's screens: which blocks (cards) sit where. A screen is columns of rows of blocks;
 //! blocks move between screens, hide in a tray, and screens open in their own windows. Saved
-//! in the settings; the defaults are three 4:3 panels: MFD, TELEMETRY, INTERACTION.
+//! in the settings; the defaults are three 4:3 panels: MFD, INTERACTION, TELEMETRY.
 
 use serde::{Deserialize, Serialize};
 
@@ -157,17 +157,17 @@ impl Default for Layout {
                     ],
                 ),
                 screen(
-                    "telemetry",
-                    vec![col(
-                        1.0,
-                        vec![row(0.15, &["session-info"]), row(0.85, &["live-charts"])],
-                    )],
-                ),
-                screen(
                     "interaction",
                     vec![col(
                         1.0,
                         vec![row(0.17, &["character-actions"]), row(0.83, &["emotes"])],
+                    )],
+                ),
+                screen(
+                    "telemetry",
+                    vec![col(
+                        1.0,
+                        vec![row(0.15, &["session-info"]), row(0.85, &["live-charts"])],
                     )],
                 ),
             ],
@@ -300,6 +300,14 @@ impl Layout {
         }
         if self.screens.is_empty() {
             *self = Layout::default();
+        }
+        // Saved by an earlier version: TELEMETRY came before INTERACTION (the editor cannot
+        // reorder screens, so this is never the user's own order).
+        let at = |id: &str| self.screens.iter().position(|s| s.id == id);
+        if let (Some(t), Some(i)) = (at("telemetry"), at("interaction"))
+            && t < i
+        {
+            self.screens.swap(t, i);
         }
         // Only blocks on a screen float, each once.
         let mut once = std::collections::HashSet::new();
@@ -611,6 +619,18 @@ fn sane(v: f32) -> f32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn interaction_comes_before_telemetry_in_old_layouts_too() {
+        let ids = |l: &Layout| l.screens.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        let mut l = Layout::default();
+        assert_eq!(ids(&l), ["mfds", "interaction", "telemetry"]);
+        l.screens.swap(1, 2);
+        l.screens[1].detached = true;
+        l.normalize();
+        assert_eq!(ids(&l), ["mfds", "interaction", "telemetry"]);
+        assert!(l.screens[2].detached, "each keeps its own state");
+    }
+
     fn all_blocks(l: &Layout) -> Vec<String> {
         let mut v: Vec<String> = l.screens.iter().flat_map(|s| s.blocks().cloned()).collect();
         v.extend(l.hidden.iter().cloned());
@@ -644,7 +664,7 @@ mod tests {
         l.hidden.clear();
         l.normalize();
         every_block_once(&l);
-        assert_eq!(l.find("emotes").unwrap().0, 2, "back on its default screen");
+        assert_eq!(l.find("emotes").unwrap().0, 1, "back on its default screen");
         assert_eq!(l.find("mfd-1").unwrap().0, 0, "the first copy stays");
     }
 
@@ -671,7 +691,7 @@ mod tests {
         l.apply(Op::AddScreen("Mine".into()));
         l.normalize();
         let ids: Vec<&str> = l.screens.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["mfds", "telemetry", "interaction", "screen-1"]);
+        assert_eq!(ids, ["mfds", "interaction", "telemetry", "screen-1"]);
         every_block_once(&l);
     }
 
@@ -720,7 +740,7 @@ mod tests {
         l.take("session-info");
         l.hidden.clear();
         l.normalize();
-        assert_eq!(l.find("session-info"), Some((1, 0, 0, 0)));
+        assert_eq!(l.find("session-info"), Some((2, 0, 0, 0)));
         every_block_once(&l);
         // The tray when that screen is gone.
         let mut l = Layout::default();
@@ -754,7 +774,7 @@ mod tests {
         assert_eq!(l.screens[s].id, "interaction");
         assert_eq!(l.screens[s].columns[c].rows[r].blocks[p - 1], "emotes");
         // The telemetry column lost a row.
-        assert_eq!(l.screens[1].columns[0].rows.len(), 1);
+        assert_eq!(l.screens[2].columns[0].rows.len(), 1);
 
         l.apply(Op::Move(
             "live-charts".into(),
@@ -854,9 +874,9 @@ mod tests {
     fn a_new_block_takes_the_room_the_default_made_for_it() {
         // The INTERACTION panel as it would be before EMOTES.
         let mut l = Layout::default();
-        l.screens[2].columns[0].rows = vec![row(1.0, &["character-actions"])];
+        l.screens[1].columns[0].rows = vec![row(1.0, &["character-actions"])];
         l.normalize();
-        let rows = &l.screens[2].columns[0].rows;
+        let rows = &l.screens[1].columns[0].rows;
         let names: Vec<&str> = rows.iter().map(|r| r.blocks[0].as_str()).collect();
         assert_eq!(names, ["character-actions", "emotes"]);
         let total: f32 = rows.iter().map(|r| r.height).sum();
