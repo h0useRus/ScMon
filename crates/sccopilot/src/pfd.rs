@@ -16,7 +16,7 @@
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MARKER, MUTED, OK, TEXT, WARN};
+use sc_ui::{Skinned as _, col};
 use scmon_model::{
     Assist, Assists, Boost, CrewRole, Flight, HeadingMarker, Quantum, Shields, VehicleKind,
 };
@@ -61,24 +61,33 @@ pub struct Seat<'a> {
 }
 
 pub(crate) fn mode_box_size(p: &Painter, label: &str, fs: f32) -> egui::Vec2 {
-    let g = p.layout_no_wrap(label.to_string(), font(fs), sc_ui::MODE);
+    let g = p.layout_no_wrap(label.to_string(), font(fs), sc_ui::col::mode());
     g.size() + vec2(fs * 0.8, fs * 0.3)
 }
 
 /// The operator mode boxed in cyan, its top left corner at `at`, like a cockpit MFD's mode.
 /// Returns the box.
 pub fn mode_box(p: &Painter, at: egui::Pos2, label: &str, fs: f32) -> Rect {
-    let g = p.layout_no_wrap(label.to_string(), font(fs), sc_ui::MODE);
+    let g = p.layout_no_wrap(label.to_string(), font(fs), sc_ui::col::mode());
     let b = Rect::from_min_size(at, mode_box_size(p, label, fs));
-    p.rect_filled(b, 2.0, BG_DEEP);
-    p.rect_stroke(
+    p.skin_fill(b, 2.0, col::deep());
+    p.skin_frame(
         b,
         2.0,
-        Stroke::new(1.5, sc_ui::MODE),
+        Stroke::new(1.5, sc_ui::col::mode()),
         egui::StrokeKind::Inside,
     );
-    p.galley(b.center() - g.size() / 2.0, g, sc_ui::MODE);
+    p.galley(b.center() - g.size() / 2.0, g, sc_ui::col::mode());
     b
+}
+
+/// The horizon's sky and ground in the skin's tones.
+fn sky() -> Color32 {
+    sc_ui::skin::current().sky_fill()
+}
+
+fn earth() -> Color32 {
+    sc_ui::skin::current().earth_fill()
 }
 
 /// The mode row's background.
@@ -169,7 +178,7 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     let mut fma = Rect::from_min_size(rect.min, vec2(rect.width(), fs * 2.0));
     // The mode row's background; the operator mode is its first cell (cyan), the strip's cells
     // (flight or quantum) after it.
-    p.rect_filled(fma, 4.0, ROW_FILL);
+    p.skin_fill(fma, 4.0, ROW_FILL);
     if let Some(m) = d.op_mode {
         let cell = Rect::from_min_size(fma.min, vec2(fma.width() / 6.0, fma.height()));
         // Boxed in cyan, centred in its cell: always in the same place.
@@ -179,7 +188,7 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
                 pos2(cell.right(), cell.top() + 4.0),
                 pos2(cell.right(), cell.bottom() - 4.0),
             ],
-            Stroke::new(1.0, LINE),
+            Stroke::new(1.0, col::line()),
         );
         fma.min.x = cell.right();
     }
@@ -266,7 +275,7 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         {
             let mut qp = p.clone();
             qp.multiply_opacity(fade);
-            qp.rect_filled(fma.union(mid), 0.0, BG_DEEP);
+            qp.rect_filled(fma.union(mid), 0.0, col::deep());
             qp.rect_filled(fma, 0.0, ROW_FILL);
             crate::qtd::draw(ui, &qp, fma, mid, centre, q, interrupted, speed, fs, t);
         }
@@ -342,11 +351,11 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         if dy.abs() > 6.0 {
             let x = spd.right() - 4.0;
             let (a, b) = (pos2(x, spd.center().y), pos2(x, spd.center().y - dy));
-            p.line_segment([a, b], Stroke::new(2.0, GLOW));
+            p.line_segment([a, b], Stroke::new(2.0, col::glow()));
             let dir = if dy > 0.0 { 1.0 } else { -1.0 };
             p.add(Shape::convex_polygon(
                 vec![b, b + vec2(-4.0, 7.0 * dir), b + vec2(4.0, 7.0 * dir)],
-                GLOW,
+                col::glow(),
                 Stroke::NONE,
             ));
         }
@@ -445,13 +454,17 @@ fn smooth(ctx: &egui::Context, key: &str, target: f32, wrap: bool) -> f32 {
 
 /// The ground proximity warning in the lower half of the attitude: red PULL UP, amber caution.
 fn gpws_box(p: &Painter, r: Rect, c: crate::gpws::Callout, fs: f32) {
-    let color = if c.is_warning() { BAD } else { WARN };
+    let color = if c.is_warning() {
+        col::bad()
+    } else {
+        col::warn()
+    };
     let size = fs * 1.6;
     let galley = p.layout_no_wrap(c.label().to_string(), font(size), color);
     let at = pos2(r.center().x, r.top() + r.height() * 0.72);
     let b = Rect::from_center_size(at, galley.size() + vec2(size * 0.9, size * 0.45));
-    p.rect_filled(b, 3.0, BG_DEEP);
-    p.rect_stroke(b, 3.0, Stroke::new(2.0, color), StrokeKind::Inside);
+    p.skin_fill(b, 3.0, col::deep());
+    p.skin_frame(b, 3.0, Stroke::new(2.0, color), StrokeKind::Inside);
     p.galley(b.center() - galley.size() / 2.0, galley, color);
 }
 
@@ -464,8 +477,8 @@ fn mode_strip(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
     // the vehicle has it.
     let on = |x: Option<Assist>| x.filter(|x| x.enabled || x.active).map(|x| x.active);
     let flag = |x: Option<Assist>, name: &'static str| match on(x) {
-        Some(true) => (name, OK),
-        _ => (name, LINE_STRONG),
+        Some(true) => (name, col::ok()),
+        _ => (name, col::line_strong()),
     };
     let mut cells: Vec<(&str, Color32)> = Vec::new();
     if is_ground(d.kind) {
@@ -475,7 +488,7 @@ fn mode_strip(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
                 VehicleKind::Boat => "BOAT",
                 _ => "GROUND",
             },
-            ACCENT,
+            col::accent(),
         ));
         for (x, name) in [
             (a.and_then(|a| a.esp), "ESP"),
@@ -488,21 +501,21 @@ fn mode_strip(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
         }
     } else {
         match a.and_then(|a| on(a.coupled)) {
-            Some(true) => cells.push(("COUPLED", OK)),
-            Some(false) => cells.push(("DECOUPLED", WARN)),
-            None => cells.push(("—", MUTED)),
+            Some(true) => cells.push(("COUPLED", col::ok())),
+            Some(false) => cells.push(("DECOUPLED", col::warn())),
+            None => cells.push(("—", col::muted())),
         }
         cells.push(flag(a.and_then(|a| a.esp), "ESP"));
         cells.push(flag(a.and_then(|a| a.g_safe), "G-SAFE"));
         if a.and_then(|a| on(a.cruise)) == Some(true) {
-            cells.push(("CRUISE", ACCENT));
+            cells.push(("CRUISE", col::accent()));
         } else {
             cells.push(flag(a.and_then(|a| a.speed_limiter), "SPD LIM"));
         }
         cells.push(match d.landed {
-            Some(true) => ("LANDED", ACCENT),
-            Some(false) => ("AIRBORNE", OK),
-            None => ("—", MUTED),
+            Some(true) => ("LANDED", col::accent()),
+            Some(false) => ("AIRBORNE", col::ok()),
+            None => ("—", col::muted()),
         });
     }
     let cw = r.width() / cells.len() as f32;
@@ -511,7 +524,7 @@ fn mode_strip(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
         if i > 0 {
             p.line_segment(
                 [pos2(x, r.top() + 4.0), pos2(x, r.bottom() - 4.0)],
-                Stroke::new(1.0, LINE),
+                Stroke::new(1.0, col::line()),
             );
         }
         p.text(
@@ -531,7 +544,7 @@ fn fuel_readout(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
     }
     let line = |label: &str, v: Option<f32>| match v.filter(|f| f.is_finite()) {
         Some(f) => (format!("{label} {:.0} %", f * 100.0), fuel_color(f)),
-        None => (format!("{label} —"), MUTED),
+        None => (format!("{label} —"), col::muted()),
     };
     // The icons of the power page: a fuel pump for hydrogen, the atom for the quantum drive.
     let rows = [
@@ -559,17 +572,22 @@ pub fn warning_area(
     if warnings.is_empty() {
         return;
     }
-    p.rect_stroke(display, 4.0, Stroke::new(3.0, BAD), StrokeKind::Outside);
+    p.skin_frame(
+        display,
+        4.0,
+        Stroke::new(3.0, col::bad()),
+        StrokeKind::Outside,
+    );
     let blink_off = (t * 2.5).fract() > 0.6;
     let size = fs * 1.4;
     let mut y = area.top() + area.height() * 0.22;
     for (text, flashing) in warnings {
-        let g = p.layout_no_wrap(text.to_string(), font(size), BAD);
+        let g = p.layout_no_wrap(text.to_string(), font(size), col::bad());
         let b = Rect::from_center_size(pos2(area.center().x, y), g.size() + vec2(size, size * 0.5));
         if !(*flashing && blink_off) {
-            p.rect_filled(b, 3.0, Color32::from_black_alpha(200));
-            p.rect_stroke(b, 3.0, Stroke::new(2.0, BAD), StrokeKind::Inside);
-            p.galley(b.center() - g.size() / 2.0, g, BAD);
+            p.skin_fill(b, 3.0, Color32::from_black_alpha(200));
+            p.skin_frame(b, 3.0, Stroke::new(2.0, col::bad()), StrokeKind::Inside);
+            p.galley(b.center() - g.size() / 2.0, g, col::bad());
         }
         y += b.height() + size * 0.4;
     }
@@ -578,19 +596,19 @@ pub fn warning_area(
 /// A fuel level's colour: red below 10 %, amber below 25 %, else green.
 pub fn fuel_color(f: f32) -> Color32 {
     if f < 0.1 {
-        BAD
+        col::bad()
     } else if f < 0.25 {
-        WARN
+        col::warn()
     } else {
-        OK
+        col::ok()
     }
 }
 
 /// G gauge: a vertical scale from 0 to the ship's limit with green, amber (half the limit) and
 /// red (80 %) bands, a bar up to the current load and its value at the bottom.
 fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
-    p.rect_filled(r, 2.0, Color32::from_black_alpha(90));
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_fill(r, 2.0, Color32::from_black_alpha(90));
+    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     let g = f.and_then(|f| f.g_load).filter(|g| g.is_finite());
     let max = f
         .and_then(|f| f.g_load_max)
@@ -598,17 +616,17 @@ fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
         .unwrap_or(9.0);
     let ratio = g.map(|g| g.abs() / max);
     let color = match ratio {
-        None => MUTED,
+        None => col::muted(),
         Some(r) if r > 0.8 => {
             // Over 80 % of the limit: blink.
             if (t * 3.0).fract() < 0.5 {
-                BAD
+                col::bad()
             } else {
-                BAD.gamma_multiply(0.4)
+                col::bad().gamma_multiply(0.4)
             }
         }
-        Some(r) if r > 0.5 => WARN,
-        Some(_) => GLOW,
+        Some(r) if r > 0.5 => col::warn(),
+        Some(_) => col::glow(),
     };
     let readout_h = fs * 3.0;
     let scale = Rect::from_min_max(
@@ -618,7 +636,11 @@ fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
     let y = |v: f32| scale.bottom() - (v / max).clamp(0.0, 1.0) * scale.height();
     // Bands along the left edge.
     let bx = r.left() + 4.0;
-    for (lo, hi, c) in [(0.0, 0.5, OK), (0.5, 0.8, WARN), (0.8, 1.0, BAD)] {
+    for (lo, hi, c) in [
+        (0.0, 0.5, col::ok()),
+        (0.5, 0.8, col::warn()),
+        (0.8, 1.0, col::bad()),
+    ] {
         p.rect_filled(
             Rect::from_min_max(pos2(bx, y(max * hi)), pos2(bx + 3.0, y(max * lo))),
             0.0,
@@ -634,7 +656,7 @@ fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
         let len = if major { 7.0 } else { 4.0 };
         p.line_segment(
             [pos2(bx + 5.0, yy), pos2(bx + 5.0 + len, yy)],
-            Stroke::new(1.0, TEXT),
+            Stroke::new(1.0, col::text()),
         );
         if major {
             p.text(
@@ -642,7 +664,7 @@ fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
                 Align2::RIGHT_CENTER,
                 format!("{v:.0}"),
                 font(fs * 0.7),
-                MUTED,
+                col::muted(),
             );
         }
         v += step;
@@ -667,21 +689,21 @@ fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
         pos2(r.left() + 2.0, r.bottom() - readout_h),
         pos2(r.right() - 2.0, r.bottom() - 2.0),
     );
-    p.rect_filled(b, 2.0, BG_DEEP);
-    p.rect_stroke(b, 2.0, Stroke::new(1.5, color), StrokeKind::Inside);
+    p.skin_fill(b, 2.0, col::deep());
+    p.skin_frame(b, 2.0, Stroke::new(1.5, color), StrokeKind::Inside);
     p.text(
         pos2(b.center().x, b.top() + fs * 1.05),
         Align2::CENTER_CENTER,
         g.map_or("—".into(), |g| format!("{g:.1}")),
         font(fs * 1.25),
-        if ratio.is_some() { color } else { MUTED },
+        if ratio.is_some() { color } else { col::muted() },
     );
     p.text(
         pos2(b.center().x, b.bottom() - fs * 0.6),
         Align2::CENTER_CENTER,
         format!("MAX {max:.0}"),
         font(fs * 0.62),
-        MUTED,
+        col::muted(),
     );
     title_band(p, r, "G", fs);
 }
@@ -697,13 +719,13 @@ fn ground_panel(
     kind: VehicleKind,
     fs: f32,
 ) {
-    p.rect_filled(r, 2.0, Color32::from_black_alpha(60));
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_fill(r, 2.0, Color32::from_black_alpha(60));
+    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     let rose_h = r.height() * 0.62;
     let rad = ((r.width() - fs * 2.0).min(rose_h - fs * 3.0) / 2.0).max(10.0);
     let c = pos2(r.center().x, r.top() + fs * 2.2 + rad);
-    p.circle_filled(c, rad, BG_DEEP);
-    p.circle_stroke(c, rad, Stroke::new(1.0, LINE_STRONG));
+    p.circle_filled(c, rad, col::deep());
+    p.circle_stroke(c, rad, Stroke::new(1.0, col::line_strong()));
     match heading {
         Some(h) => {
             let h = h.rem_euclid(360.0);
@@ -721,7 +743,7 @@ fn ground_panel(
                 };
                 p.line_segment(
                     [c + dir * rad, c + dir * (rad - len)],
-                    Stroke::new(1.2, TEXT),
+                    Stroke::new(1.2, col::text()),
                 );
                 if major {
                     let text = match d as i32 {
@@ -731,7 +753,7 @@ fn ground_panel(
                         270 => "W".into(),
                         n => (n / 10).to_string(),
                     };
-                    let col = if d == 0.0 { WARN } else { TEXT };
+                    let col = if d == 0.0 { col::warn() } else { col::text() };
                     p.text(
                         c + dir * (rad - fs * 1.9),
                         Align2::CENTER_CENTER,
@@ -747,25 +769,31 @@ fn ground_panel(
                 Align2::CENTER_CENTER,
                 format!("{:03.0}°", h.round() % 360.0),
                 font(fs * 1.7),
-                GLOW,
+                col::glow(),
             );
             p.text(
                 c + vec2(0.0, fs * 1.6),
                 Align2::CENTER_CENTER,
                 "HDG",
                 font(fs * 0.75),
-                MUTED,
+                col::muted(),
             );
         }
         None => {
-            p.text(c, Align2::CENTER_CENTER, "HDG —", font(fs * 1.2), MUTED);
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "HDG —",
+                font(fs * 1.2),
+                col::muted(),
+            );
         }
     }
     // Lubber mark above the rose.
     let top = c - vec2(0.0, rad);
     p.add(Shape::convex_polygon(
         vec![top, top + vec2(-6.0, -10.0), top + vec2(6.0, -10.0)],
-        WARN,
+        col::warn(),
         Stroke::NONE,
     ));
 
@@ -777,10 +805,14 @@ fn ground_panel(
     let len = (sr.width() * 0.42).min(sr.height() * 1.2);
     let along = vec2(a.cos(), a.sin());
     let up = vec2(along.y, -along.x);
-    let col = if slope.is_some() { TEXT } else { MUTED };
+    let col = if slope.is_some() {
+        col::text()
+    } else {
+        col::muted()
+    };
     p.line_segment(
         [sc - along * len, sc + along * len],
-        Stroke::new(2.0, WARN.gamma_multiply(0.8)),
+        Stroke::new(2.0, col::warn().gamma_multiply(0.8)),
     );
     let s = (len / 4.0).min(fs * 2.2);
     let at = |x: f32, y: f32| -> Pos2 { sc + along * (x * s) + up * (y * s) };
@@ -807,7 +839,7 @@ fn ground_panel(
                 Stroke::new(1.6, col),
             ));
             for x in [-0.8, 0.0, 0.8] {
-                p.line_segment([at(x, 0.42), at(x, 0.2)], Stroke::new(1.0, GLOW));
+                p.line_segment([at(x, 0.42), at(x, 0.2)], Stroke::new(1.0, col::glow()));
             }
         }
         _ => {
@@ -831,10 +863,10 @@ fn ground_panel(
     }
     let grade = slope.map(grade_pct);
     let gcol = match grade {
-        Some(g) if g.abs() > 40.0 => BAD,
-        Some(g) if g.abs() > 20.0 => WARN,
-        Some(_) => GLOW,
-        None => MUTED,
+        Some(g) if g.abs() > 40.0 => col::bad(),
+        Some(g) if g.abs() > 20.0 => col::warn(),
+        Some(_) => col::glow(),
+        None => col::muted(),
     };
     p.text(
         pos2(sr.center().x, sr.bottom() - fs * 1.9),
@@ -848,7 +880,7 @@ fn ground_panel(
         Align2::CENTER_CENTER,
         slope.map_or(String::new(), |s| format!("{s:+.1}°")),
         font(fs * 0.8),
-        MUTED,
+        col::muted(),
     );
     if kind == VehicleKind::Gravlev
         && let Some(h) = radar
@@ -858,7 +890,7 @@ fn ground_panel(
             Align2::RIGHT_TOP,
             format!("HOVER {h:.1} m"),
             font(fs * 0.85),
-            OK,
+            col::ok(),
         );
     }
 }
@@ -881,15 +913,15 @@ fn tape(
     title: &str,
     min_step: f32,
 ) {
-    p.rect_filled(r, 2.0, Color32::from_black_alpha(90));
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_fill(r, 2.0, Color32::from_black_alpha(90));
+    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     let Some(v) = value else {
         p.text(
             r.center(),
             Align2::CENTER_CENTER,
             "—",
             font(fs * 1.6),
-            MUTED,
+            col::muted(),
         );
         title_band(p, r, title, fs);
         return;
@@ -912,18 +944,18 @@ fn tape(
         let gy = y(g).clamp(r.top(), r.bottom());
         if gy < r.bottom() {
             let band = Rect::from_min_max(pos2(r.left(), gy), r.max);
-            clip.rect_filled(band, 0.0, WARN.gamma_multiply(0.28));
+            clip.rect_filled(band, 0.0, col::warn().gamma_multiply(0.28));
             let mut x = band.left() - band.height();
             while x < band.right() {
                 clip.line_segment(
                     [pos2(x, band.bottom()), pos2(x + band.height(), band.top())],
-                    Stroke::new(1.0, WARN.gamma_multiply(0.35)),
+                    Stroke::new(1.0, col::warn().gamma_multiply(0.35)),
                 );
                 x += 8.0;
             }
             clip.line_segment(
                 [pos2(r.left(), gy), pos2(r.right(), gy)],
-                Stroke::new(2.0, BAD),
+                Stroke::new(2.0, col::bad()),
             );
         }
     }
@@ -946,13 +978,13 @@ fn tape(
             Side::Speed => (r.right() - len, r.right()),
             Side::Altitude => (r.left(), r.left() + len),
         };
-        clip.line_segment([pos2(x0, yy), pos2(x1, yy)], Stroke::new(1.2, TEXT));
+        clip.line_segment([pos2(x0, yy), pos2(x1, yy)], Stroke::new(1.2, col::text()));
         if major {
             let (pos, align) = match side {
                 Side::Speed => (pos2(x0 - 4.0, yy), Align2::RIGHT_CENTER),
                 Side::Altitude => (pos2(x1 + 4.0, yy), Align2::LEFT_CENTER),
             };
-            clip.text(pos, align, label(u), font(fs * 0.95), TEXT);
+            clip.text(pos, align, label(u), font(fs * 0.95), col::text());
         }
         u += half;
     }
@@ -982,8 +1014,12 @@ fn tape(
             pos2(rr, c + bh / 2.0),
         ],
     };
-    p.add(Shape::convex_polygon(pts.clone(), BG_DEEP, Stroke::NONE));
-    p.add(Shape::closed_line(pts, Stroke::new(1.5, GLOW)));
+    p.add(Shape::convex_polygon(
+        pts.clone(),
+        col::deep(),
+        Stroke::NONE,
+    ));
+    p.add(Shape::closed_line(pts, Stroke::new(1.5, col::glow())));
     let tx = match side {
         Side::Speed => (l + rr - k) / 2.0,
         Side::Altitude => (l + k + rr) / 2.0,
@@ -993,7 +1029,7 @@ fn tape(
         Align2::CENTER_CENTER,
         label(v),
         font(fs * 1.35),
-        TEXT,
+        col::text(),
     );
     title_band(p, r, title, fs);
 }
@@ -1001,23 +1037,23 @@ fn tape(
 /// The name of a scale in a band over its top, so that moving labels pass under it.
 fn title_band(p: &Painter, r: Rect, title: &str, fs: f32) {
     let band = Rect::from_min_size(r.min, vec2(r.width(), fs * 1.5));
-    p.rect_filled(band, 2.0, BG_DEEP);
+    p.skin_fill(band, 2.0, col::deep());
     p.line_segment(
         [band.left_bottom(), band.right_bottom()],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0, col::line()),
     );
     p.text(
         band.center(),
         Align2::CENTER_CENTER,
         title,
         font(fs * 0.75),
-        MUTED,
+        col::muted(),
     );
 }
 
 /// Vertical speed: a needle from a pivot right of the scale, values at the ends.
 fn vertical_speed(p: &Painter, r: Rect, vs: Option<f32>, radar: Option<f32>, fs: f32) {
-    p.rect_filled(r, 2.0, Color32::from_black_alpha(90));
+    p.skin_fill(r, 2.0, Color32::from_black_alpha(90));
     let c = r.center().y;
     // Room for the title band above and the values at both ends.
     let half = (r.height() / 2.0 - fs * 3.4).max(10.0);
@@ -1026,20 +1062,20 @@ fn vertical_speed(p: &Painter, r: Rect, vs: Option<f32>, radar: Option<f32>, fs:
             let y = c - vsi_pos(m * s) * half;
             p.line_segment(
                 [pos2(r.left() + 2.0, y), pos2(r.left() + 8.0, y)],
-                Stroke::new(1.0, TEXT),
+                Stroke::new(1.0, col::text()),
             );
             p.text(
                 pos2(r.left() + 10.0, y),
                 Align2::LEFT_CENTER,
                 format!("{m:.0}"),
                 font(fs * 0.7),
-                MUTED,
+                col::muted(),
             );
         }
     }
     p.line_segment(
         [pos2(r.left(), c), pos2(r.left() + 12.0, c)],
-        Stroke::new(2.0, TEXT),
+        Stroke::new(2.0, col::text()),
     );
     title_band(p, r, "V/S", fs);
     let Some(v) = vs else {
@@ -1047,7 +1083,7 @@ fn vertical_speed(p: &Painter, r: Rect, vs: Option<f32>, radar: Option<f32>, fs:
     };
     // Sinking fast close to the ground: red.
     let sink = v < -10.0 && radar.is_some_and(|r| r < 300.0);
-    let color = if sink { BAD } else { GLOW };
+    let color = if sink { col::bad() } else { col::glow() };
     let tip = pos2(r.left() + 3.0, c - vsi_pos(v) * half);
     let pivot = pos2(r.right() + r.width() * 1.5, c);
     let clip = p.with_clip_rect(r);
@@ -1092,7 +1128,7 @@ fn held_pitch(ctx: &egui::Context, raw: Option<f32>, t: f64) -> (Option<f32>, bo
 /// The seat screen: the role big, the vehicle and the seat under it; LANDED or STANDBY when the
 /// ship says so.
 fn seat_screen(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     let role = match d.seat.role {
         CrewRole::Pilot => "PILOT",
         CrewRole::Gunner => "GUNNER",
@@ -1105,7 +1141,7 @@ fn seat_screen(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
         Align2::CENTER_CENTER,
         role,
         font(fs * 3.0),
-        GLOW,
+        col::glow(),
     );
     if let Some(v) = d.seat.vehicle.filter(|v| !v.is_empty()) {
         p.text(
@@ -1113,7 +1149,7 @@ fn seat_screen(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
             Align2::CENTER_CENTER,
             v.to_uppercase(),
             font(fs * 1.5),
-            TEXT,
+            col::text(),
         );
     }
     if let Some(n) = d.seat.name.filter(|n| !n.is_empty()) {
@@ -1122,7 +1158,7 @@ fn seat_screen(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
             Align2::CENTER_CENTER,
             n.to_uppercase(),
             font(fs),
-            MUTED,
+            col::muted(),
         );
     }
     let state = match (d.landed, d.engines) {
@@ -1131,11 +1167,11 @@ fn seat_screen(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
         _ => None,
     };
     if let Some(s) = state {
-        let g = p.layout_no_wrap(s.into(), font(fs * 1.1), WARN);
+        let g = p.layout_no_wrap(s.into(), font(fs * 1.1), col::warn());
         let b = Rect::from_center_size(c + vec2(0.0, fs * 4.6), g.size() + vec2(12.0, 6.0));
-        p.rect_filled(b, 2.0, BG_DEEP);
-        p.rect_stroke(b, 2.0, Stroke::new(1.0, WARN), StrokeKind::Inside);
-        p.galley(b.center() - g.size() / 2.0, g, WARN);
+        p.skin_fill(b, 2.0, col::deep());
+        p.skin_frame(b, 2.0, Stroke::new(1.0, col::warn()), StrokeKind::Inside);
+        p.galley(b.center() - g.size() / 2.0, g, col::warn());
     }
 }
 
@@ -1149,8 +1185,7 @@ fn attitude(
     label: &str,
 ) {
     let clip = p.with_clip_rect(r);
-    let sky = ACCENT.gamma_multiply(0.42);
-    let earth = WARN.gamma_multiply(0.30);
+    let (sky, earth) = (sky(), earth());
     let c = r.center();
     let ppd = r.height() / 50.0;
     match pitch {
@@ -1160,7 +1195,7 @@ fn attitude(
             clip.rect_filled(Rect::from_min_max(pos2(r.left(), hy), r.max), 0.0, earth);
             clip.line_segment(
                 [pos2(r.left(), hy), pos2(r.right(), hy)],
-                Stroke::new(2.0, TEXT),
+                Stroke::new(2.0, col::text()),
             );
             // Ladder, kept to the middle of the display.
             let inner = Rect::from_center_size(c, vec2(r.width() * 0.6, r.height() * 0.8));
@@ -1181,7 +1216,7 @@ fn attitude(
                         };
                         ladder.line_segment(
                             [pos2(c.x - half, y), pos2(c.x + half, y)],
-                            Stroke::new(1.4, TEXT),
+                            Stroke::new(1.4, col::text()),
                         );
                         // Numbers only where they fit whole (the lines may run under the edge).
                         if ten && y > inner.top() + fs * 0.7 && y < inner.bottom() - fs * 0.7 {
@@ -1194,7 +1229,7 @@ fn attitude(
                                     a,
                                     format!("{:.0}", d.abs()),
                                     font(fs * 0.85),
-                                    TEXT,
+                                    col::text(),
                                 );
                             }
                         }
@@ -1203,9 +1238,9 @@ fn attitude(
                 d += 2.5;
             }
             let (text, color) = if known {
-                (format!("FPA {pitch:+.1}°"), TEXT)
+                (format!("FPA {pitch:+.1}°"), col::text())
             } else {
-                ("FPA —".to_string(), WARN)
+                ("FPA —".to_string(), col::warn())
             };
             p.text(
                 pos2(r.left() + 6.0, r.bottom() - 6.0),
@@ -1218,19 +1253,19 @@ fn attitude(
         None => {
             clip.rect_filled(r, 0.0, sky.gamma_multiply(0.5));
             let pos = pos2(c.x, r.top() + r.height() * 0.3);
-            let g = p.layout_no_wrap(label.into(), font(fs * 1.1), WARN);
+            let g = p.layout_no_wrap(label.into(), font(fs * 1.1), col::warn());
             let b = Rect::from_center_size(pos, g.size() + vec2(12.0, 6.0));
-            p.rect_filled(b, 2.0, BG_DEEP);
-            p.rect_stroke(b, 2.0, Stroke::new(1.0, WARN), StrokeKind::Inside);
-            p.galley(b.center() - g.size() / 2.0, g, WARN);
+            p.skin_fill(b, 2.0, col::deep());
+            p.skin_frame(b, 2.0, Stroke::new(1.0, col::warn()), StrokeKind::Inside);
+            p.galley(b.center() - g.size() / 2.0, g, col::warn());
         }
     }
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     wings(p, r, fs);
 
     // Radar altitude below 750 m: green, amber below 30 m.
     if let Some(ra) = radar.filter(|a| *a < 750.0) {
-        let color = if ra < 30.0 { WARN } else { OK };
+        let color = if ra < 30.0 { col::warn() } else { col::ok() };
         p.text(
             pos2(r.center().x, r.bottom() - fs * 1.6),
             Align2::CENTER_CENTER,
@@ -1251,14 +1286,19 @@ pub(crate) fn readout(
     color: Color32,
     fs: f32,
 ) {
-    p.rect_filled(r, 4.0, BG_DEEP);
-    p.rect_stroke(r, 4.0, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
+    p.skin_fill(r, 4.0, col::deep());
+    p.skin_frame(
+        r,
+        4.0,
+        Stroke::new(1.0, col::line_strong()),
+        StrokeKind::Inside,
+    );
     p.text(
         pos2(r.center().x, r.top() + r.height() * 0.3),
         Align2::CENTER_CENTER,
         title,
         font(fs * 0.75),
-        MUTED,
+        col::muted(),
     );
     let mut job = egui::text::LayoutJob::default();
     job.append(
@@ -1270,7 +1310,7 @@ pub(crate) fn readout(
         job.append(
             unit,
             fs * 0.3,
-            egui::TextFormat::simple(font(fs * 0.85), MUTED),
+            egui::TextFormat::simple(font(fs * 0.85), col::muted()),
         );
     }
     let g = p.layout_job(job);
@@ -1348,8 +1388,8 @@ fn navball(
     let h = heading.unwrap_or(0.0);
     let pitch = pitch.clamp(-89.0, 89.0);
     // Opaque (one is drawn over the other).
-    let sky = BG_DEEP.blend(ACCENT.gamma_multiply(0.42));
-    let ground = BG_DEEP.blend(WARN.gamma_multiply(0.30));
+    let sky = col::deep().blend(sky());
+    let ground = col::deep().blend(earth());
 
     // Sky and ground split by the horizon (the equator seen from the nose): the disk in the
     // colour below the nose's side, the other side as one convex shape over it.
@@ -1393,7 +1433,7 @@ fn navball(
         let major = lon % 30.0 == 0.0;
         let stroke = Stroke::new(
             if major { 1.4 } else { 1.0 },
-            TEXT.gamma_multiply(if major { 0.55 } else { 0.22 }),
+            col::text().gamma_multiply(if major { 0.55 } else { 0.22 }),
         );
         ball_line(
             p,
@@ -1419,16 +1459,16 @@ fn navball(
                 Align2::CENTER_CENTER,
                 text,
                 font(fs * 0.85),
-                TEXT.gamma_multiply(z),
+                col::text().gamma_multiply(z),
             );
         }
     }
     for lat in (-80i32..=80).step_by(10) {
         let lat_f = lat as f32;
         let stroke = if lat == 0 {
-            Stroke::new(2.0, TEXT)
+            Stroke::new(2.0, col::text())
         } else {
-            Stroke::new(1.0, TEXT.gamma_multiply(0.22))
+            Stroke::new(1.0, col::text().gamma_multiply(0.22))
         };
         ball_line(
             p,
@@ -1447,11 +1487,11 @@ fn navball(
                 Align2::CENTER_CENTER,
                 format!("{}", lat.abs()),
                 font(fs * 0.7),
-                TEXT.gamma_multiply(0.5 * z),
+                col::text().gamma_multiply(0.5 * z),
             );
         }
     }
-    p.circle_stroke(c, rad, Stroke::new(2.0, LINE_STRONG));
+    p.circle_stroke(c, rad, Stroke::new(2.0, col::line_strong()));
     // Marks left and right at the nose's level.
     for s in [-1.0f32, 1.0] {
         let x = c.x + s * (rad + 2.0);
@@ -1461,7 +1501,7 @@ fn navball(
                 pos2(x + s * fs * 0.7, c.y - fs * 0.45),
                 pos2(x + s * fs * 0.7, c.y + fs * 0.45),
             ],
-            WARN,
+            col::warn(),
             Stroke::NONE,
         ));
     }
@@ -1486,11 +1526,11 @@ fn navball(
         if filled {
             p.add(Shape::convex_polygon(
                 pts,
-                MARKER,
-                Stroke::new(1.0, BG_DEEP),
+                col::marker(),
+                Stroke::new(1.0, col::deep()),
             ));
         } else {
-            p.add(Shape::closed_line(pts, Stroke::new(2.0, MARKER)));
+            p.add(Shape::closed_line(pts, Stroke::new(2.0, col::marker())));
         }
     }
 
@@ -1504,27 +1544,35 @@ fn navball(
             Align2::CENTER_CENTER,
             format!("{:03.0}° {pitch:+.0}°", hd.rem_euclid(360.0)),
             font(fs * 0.9),
-            OK,
+            col::ok(),
         );
     }
 
     // Heading boxed on the top of the ball.
     let hb = Rect::from_center_size(pos2(c.x, c.y - rad), vec2(fs * 5.2, fs * 1.9));
-    p.rect_filled(hb, 4.0, BG_DEEP);
-    p.rect_stroke(hb, 4.0, Stroke::new(1.5, TEXT), StrokeKind::Inside);
+    p.skin_fill(hb, 4.0, col::deep());
+    p.skin_frame(hb, 4.0, Stroke::new(1.5, col::text()), StrokeKind::Inside);
     p.text(
         hb.center(),
         Align2::CENTER_CENTER,
         heading.map_or("—".into(), |h| format!("{:05.1}°", h.rem_euclid(360.0))),
         font(fs * 1.2),
-        OK,
+        col::ok(),
     );
 
     // The corners.
     let corner = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), vec2(bw, bh));
     let (left, right, top, bottom) = (r.left(), r.right() - bw, r.top(), r.bottom() - bh);
     let (spd, spd_unit) = speed.map_or(("—".into(), ""), speed_parts);
-    readout(p, corner(left, top), "SPEED", spd, spd_unit, TEXT, fs);
+    readout(
+        p,
+        corner(left, top),
+        "SPEED",
+        spd,
+        spd_unit,
+        col::text(),
+        fs,
+    );
     let g = d.flight.and_then(|f| f.g_load).filter(|g| g.is_finite());
     readout(
         p,
@@ -1532,21 +1580,21 @@ fn navball(
         "G LOAD",
         g.map_or("—".into(), |g| format!("{g:.1}")),
         "g",
-        TEXT,
+        col::text(),
         fs,
     );
     let (boost, bc) = match d.boost {
         Some(b) => (
             format!("{:.0}", b.reserves_ratio * 100.0),
             if b.critical {
-                BAD
+                col::bad()
             } else if b.engaged {
-                GLOW
+                col::glow()
             } else {
-                TEXT
+                col::text()
             },
         ),
-        None => ("—".into(), MUTED),
+        None => ("—".into(), col::muted()),
     };
     readout(p, corner(left, bottom), "BOOST", boost, "%", bc, fs);
     let (shld, sc) = match d.shields {
@@ -1554,7 +1602,7 @@ fn navball(
             format!("{:.0}", s.level_ratio * 100.0),
             fuel_color(s.level_ratio * 0.5),
         ),
-        None => ("—".into(), MUTED),
+        None => ("—".into(), col::muted()),
     };
     readout(p, corner(right, bottom), "SHIELDS", shld, "%", sc, fs);
     // The speed limiter on: SPD boxed in cyan under the speed.
@@ -1570,14 +1618,14 @@ fn navball(
 fn nose_marker(p: &Painter, at: Pos2, fs: f32) {
     let r = fs * 0.65;
     let prong = fs * 0.6;
-    for (w, col) in [(4.5, Color32::BLACK), (2.2, OK)] {
+    for (w, col) in [(4.5, Color32::BLACK), (2.2, col::ok())] {
         let s = Stroke::new(w, col);
         p.circle_stroke(at, r, s);
         p.line_segment([at + vec2(0.0, -r), at + vec2(0.0, -r - prong)], s);
         p.line_segment([at + vec2(-r, 0.0), at + vec2(-r - prong, 0.0)], s);
         p.line_segment([at + vec2(r, 0.0), at + vec2(r + prong, 0.0)], s);
     }
-    p.circle_filled(at, 2.0, OK);
+    p.circle_filled(at, 2.0, col::ok());
 }
 
 /// Aircraft symbol in the middle of `r`: amber wings with a dark outline, centre square.
@@ -1593,21 +1641,27 @@ fn wings(p: &Painter, r: Rect, fs: f32) {
             pos2(c.x + s * gap, c.y + drop),
         ];
         p.add(Shape::line(pts.clone(), Stroke::new(6.0, Color32::BLACK)));
-        p.add(Shape::line(pts, Stroke::new(3.5, WARN)));
+        p.add(Shape::line(pts, Stroke::new(3.5, col::warn())));
     }
     let sq = Rect::from_center_size(c, vec2(7.0, 7.0));
     p.rect_filled(sq.expand(1.5), 0.0, Color32::BLACK);
-    p.rect_filled(sq, 0.0, WARN);
+    p.rect_filled(sq, 0.0, col::warn());
 }
 
 /// Heading tape: ±35°, labels every 10° (N, E, S, W at the cardinal points); the heading marker
 /// as a filled purple diamond (an outline on the edge with an arrow the short way when off the
 /// tape).
 fn heading(p: &Painter, r: Rect, hdg: Option<f32>, marker: Option<&HeadingMarker>, fs: f32) {
-    p.rect_filled(r, 2.0, Color32::from_black_alpha(90));
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_fill(r, 2.0, Color32::from_black_alpha(90));
+    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     let Some(h) = hdg else {
-        p.text(r.center(), Align2::CENTER_CENTER, "HDG —", font(fs), MUTED);
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            "HDG —",
+            font(fs),
+            col::muted(),
+        );
         return;
     };
     let h = h.rem_euclid(360.0);
@@ -1619,7 +1673,10 @@ fn heading(p: &Painter, r: Rect, hdg: Option<f32>, marker: Option<&HeadingMarker
         let x = r.center().x + (d - h) * ppd;
         let ten = (d.rem_euclid(10.0)).abs() < 0.01;
         let len = if ten { fs * 0.8 } else { fs * 0.45 };
-        clip.line_segment([pos2(x, base), pos2(x, base + len)], Stroke::new(1.2, TEXT));
+        clip.line_segment(
+            [pos2(x, base), pos2(x, base + len)],
+            Stroke::new(1.2, col::text()),
+        );
         if ten {
             let deg = d.rem_euclid(360.0).round() as i32 % 360;
             let text = match deg {
@@ -1634,7 +1691,7 @@ fn heading(p: &Painter, r: Rect, hdg: Option<f32>, marker: Option<&HeadingMarker
                 Align2::CENTER_TOP,
                 text,
                 font(fs * 0.9),
-                TEXT,
+                col::text(),
             );
         }
         d += 5.0;
@@ -1645,20 +1702,20 @@ fn heading(p: &Painter, r: Rect, hdg: Option<f32>, marker: Option<&HeadingMarker
     // Lubber line and readout.
     let c = r.center().x;
     let lub = [pos2(c, r.top()), pos2(c, base + fs * 0.9)];
-    p.line_segment(lub, Stroke::new(3.0, WARN));
+    p.line_segment(lub, Stroke::new(3.0, col::warn()));
     let g = p.layout_no_wrap(
         format!("{:03.0}°", h.round() % 360.0),
         font(fs * 1.05),
-        GLOW,
+        col::glow(),
     );
     let b = Rect::from_center_size(
         pos2(c, r.top() + g.size().y / 2.0 + 1.0),
         g.size() + vec2(10.0, 2.0),
     );
     let b = b.translate(vec2(b.width() / 2.0 + 6.0, 0.0));
-    p.rect_filled(b, 2.0, BG_DEEP);
-    p.rect_stroke(b, 2.0, Stroke::new(1.0, GLOW), StrokeKind::Inside);
-    p.galley(b.center() - g.size() / 2.0, g, GLOW);
+    p.skin_fill(b, 2.0, col::deep());
+    p.skin_frame(b, 2.0, Stroke::new(1.0, col::glow()), StrokeKind::Inside);
+    p.galley(b.center() - g.size() / 2.0, g, col::glow());
 }
 
 /// Where the marker sits from the heading `h`: degrees the short way round, -180..180.
@@ -1686,11 +1743,14 @@ fn heading_marker(p: &Painter, r: Rect, h: f32, ppd: f32, m: &HeadingMarker, fs:
     if dx.abs() <= edge {
         p.add(Shape::convex_polygon(
             diamond(x),
-            MARKER,
-            Stroke::new(1.0, BG_DEEP),
+            col::marker(),
+            Stroke::new(1.0, col::deep()),
         ));
     } else {
-        p.add(Shape::closed_line(diamond(x), Stroke::new(1.5, MARKER)));
+        p.add(Shape::closed_line(
+            diamond(x),
+            Stroke::new(1.5, col::marker()),
+        ));
         let dir = off.signum();
         let tip = pos2(x + dir * (s + 1.0), y);
         p.add(Shape::convex_polygon(
@@ -1699,7 +1759,7 @@ fn heading_marker(p: &Painter, r: Rect, h: f32, ppd: f32, m: &HeadingMarker, fs:
                 tip + vec2(0.0, -s * 0.6),
                 tip + vec2(0.0, s * 0.6),
             ],
-            MARKER,
+            col::marker(),
             Stroke::NONE,
         ));
     }

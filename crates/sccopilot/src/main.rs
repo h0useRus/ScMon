@@ -14,11 +14,14 @@ mod layout;
 mod pfd;
 mod platform;
 mod playerview;
+#[cfg(debug_assertions)]
+mod preview;
 mod qtd;
 mod screens;
 mod settings;
 mod ship;
 mod shipview;
+mod skin;
 mod telemetry;
 mod weaponsview;
 mod widgets;

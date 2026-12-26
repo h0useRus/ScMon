@@ -1,8 +1,11 @@
 //! The Star Citizen look of ScMon and ScCoPilot: gob-ui's widget kit with the RSI launcher's
 //! palette (deep navy, panel blue, launcher accent blue) and the HUD status colors.
 
-use egui::{Color32, CornerRadius, Stroke};
+use egui::{Color32, CornerRadius, Stroke, StrokeKind};
 pub use gob_ui::*;
+
+pub mod skin;
+pub use skin::{Skin, Skinned, col};
 
 /// Page background (launcher navy).
 pub const BG: Color32 = Color32::from_rgb(0x0b, 0x18, 0x24);
@@ -53,35 +56,50 @@ pub fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     gob_ui::add_icon_font(&mut fonts);
     ctx.set_fonts(fonts);
-    gob_ui::apply(ctx, &PALETTES, egui::ThemePreference::Dark);
+    apply(ctx, &skin::DEFAULT);
+}
+
+/// Makes `s` the current skin: its colors for [`col`] and [`Skinned`], and egui's own widgets.
+pub fn apply(ctx: &egui::Context, s: &Skin) {
+    skin::set_current(*s);
+    let palettes = Palettes {
+        dark: Palette {
+            accent: s.accent,
+            panel: s.bg,
+            window: s.panel,
+            faint: s.panel_2,
+        },
+        ..PALETTES
+    };
+    gob_ui::apply(ctx, &palettes, egui::ThemePreference::Dark);
     let mut v = ctx.style_of(egui::Theme::Dark).visuals.clone();
-    v.override_text_color = Some(TEXT);
-    v.extreme_bg_color = BG_DEEP;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.inactive.bg_fill = Color32::from_rgb(0x16, 0x30, 0x49);
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x16, 0x30, 0x49);
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, LINE_STRONG);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(0x1d, 0x40, 0x62);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x1d, 0x40, 0x62);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
-    v.widgets.active.bg_fill = Color32::from_rgb(0x25, 0x52, 0x7c);
-    v.widgets.active.weak_bg_fill = Color32::from_rgb(0x25, 0x52, 0x7c);
-    v.widgets.active.bg_stroke = Stroke::new(1.0, GLOW);
-    v.widgets.open.weak_bg_fill = Color32::from_rgb(0x1d, 0x40, 0x62);
-    v.window_stroke = Stroke::new(1.0, LINE);
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
+    v.override_text_color = Some(s.text);
+    v.extreme_bg_color = s.deep;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, s.line);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, s.text);
+    v.widgets.inactive.bg_fill = s.widget;
+    v.widgets.inactive.weak_bg_fill = s.widget;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, s.line_strong);
+    v.widgets.hovered.bg_fill = s.widget_hot;
+    v.widgets.hovered.weak_bg_fill = s.widget_hot;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, s.accent);
+    v.widgets.active.bg_fill = s.widget_down;
+    v.widgets.active.weak_bg_fill = s.widget_down;
+    v.widgets.active.bg_stroke = Stroke::new(1.0, s.glow);
+    v.widgets.open.weak_bg_fill = s.widget_hot;
+    v.window_stroke = Stroke::new(1.0, s.line);
+    v.selection.bg_fill = s.accent.gamma_multiply(0.45);
     ctx.set_visuals_of(egui::Theme::Dark, v);
 }
 
 /// Green → amber → red by how full `ratio` is (higher is better).
 pub fn level_color(ratio: f32) -> Color32 {
     if ratio >= 0.5 {
-        OK
+        col::ok()
     } else if ratio >= 0.25 {
-        WARN
+        col::warn()
     } else {
-        BAD
+        col::bad()
     }
 }
 
@@ -103,38 +121,106 @@ pub fn card_sized<R>(
     size: Option<egui::Vec2>,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
-    let frame = egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(12, 10));
-    frame.show(ui, |ui| {
+    boxed(ui, 4, egui::Margin::symmetric(12, 10), |ui| {
         if let Some(size) = size {
             ui.set_min_size(size);
             ui.set_max_size(size);
         }
         if !title.is_empty() {
-            let (rect, _) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 16.0), egui::Sense::hover());
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(
-                    rect.left_top() + egui::vec2(-12.0, 1.0),
-                    egui::vec2(3.0, 14.0),
-                ),
-                0.0,
-                mark,
-            );
-            ui.painter().text(
-                rect.left_center(),
-                egui::Align2::LEFT_CENTER,
-                spaced(title),
-                egui::FontId::proportional(11.5),
-                MUTED,
-            );
-            ui.add_space(6.0);
+            card_title(ui, title, mark);
         }
         add(ui)
     })
+}
+
+/// A panel with a thin frame in the current skin; `radius` its corners in the default look.
+pub fn boxed<R>(
+    ui: &mut egui::Ui,
+    radius: u8,
+    margin: egui::Margin,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let frame = egui::Frame::new().inner_margin(margin);
+    let skin = skin::current();
+    if skin.corners == skin::Corners::Round(1.0) && skin.edge == 1.0 {
+        return frame
+            .fill(col::panel())
+            .stroke(Stroke::new(1.0, col::line()))
+            .corner_radius(CornerRadius::same(radius))
+            .show(ui, add);
+    }
+    // The skin's own corners, drawn behind; the same size as above.
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let out = frame
+        .stroke(Stroke::new(1.0, Color32::TRANSPARENT))
+        .show(ui, add);
+    let (rect, r) = (out.response.rect, radius as f32);
+    let line = Stroke::new(1.0, col::line());
+    ui.painter().set(
+        behind,
+        egui::Shape::Vec(vec![
+            skin::fill_shape(rect, r, col::panel()),
+            skin::frame_shape(rect, r, line, StrokeKind::Inside),
+        ]),
+    );
+    out
+}
+
+/// A card's title with the skin's mark.
+fn card_title(ui: &mut egui::Ui, title: &str, mark: Color32) {
+    use skin::TitleMark;
+    let size = egui::vec2(ui.available_width(), 16.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    let at = rect.left_center();
+    let write = |x: f32, text: String, color: Color32| {
+        p.text(
+            at + egui::vec2(x, 0.0),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::proportional(11.5),
+            color,
+        )
+    };
+    match skin::current().title {
+        TitleMark::Bar => {
+            let bar = egui::Rect::from_min_size(
+                rect.left_top() + egui::vec2(-12.0, 1.0),
+                egui::vec2(3.0, 14.0),
+            );
+            p.rect_filled(bar, 0.0, mark);
+            write(0.0, spaced(title), col::muted());
+        }
+        TitleMark::Brackets => {
+            let r = write(0.0, "[ ".into(), mark);
+            let r = write(r.right() - at.x, spaced(title), col::muted());
+            write(r.right() - at.x, " ]".into(), mark);
+        }
+        TitleMark::Slashes => {
+            for x in [0.0, 5.0] {
+                p.line_segment(
+                    [at + egui::vec2(x, 5.0), at + egui::vec2(x + 5.0, -5.0)],
+                    Stroke::new(2.0, mark),
+                );
+            }
+            write(16.0, spaced(title), col::muted());
+        }
+        TitleMark::Chevron => {
+            let tri = [(0.0, -4.5), (6.0, 0.0), (0.0, 4.5)];
+            p.add(egui::Shape::convex_polygon(
+                tri.map(|(x, y)| at + egui::vec2(x, y)).to_vec(),
+                mark,
+                Stroke::NONE,
+            ));
+            write(12.0, spaced(title), col::muted());
+        }
+        TitleMark::Underline => {
+            write(0.0, spaced(title), col::muted());
+            let line = Stroke::new(1.0, mark.gamma_multiply(0.5));
+            p.hline(rect.x_range(), rect.bottom() + 1.0, line);
+        }
+    }
+    ui.add_space(6.0);
 }
 
 /// `TITLE` with wide letter spacing, as the launcher's section headers.

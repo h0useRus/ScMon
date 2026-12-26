@@ -4,7 +4,7 @@
 //! any of them (a helmet on or off), so none is lit. Actions only on a deliberate tap.
 
 use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{ACCENT, GLOW, LINE, LINE_STRONG, MUTED, PANEL_2, TEXT, icon};
+use sc_ui::{Skinned as _, col, icon};
 use serde_json::json;
 
 use crate::app::{CoPilot, cell_card};
@@ -100,28 +100,28 @@ impl CoPilot {
         let p = ui.painter();
         let down = resp.is_pointer_button_down_on();
         let hot = can && (resp.hovered() || down);
-        p.rect_filled(
+        p.skin_fill(
             r,
             6.0,
             if down {
-                GLOW.gamma_multiply(0.22)
+                col::glow().gamma_multiply(0.22)
             } else if hot {
-                GLOW.gamma_multiply(0.1)
+                col::glow().gamma_multiply(0.1)
             } else {
-                PANEL_2
+                col::panel_2()
             },
         );
-        p.rect_stroke(
+        p.skin_frame(
             r,
             6.0,
             Stroke::new(
                 if hot { 2.0 } else { 1.0 },
                 if hot {
-                    GLOW
+                    col::glow()
                 } else if can {
-                    LINE_STRONG
+                    col::line_strong()
                 } else {
-                    LINE
+                    col::line()
                 },
             ),
             StrokeKind::Inside,
@@ -133,14 +133,14 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             glyph,
             FontId::proportional(size),
-            dim(if hot { GLOW } else { TEXT }),
+            dim(if hot { col::glow() } else { col::text() }),
         );
         p.text(
             pos2(r.center().x, r.bottom() - r.height() * 0.17),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional((r.height() * 0.12).clamp(9.0, 14.0)),
-            dim(if hot { TEXT } else { MUTED }),
+            dim(if hot { col::text() } else { col::muted() }),
         );
         let tip = if can {
             action.to_string()
@@ -160,7 +160,7 @@ impl CoPilot {
 
     /// CHARACTER: the player's own actions in one row.
     pub fn character_actions(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
-        cell_card(ui, "CHARACTER", ACCENT, |ui| {
+        cell_card(ui, "CHARACTER", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
             let gap = 12.0;
@@ -178,7 +178,7 @@ impl CoPilot {
 
     /// EMOTES: in their groups, nine to a row.
     pub fn emotes(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
-        cell_card(ui, "EMOTES", ACCENT, |ui| {
+        cell_card(ui, "EMOTES", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
             let gap = 10.0;
@@ -192,16 +192,20 @@ impl CoPilot {
             let mut y = r.top();
             for (title, items) in EMOTES {
                 let p = ui.painter();
-                let g = p.layout_no_wrap(sc_ui::spaced(title), FontId::proportional(10.0), MUTED);
+                let g = p.layout_no_wrap(
+                    sc_ui::spaced(title),
+                    FontId::proportional(10.0),
+                    col::muted(),
+                );
                 let mid = y + cap_h / 2.0 - 3.0;
                 p.line_segment(
                     [
                         pos2(r.left() + g.size().x + 10.0, mid),
                         pos2(r.right(), mid),
                     ],
-                    Stroke::new(1.0, LINE),
+                    Stroke::new(1.0, col::line()),
                 );
-                p.galley(pos2(r.left(), mid - g.size().y / 2.0), g, MUTED);
+                p.galley(pos2(r.left(), mid - g.size().y / 2.0), g, col::muted());
                 y += cap_h;
                 for (i, item) in items.iter().enumerate() {
                     let b = Rect::from_min_size(

@@ -6,7 +6,7 @@ use egui::{
     Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Vec2, pos2,
     vec2,
 };
-use sc_ui::{ACCENT, BAD, GLOW, LINE, LINE_STRONG, MUTED, OK, PANEL_2, TEXT, WARN};
+use sc_ui::{Skinned as _, col};
 use scmon_model::{BodyPart, BodyParts, Injury};
 
 /// Points along an arc (angles in radians, 0 = right, clockwise on screen).
@@ -33,9 +33,9 @@ pub fn glow_line(painter: &egui::Painter, pts: Vec<Pos2>, width: f32, color: Col
 pub fn injury_color(injury: Injury) -> Option<Color32> {
     match injury {
         Injury::None => None,
-        Injury::Minor => Some(WARN),
-        Injury::Moderate => Some(WARN.lerp_to_gamma(BAD, 0.5)),
-        Injury::Severe => Some(BAD),
+        Injury::Minor => Some(col::warn()),
+        Injury::Moderate => Some(col::warn().lerp_to_gamma(col::bad(), 0.5)),
+        Injury::Severe => Some(col::bad()),
     }
 }
 
@@ -58,7 +58,7 @@ pub fn body_figure_in(
     while y < fr.bottom() {
         let mut x = fr.left() + step / 2.0;
         while x < fr.right() {
-            p.circle_filled(pos2(x, y), 0.8, LINE_STRONG.gamma_multiply(0.6));
+            p.circle_filled(pos2(x, y), 0.8, col::line_strong().gamma_multiply(0.6));
             x += step;
         }
         y += step;
@@ -70,21 +70,21 @@ pub fn body_figure_in(
         (fr.left_bottom(), 1.0, -1.0),
         (fr.right_bottom(), -1.0, -1.0),
     ] {
-        p.line_segment([c, c + vec2(k * dx, 0.0)], Stroke::new(1.5, ACCENT));
-        p.line_segment([c, c + vec2(0.0, k * dy)], Stroke::new(1.5, ACCENT));
+        p.line_segment([c, c + vec2(k * dx, 0.0)], Stroke::new(1.5, col::accent()));
+        p.line_segment([c, c + vec2(0.0, k * dy)], Stroke::new(1.5, col::accent()));
     }
     for i in 0..=20 {
         let y = fr.top() + fr.height() * i as f32 / 20.0;
         let len = if i % 5 == 0 { 8.0 } else { 4.0 };
         p.line_segment(
             [pos2(fr.left() + 4.0, y), pos2(fr.left() + 4.0 + len, y)],
-            Stroke::new(1.0, LINE_STRONG),
+            Stroke::new(1.0, col::line_strong()),
         );
     }
     let sy = fr.top() + fr.height() * ((t * 0.25).fract() as f32);
     p.line_segment(
         [pos2(fr.left() + 16.0, sy), pos2(fr.right() - 4.0, sy)],
-        Stroke::new(1.0, GLOW.gamma_multiply(0.25)),
+        Stroke::new(1.0, col::glow().gamma_multiply(0.25)),
     );
 
     // Heartbeat: 0..1, peaks at each beat.
@@ -128,17 +128,27 @@ pub fn body_figure_in(
             // Healthy: the figure's own blue, brightening a little on each beat; a second,
             // additive pass brings back the glow of the original art.
             (None, Some(h)) if h >= 0.5 => {
-                p.image(zone.color.id(), img, uv, Color32::WHITE);
-                let v = (255.0 * (0.25 + 0.25 * pulse)) as u8;
-                p.image(zone.color.id(), img, uv, additive(Color32::from_gray(v)));
+                // The art is blue: another skin tints the white mask with its own glow.
+                let (tex, tint) = if sc_ui::skin::current().id == sc_ui::skin::DEFAULT.id {
+                    (zone.color.id(), Color32::WHITE)
+                } else {
+                    (zone.mono.id(), col::glow().gamma_multiply(0.75))
+                };
+                p.image(tex, img, uv, tint);
+                p.image(
+                    tex,
+                    img,
+                    uv,
+                    additive(tint.gamma_multiply(0.25 + 0.25 * pulse)),
+                );
             }
             // Low overall health: amber or red.
             (None, Some(h)) => {
-                let c = if h < 0.25 { BAD } else { WARN };
+                let c = if h < 0.25 { col::bad() } else { col::warn() };
                 p.image(zone.mono.id(), img, uv, c.gamma_multiply(0.8 + 0.2 * pulse));
             }
             (None, None) => {
-                p.image(zone.mono.id(), img, uv, MUTED.gamma_multiply(0.6));
+                p.image(zone.mono.id(), img, uv, col::muted().gamma_multiply(0.6));
             }
         }
     }
@@ -323,29 +333,32 @@ pub enum Lamp {
 fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64) -> bool {
     let on = !flashing || (t * 2.5).fract() < 0.6;
     let color = match lamp {
-        Lamp::Off => LINE_STRONG,
-        Lamp::Advisory => OK,
-        Lamp::Caution => WARN,
-        Lamp::Warning => BAD,
+        Lamp::Off => col::line_strong(),
+        Lamp::Advisory => col::ok(),
+        Lamp::Caution => col::warn(),
+        Lamp::Warning => col::bad(),
     };
     let lit = lamp != Lamp::Off && on;
-    p.rect_filled(
+    p.skin_fill(
         rect,
         3.0,
         if lit {
             color.gamma_multiply(0.12)
         } else {
-            PANEL_2
+            col::panel_2()
         },
     );
-    p.rect_stroke(
+    p.skin_frame(
         rect,
         3.0,
-        Stroke::new(if lit { 2.0 } else { 1.0 }, if lit { color } else { LINE }),
+        Stroke::new(
+            if lit { 2.0 } else { 1.0 },
+            if lit { color } else { col::line() },
+        ),
         StrokeKind::Inside,
     );
     if lit {
-        p.rect_stroke(
+        p.skin_frame(
             rect.expand(2.0),
             4.0,
             Stroke::new(3.0, color.gamma_multiply(0.15)),
@@ -366,7 +379,11 @@ pub fn lamp(
     t: f64,
 ) {
     let lit = lamp_frame(p, rect, lamp, flashing, t);
-    let tc = if lit { TEXT } else { MUTED.gamma_multiply(0.7) };
+    let tc = if lit {
+        col::text()
+    } else {
+        col::muted().gamma_multiply(0.7)
+    };
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -397,7 +414,11 @@ pub fn annunciator(
     );
     let p = ui.painter();
     let lit = lamp_frame(p, rect, lamp, flashing, t);
-    let tc = if lit { TEXT } else { MUTED.gamma_multiply(0.7) };
+    let tc = if lit {
+        col::text()
+    } else {
+        col::muted().gamma_multiply(0.7)
+    };
     if sub.is_empty() {
         p.text(
             rect.center(),
@@ -423,7 +444,12 @@ pub fn annunciator(
         );
     }
     if clickable && resp.hovered() {
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+        p.skin_frame(
+            rect,
+            3.0,
+            Stroke::new(1.0, col::accent()),
+            StrokeKind::Inside,
+        );
     }
     resp
 }
@@ -504,8 +530,8 @@ mod tests {
     #[test]
     fn injury_colors() {
         assert_eq!(injury_color(Injury::None), None);
-        assert_eq!(injury_color(Injury::Minor), Some(WARN));
-        assert_eq!(injury_color(Injury::Severe), Some(BAD));
+        assert_eq!(injury_color(Injury::Minor), Some(col::warn()));
+        assert_eq!(injury_color(Injury::Severe), Some(col::bad()));
     }
 }
 

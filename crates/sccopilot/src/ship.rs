@@ -3,7 +3,7 @@
 //! LANDING/DOCKING and EMERGENCY.
 
 use egui::{Align2, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK};
+use sc_ui::{Skinned as _, col};
 use scmon_model::*;
 use serde_json::json;
 
@@ -256,14 +256,15 @@ impl CoPilot {
                     Align2::CENTER_CENTER,
                     format!("{}  {}", sc_ui::icon::ARROWS_OUT, self.tr("mfd-too-small")),
                     FontId::proportional(13.0),
-                    MUTED,
+                    col::muted(),
                 );
                 return;
             }
             // The display, square corners like a cockpit MFD: a right click turns to the next
             // page. Under it the page's name between the arrows.
-            p.rect_filled(rect, 0.0, BG_DEEP);
-            p.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            p.rect_filled(rect, 0.0, col::deep());
+            p.skin_backdrop(rect);
+            p.rect_stroke(rect, 0.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
             let resp = ui.interact(
                 rect,
                 egui::Id::unique(("mfd-next-page", id)),
@@ -317,7 +318,7 @@ impl CoPilot {
                     crate::playerview::crime_badge(&p, br, player.map(|p| p.crime_stat));
                     if loc.is_some_and(|l| l.armistice_zone) {
                         let c = pos2(br.right() + fs * 0.6 + bh * 0.45, br.center().y);
-                        crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::GLOW);
+                        crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::col::glow());
                     }
                 }
                 MfdPage::Navigation if on_foot => self.mfd_bio(ui, inner),
@@ -332,7 +333,7 @@ impl CoPilot {
         if bare {
             body(ui);
         } else {
-            cell_card(ui, &title, ACCENT, body);
+            cell_card(ui, &title, col::accent(), body);
         }
     }
 
@@ -420,13 +421,21 @@ impl CoPilot {
             name: player.as_ref().and_then(|p| p.name.as_deref()),
             crime_stat: player.as_ref().map(|p| p.crime_stat),
             balance: counted.map(|c| self.num(c.value)),
-            balance_color: counted.map_or(sc_ui::GLOW, |c| {
-                let tint = if c.delta >= 0 { sc_ui::OK } else { sc_ui::BAD };
-                sc_ui::GLOW.lerp_to_gamma(tint, if c.progress < 1.0 { 0.6 } else { 0.0 })
+            balance_color: counted.map_or(sc_ui::col::glow(), |c| {
+                let tint = if c.delta >= 0 {
+                    sc_ui::col::ok()
+                } else {
+                    sc_ui::col::bad()
+                };
+                sc_ui::col::glow().lerp_to_gamma(tint, if c.progress < 1.0 { 0.6 } else { 0.0 })
             }),
             balance_change: counted.filter(|c| c.delta != 0).map(|c| {
                 let sign = if c.delta > 0 { "+" } else { "−" };
-                let color = if c.delta > 0 { sc_ui::OK } else { sc_ui::BAD };
+                let color = if c.delta > 0 {
+                    sc_ui::col::ok()
+                } else {
+                    sc_ui::col::bad()
+                };
                 (
                     format!("{sign}{}", self.num(c.delta.abs())),
                     color.gamma_multiply(c.delta_alpha),
@@ -483,7 +492,7 @@ impl CoPilot {
             .into_iter()
             .map(|(a, b, (lamp, fl))| (a, b, lamp, fl, None))
             .collect();
-        cell_card(ui, "WARNINGS", ACCENT, |ui| {
+        cell_card(ui, "WARNINGS", col::accent(), |ui| {
             tile_strip(ui, tiles, false, "", t, &mut Vec::new());
         });
     }
@@ -609,7 +618,7 @@ impl CoPilot {
             ),
         ];
         let tip = self.readonly_tip();
-        cell_card(ui, "ACTIONS", ACCENT, |ui| {
+        cell_card(ui, "ACTIONS", col::accent(), |ui| {
             tile_strip(ui, tiles, writable, &tip, t, todo);
         });
     }
@@ -646,15 +655,15 @@ pub const MFD_BAR: f32 = 0.08;
 /// Under an MFD: the page's name between the arrows that turn the pages (a click or a touch).
 fn page_bar(ui: &egui::Ui, bar: Rect, mfd: &'static str, label: &str, k: f32, todo: &mut Vec<Do>) {
     let p = ui.painter();
-    p.rect_filled(bar, 0.0, BG_DEEP);
-    p.rect_stroke(bar, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.rect_filled(bar, 0.0, col::deep());
+    p.rect_stroke(bar, 0.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     let fs = (bar.height() * 0.45).max(9.0);
     p.text(
         bar.center(),
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(fs),
-        ACCENT,
+        col::accent(),
     );
     let key_w = (bar.height() * 2.2).min(bar.width() * 0.3);
     for (left, action, glyph) in [
@@ -676,11 +685,15 @@ fn page_bar(ui: &egui::Ui, bar: Rect, mfd: &'static str, label: &str, k: f32, to
             egui::Sense::click(),
         );
         let lit = resp.is_pointer_button_down_on();
-        let c = if lit || resp.hovered() { GLOW } else { MUTED };
+        let c = if lit || resp.hovered() {
+            col::glow()
+        } else {
+            col::muted()
+        };
         if lit {
-            p.rect_filled(r, 2.0, GLOW.gamma_multiply(0.18));
+            p.skin_fill(r, 2.0, col::glow().gamma_multiply(0.18));
         }
-        p.rect_stroke(
+        p.skin_frame(
             r,
             2.0,
             Stroke::new(1.0, c.gamma_multiply(0.6)),
@@ -701,24 +714,24 @@ fn page_bar(ui: &egui::Ui, bar: Rect, mfd: &'static str, label: &str, k: f32, to
 
 /// The display while it connects: CONNECTING in green, pulsing.
 fn connecting_screen(p: &egui::Painter, display: Rect, t: f64) {
-    p.rect_filled(display, 4.0, BG_DEEP);
+    p.skin_fill(display, 4.0, col::deep());
     let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (t * std::f64::consts::TAU * 1.2).cos() as f32);
     p.text(
         display.center(),
         Align2::CENTER_CENTER,
         "CONNECTING",
         FontId::proportional((display.width() / 11.0).max(12.0)),
-        OK.gamma_multiply(pulse),
+        col::ok().gamma_multiply(pulse),
     );
 }
 
 /// The display without telemetry: red diagonal hatching, a red border and NO CONNECTION in two
 /// lines.
 fn no_connection(p: &egui::Painter, display: Rect, k: f32) {
-    p.rect_filled(display, 4.0, BG_DEEP);
+    p.skin_fill(display, 4.0, col::deep());
     let clip = p.with_clip_rect(display);
     let step = (18.0 * k).max(8.0);
-    let stroke = Stroke::new((5.0 * k).max(2.0), BAD.gamma_multiply(0.12));
+    let stroke = Stroke::new((5.0 * k).max(2.0), col::bad().gamma_multiply(0.12));
     let mut x = display.left() - display.height();
     while x < display.right() {
         clip.line_segment(
@@ -730,7 +743,12 @@ fn no_connection(p: &egui::Painter, display: Rect, k: f32) {
         );
         x += step;
     }
-    p.rect_stroke(display, 4.0, Stroke::new(3.0, BAD), StrokeKind::Inside);
+    p.skin_frame(
+        display,
+        4.0,
+        Stroke::new(3.0, col::bad()),
+        StrokeKind::Inside,
+    );
     let size = (display.width() / 11.0).max(12.0);
     for (text, dy) in [("NO", -0.6), ("CONNECTION", 0.6)] {
         p.text(
@@ -738,7 +756,7 @@ fn no_connection(p: &egui::Painter, display: Rect, k: f32) {
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(size),
-            BAD,
+            col::bad(),
         );
     }
 }

@@ -19,6 +19,8 @@ pub struct Settings {
     pub terrain_warning: bool,
     /// Sounds (the spoken warnings); off by default.
     pub sound: bool,
+    /// The skin: `auto` (by the vehicle's manufacturer) or a skin's id (`default`, `drake`...).
+    pub skin: String,
     /// UI zoom (1.0 = 100 %).
     pub zoom: f32,
     pub window: Option<[f32; 4]>,
@@ -37,6 +39,7 @@ impl Default for Settings {
             always_on_top: false,
             terrain_warning: true,
             sound: false,
+            skin: crate::skin::AUTO.into(),
             zoom: 1.0,
             window: None,
             page: "mfds".into(),

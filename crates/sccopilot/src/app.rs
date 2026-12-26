@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, Color32, FontId, RichText, Sense, Stroke, StrokeKind, vec2};
 use gob_i18n::I18n;
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, GRAY, LINE, MUTED, OK, PANEL, TEXT, icon};
+use sc_ui::{Skinned as _, col, icon};
 use scmon_client::{Client, Live};
 use scmon_model::*;
 use serde_json::Value;
@@ -191,6 +191,10 @@ pub struct CoPilot {
     show_settings: bool,
     draft: Settings,
     fullscreen: bool,
+    skin: crate::skin::Switcher,
+    /// Renders every skin to files (`SCCOPILOT_PREVIEW=folder`).
+    #[cfg(debug_assertions)]
+    preview: Option<crate::preview::Preview>,
 }
 
 impl CoPilot {
@@ -254,6 +258,9 @@ impl CoPilot {
             refused: false,
             show_settings: false,
             fullscreen: false,
+            skin: Default::default(),
+            #[cfg(debug_assertions)]
+            preview: crate::preview::Preview::from_env(),
         }
     }
 
@@ -393,12 +400,12 @@ impl CoPilot {
                 self.draft.token = token;
                 settings::save(&self.settings);
                 self.reconnect(ctx);
-                self.toast = Some((self.tr("access-granted"), OK, Instant::now()));
+                self.toast = Some((self.tr("access-granted"), col::ok(), Instant::now()));
             }
             Ok(Err(e)) => {
                 self.auth = None;
                 let text = format!("{}: {e}", self.tr("access-refused"));
-                self.toast = Some((text, BAD, Instant::now()));
+                self.toast = Some((text, col::bad(), Instant::now()));
             }
             Err(mpsc::TryRecvError::Disconnected) => self.auth = None,
             Err(mpsc::TryRecvError::Empty) => {}
@@ -409,10 +416,11 @@ impl CoPilot {
         self.live.drain();
         while let Ok((label, r)) = self.cmd.rx.try_recv() {
             let (text, color) = match r {
-                Ok(res) if res.sent.is_empty() => {
-                    (format!("{label}: {}", self.tr("toast-already")), MUTED)
-                }
-                Ok(res) if res.ok => (format!("{label}: OK"), OK),
+                Ok(res) if res.sent.is_empty() => (
+                    format!("{label}: {}", self.tr("toast-already")),
+                    col::muted(),
+                ),
+                Ok(res) if res.ok => (format!("{label}: OK"), col::ok()),
                 Ok(res) => {
                     let s = res
                         .sent
@@ -420,7 +428,7 @@ impl CoPilot {
                         .map(|o| format!("{} {:?}", o.action, o.status))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    (format!("{label}: {s}"), sc_ui::WARN)
+                    (format!("{label}: {s}"), sc_ui::col::warn())
                 }
                 Err(scmon_client::Error::Api { status, error })
                     if status == 401 || error.error == "insufficient_scope" =>
@@ -428,7 +436,7 @@ impl CoPilot {
                     self.refused = true;
                     (
                         format!("{label}: {}", self.tr("toast-no-access")),
-                        sc_ui::WARN,
+                        sc_ui::col::warn(),
                     )
                 }
                 Err(scmon_client::Error::Api { error, .. })
@@ -436,10 +444,10 @@ impl CoPilot {
                 {
                     (
                         format!("{label}: {}", self.tr("toast-readonly")),
-                        sc_ui::WARN,
+                        sc_ui::col::warn(),
                     )
                 }
-                Err(e) => (format!("{label}: {e}"), BAD),
+                Err(e) => (format!("{label}: {e}"), col::bad()),
             };
             self.toast = Some((text, color, Instant::now()));
         }
@@ -521,7 +529,7 @@ impl CoPilot {
                     ui.label(
                         RichText::new(format!("{h:02}:{m:02}"))
                             .font(FontId::proportional(18.0))
-                            .color(TEXT),
+                            .color(col::text()),
                     );
                 });
                 self.link_pill(ui);
@@ -576,10 +584,10 @@ impl CoPilot {
                 }
             }
             if resp.dnd_hover_payload::<Dragged>().is_some() {
-                ui.painter().rect_stroke(
+                ui.painter().skin_frame(
                     resp.rect.expand(2.0),
                     4.0,
-                    Stroke::new(2.0, GLOW),
+                    Stroke::new(2.0, col::glow()),
                     StrokeKind::Outside,
                 );
                 if !detached {
@@ -602,7 +610,7 @@ impl CoPilot {
                 ui.separator();
                 ui.label(
                     RichText::new(self.tr("screen-rename"))
-                        .color(MUTED)
+                        .color(col::muted())
                         .size(11.0),
                 );
                 // Keyed by the screen id: indices shift when a screen goes away.
@@ -654,31 +662,31 @@ impl CoPilot {
 
     fn tab(&self, ui: &mut egui::Ui, selected: bool, glyph: &str, caption: &str) -> egui::Response {
         let text = format!("{glyph}  {}", caption.to_uppercase());
-        let galley = ui
-            .painter()
-            .layout_no_wrap(text.clone(), FontId::proportional(12.5), TEXT);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text.clone(), FontId::proportional(12.5), col::text());
         let size = vec2(galley.size().x + 28.0, 36.0);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let p = ui.painter();
         let fill = if selected {
-            Color32::from_rgb(0x16, 0x34, 0x52)
+            col::selected()
         } else {
-            PANEL
+            col::panel()
         };
-        p.rect_filled(rect, 3.0, fill);
+        p.skin_fill(rect, 3.0, fill);
         let stroke = if selected {
-            Stroke::new(1.5, ACCENT)
+            Stroke::new(1.5, col::accent())
         } else if resp.hovered() {
-            Stroke::new(1.0, ACCENT)
+            Stroke::new(1.0, col::accent())
         } else {
-            Stroke::new(1.0, LINE)
+            Stroke::new(1.0, col::line())
         };
-        p.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
+        p.skin_frame(rect, 3.0, stroke, StrokeKind::Inside);
         if selected {
-            p.rect_stroke(
+            p.skin_frame(
                 rect.expand(2.0),
                 4.0,
-                Stroke::new(3.0, GLOW.gamma_multiply(0.15)),
+                Stroke::new(3.0, col::glow().gamma_multiply(0.15)),
                 StrokeKind::Outside,
             );
         }
@@ -687,7 +695,7 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(12.5),
-            if selected { TEXT } else { MUTED },
+            if selected { col::text() } else { col::muted() },
         );
         resp
     }
@@ -695,11 +703,18 @@ impl CoPilot {
     fn square(&self, ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
         let p = ui.painter();
-        p.rect_filled(rect, 3.0, PANEL);
-        p.rect_stroke(
+        p.skin_fill(rect, 3.0, col::panel());
+        p.skin_frame(
             rect,
             3.0,
-            Stroke::new(1.0, if resp.hovered() { ACCENT } else { LINE }),
+            Stroke::new(
+                1.0,
+                if resp.hovered() {
+                    col::accent()
+                } else {
+                    col::line()
+                },
+            ),
             StrokeKind::Inside,
         );
         p.text(
@@ -707,31 +722,26 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             glyph,
             FontId::proportional(16.0),
-            TEXT,
+            col::text(),
         );
         resp.on_hover_text(tip)
     }
 
     fn boxed(&self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::new()
-            .fill(PANEL)
-            .stroke(Stroke::new(1.0, LINE))
-            .corner_radius(3)
-            .inner_margin(egui::Margin::symmetric(12, 6))
-            .show(ui, add);
+        sc_ui::boxed(ui, 3, egui::Margin::symmetric(12, 6), add);
     }
 
     fn link_pill(&self, ui: &mut egui::Ui) {
         let status = self.live.data::<SystemStatus>("system/status");
         let (color, key) = match (&status, self.live.connected) {
-            (_, false) => (BAD, "link-no-scmon"),
+            (_, false) => (col::bad(), "link-no-scmon"),
             (Some(s), true) => match s.status {
-                LinkStatus::Gray => (GRAY, "link-gray"),
-                LinkStatus::Blue => (GLOW, "link-blue"),
-                LinkStatus::Green => (OK, "link-green"),
-                LinkStatus::Red => (BAD, "link-red"),
+                LinkStatus::Gray => (col::gray(), "link-gray"),
+                LinkStatus::Blue => (col::glow(), "link-blue"),
+                LinkStatus::Green => (col::ok(), "link-green"),
+                LinkStatus::Red => (col::bad(), "link-red"),
             },
-            (None, true) => (GRAY, "link-gray"),
+            (None, true) => (col::gray(), "link-gray"),
         };
         let tip = status.and_then(|s| s.reason).unwrap_or_default();
         self.boxed(ui, |ui| {
@@ -743,7 +753,7 @@ impl CoPilot {
                 ui.label(
                     RichText::new(self.tr(key).to_uppercase())
                         .size(12.0)
-                        .color(TEXT),
+                        .color(col::text()),
                 );
             });
         });
@@ -753,47 +763,42 @@ impl CoPilot {
     fn channel_switch(&mut self, ui: &mut egui::Ui) {
         let client = self.live.data::<ClientInfo>("system/client");
         let running = client.as_ref().and_then(|c| c.channel.clone());
-        egui::Frame::new()
-            .fill(PANEL)
-            .stroke(Stroke::new(1.0, LINE))
-            .corner_radius(3)
-            .inner_margin(egui::Margin::symmetric(2, 2))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    // Right to left: AUTO, PTU, LIVE.
-                    for (label, choice) in [("AUTO", "auto"), ("PTU", "ptu"), ("LIVE", "live")] {
-                        let active = match running.as_deref() {
-                            Some(ch) if choice != "auto" => ch.eq_ignore_ascii_case(label),
-                            None => choice == "auto",
-                            _ => false,
-                        };
-                        let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 30.0), Sense::click());
-                        let p = ui.painter();
-                        if active {
-                            p.rect_filled(rect, 2.0, Color32::from_rgb(0x16, 0x34, 0x52));
-                            p.line_segment(
-                                [rect.left_bottom(), rect.right_bottom()],
-                                Stroke::new(2.0, ACCENT),
-                            );
-                        }
-                        p.text(
-                            rect.center(),
-                            Align2::CENTER_CENTER,
-                            label,
-                            FontId::proportional(12.0),
-                            if active { TEXT } else { MUTED },
+        sc_ui::boxed(ui, 3, egui::Margin::symmetric(2, 2), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // Right to left: AUTO, PTU, LIVE.
+                for (label, choice) in [("AUTO", "auto"), ("PTU", "ptu"), ("LIVE", "live")] {
+                    let active = match running.as_deref() {
+                        Some(ch) if choice != "auto" => ch.eq_ignore_ascii_case(label),
+                        None => choice == "auto",
+                        _ => false,
+                    };
+                    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 30.0), Sense::click());
+                    let p = ui.painter();
+                    if active {
+                        p.skin_fill(rect, 2.0, col::selected());
+                        p.line_segment(
+                            [rect.left_bottom(), rect.right_bottom()],
+                            Stroke::new(2.0, col::accent()),
                         );
-                        if resp.on_hover_text(self.i18n.tr("channel-tip")).clicked() {
-                            let body = serde_json::json!({ "game": { "channel": choice } });
-                            let client = self.client.clone();
-                            std::thread::spawn(move || {
-                                let _ = client.put_config(&body);
-                            });
-                        }
                     }
-                });
+                    p.text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(12.0),
+                        if active { col::text() } else { col::muted() },
+                    );
+                    if resp.on_hover_text(self.i18n.tr("channel-tip")).clicked() {
+                        let body = serde_json::json!({ "game": { "channel": choice } });
+                        let client = self.client.clone();
+                        std::thread::spawn(move || {
+                            let _ = client.put_config(&body);
+                        });
+                    }
+                }
             });
+        });
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -846,6 +851,26 @@ impl CoPilot {
                                 }
                             });
                         ui.end_row();
+                        ui.label(self.i18n.tr("set-skin"));
+                        let label = |id: &str| match sc_ui::skin::by_id(id) {
+                            Some(s) if !s.name.is_empty() => s.name.to_string(),
+                            Some(_) => self.i18n.tr("skin-default"),
+                            None => self.i18n.tr("skin-auto"),
+                        };
+                        let current = label(&self.draft.skin);
+                        let ids = std::iter::once(crate::skin::AUTO)
+                            .chain(sc_ui::skin::SKINS.iter().map(|s| s.id));
+                        let options: Vec<_> = ids.map(|id| (id, label(id))).collect();
+                        egui::ComboBox::from_id_salt("skin")
+                            .selected_text(current)
+                            .show_ui(ui, |ui| {
+                                for (id, name) in options {
+                                    ui.selectable_value(&mut self.draft.skin, id.into(), name);
+                                }
+                            })
+                            .response
+                            .on_hover_text(self.i18n.tr("set-skin-hint"));
+                        ui.end_row();
                         ui.label(self.i18n.tr("set-zoom"));
                         ui.add(
                             sc_ui::Spin::new(&mut self.draft.zoom)
@@ -875,7 +900,7 @@ impl CoPilot {
                     ui.label(
                         RichText::new(format!("ScCoPilot {}", crate::VERSION))
                             .small()
-                            .color(MUTED),
+                            .color(col::muted()),
                     );
                 });
                 ui.add_space(8.0);
@@ -934,12 +959,12 @@ impl CoPilot {
     fn all_detached(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.3);
-            ui.label(RichText::new(icon::BROWSERS).size(56.0).color(MUTED));
+            ui.label(RichText::new(icon::BROWSERS).size(56.0).color(col::muted()));
             ui.add_space(8.0);
             ui.label(
                 RichText::new(self.tr("screens-all-detached"))
                     .size(20.0)
-                    .color(TEXT),
+                    .color(col::text()),
             );
             ui.add_space(12.0);
             if ui
@@ -965,20 +990,24 @@ impl CoPilot {
             ui.label(
                 RichText::new(icon::SHIELD_WARNING)
                     .size(56.0)
-                    .color(sc_ui::WARN),
+                    .color(sc_ui::col::warn()),
             );
             ui.add_space(8.0);
-            ui.label(RichText::new(self.tr("no-access")).size(22.0).color(TEXT));
+            ui.label(
+                RichText::new(self.tr("no-access"))
+                    .size(22.0)
+                    .color(col::text()),
+            );
             ui.add_space(4.0);
             if self.auth.is_some() {
-                ui.label(RichText::new(self.tr("access-waiting")).color(MUTED));
+                ui.label(RichText::new(self.tr("access-waiting")).color(col::muted()));
                 ui.add_space(12.0);
                 if ui.button(self.tr("cancel")).clicked() {
                     self.auth_cancel
                         .store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             } else {
-                ui.label(RichText::new(self.tr("access-explain")).color(MUTED));
+                ui.label(RichText::new(self.tr("access-explain")).color(col::muted()));
                 ui.add_space(12.0);
                 if ui
                     .button(format!("{}  {}", icon::KEY, self.tr("access-ask")))
@@ -998,16 +1027,20 @@ impl CoPilot {
         }
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.28);
-            ui.label(RichText::new(icon::PLUGS).size(56.0).color(MUTED));
+            ui.label(RichText::new(icon::PLUGS).size(56.0).color(col::muted()));
             ui.add_space(8.0);
-            ui.label(RichText::new(self.tr("no-scmon")).size(22.0).color(TEXT));
+            ui.label(
+                RichText::new(self.tr("no-scmon"))
+                    .size(22.0)
+                    .color(col::text()),
+            );
             ui.label(
                 RichText::new(format!(
                     "{} · {}",
                     self.settings.url,
                     self.live.last_error.clone().unwrap_or_default()
                 ))
-                .color(MUTED),
+                .color(col::muted()),
             );
             ui.add_space(12.0);
             if let Some(exe) = crate::platform::scmon_exe() {
@@ -1016,10 +1049,10 @@ impl CoPilot {
                     .clicked()
                     && let Err(e) = std::process::Command::new(&exe).spawn()
                 {
-                    self.toast = Some((e.to_string(), BAD, Instant::now()));
+                    self.toast = Some((e.to_string(), col::bad(), Instant::now()));
                 }
             } else {
-                ui.label(RichText::new(self.tr("scmon-missing")).color(MUTED));
+                ui.label(RichText::new(self.tr("scmon-missing")).color(col::muted()));
             }
         });
     }
@@ -1032,18 +1065,26 @@ impl CoPilot {
             let name = player
                 .and_then(|p| p.name)
                 .unwrap_or_else(|| self.tr("pilot"));
-            ui.label(RichText::new(sc_ui::spaced(&name)).size(12.0).color(MUTED));
+            ui.label(
+                RichText::new(sc_ui::spaced(&name))
+                    .size(12.0)
+                    .color(col::muted()),
+            );
             ui.label(
                 RichText::new(format!("{}TLM LINK", icon::CARET_RIGHT))
                     .size(12.0)
-                    .color(if self.live.connected { GLOW } else { MUTED })
+                    .color(if self.live.connected {
+                        col::glow()
+                    } else {
+                        col::muted()
+                    })
                     .strong(),
             );
             if let Some(v) = vehicle {
                 ui.label(
                     RichText::new(format!("{}{}", icon::CARET_RIGHT, v.name.to_uppercase()))
                         .size(12.0)
-                        .color(TEXT)
+                        .color(col::text())
                         .strong(),
                 );
             }
@@ -1060,7 +1101,7 @@ impl CoPilot {
                         c.version.unwrap_or_default(),
                         caps
                     );
-                    ui.label(RichText::new(text).size(11.0).color(MUTED));
+                    ui.label(RichText::new(text).size(11.0).color(col::muted()));
                 }
                 if let Some((text, color, at)) = &self.toast
                     && at.elapsed() < Duration::from_secs(4)
@@ -1076,6 +1117,13 @@ impl eframe::App for CoPilot {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.poll_access(ctx);
+        #[cfg(debug_assertions)]
+        if let Some(mut p) = self.preview.take() {
+            p.step(self, ctx);
+            self.preview = Some(p);
+        }
+        let seat = crate::skin::seat(&self.live);
+        self.skin.update(ctx, &self.settings.skin, seat);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)
         // at the screen's rate, about 60 per second; nothing is drawn while minimized.
         ctx.request_repaint_after(Duration::from_millis(16));
@@ -1098,7 +1146,7 @@ impl eframe::App for CoPilot {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         let bar = egui::Frame::new()
-            .fill(BG_DEEP)
+            .fill(col::deep())
             .inner_margin(egui::Margin::symmetric(10, 8));
         egui::Panel::top("top")
             .frame(bar)
@@ -1110,13 +1158,13 @@ impl eframe::App for CoPilot {
         let mut ops = Vec::new();
         if self.editing {
             let tray = egui::Frame::new()
-                .fill(sc_ui::BG)
+                .fill(sc_ui::col::bg())
                 .inner_margin(egui::Margin::symmetric(10, 6));
             egui::Panel::bottom("tray")
                 .frame(tray)
                 .show(root, |ui| self.tray(ui, &mut ops));
         }
-        let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(10);
+        let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
         let offline = !self.live.connected && self.live.values.is_empty();
         egui::CentralPanel::default().frame(page).show(root, |ui| {
             if offline {
