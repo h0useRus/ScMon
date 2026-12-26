@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, FontId, RichText, Sense, Stroke, StrokeKind, vec2};
+use egui::{Align2, Color32, FontId, RichText, Sense, Stroke, StrokeKind, pos2, vec2};
 use gob_i18n::I18n;
 use sc_ui::{Skinned as _, col, icon};
 use scmon_client::{Client, Live};
@@ -198,6 +198,18 @@ pub struct CoPilot {
     /// Records the MFD panel for the promo picture (tools/promo).
     #[cfg(debug_assertions)]
     film: Option<crate::film::Film>,
+}
+
+/// The height of every control in the top bar.
+const BAR_H: f32 = 36.0;
+
+/// A framed box of the top bar, `width` wide, for its caller to draw in.
+fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::hover());
+    let p = ui.painter();
+    p.skin_fill(rect, 3.0, col::panel());
+    p.skin_frame(rect, 3.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+    rect
 }
 
 impl CoPilot {
@@ -490,7 +502,10 @@ impl CoPilot {
     // ---------------------------------------------------------------- top bar
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        // Exactly as high as its controls, which all are BAR_H: one straight row.
+        let size = vec2(ui.available_width(), BAR_H);
+        let row = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(size, row, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             self.screen_tabs(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -530,13 +545,14 @@ impl CoPilot {
                         .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 }
                 let (h, m, _) = crate::platform::local_time();
-                self.boxed(ui, |ui| {
-                    ui.label(
-                        RichText::new(format!("{h:02}:{m:02}"))
-                            .font(FontId::proportional(18.0))
-                            .color(col::text()),
-                    );
-                });
+                let g = ui.painter().layout_no_wrap(
+                    format!("{h:02}:{m:02}"),
+                    FontId::proportional(18.0),
+                    col::text(),
+                );
+                let rect = bar_box(ui, g.size().x + 24.0);
+                ui.painter()
+                    .galley(rect.center() - g.size() / 2.0, g, col::text());
                 self.link_pill(ui);
                 self.channel_switch(ui);
             });
@@ -670,7 +686,7 @@ impl CoPilot {
         let galley =
             ui.painter()
                 .layout_no_wrap(text.clone(), FontId::proportional(12.5), col::text());
-        let size = vec2(galley.size().x + 28.0, 36.0);
+        let size = vec2(galley.size().x + 28.0, BAR_H);
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let p = ui.painter();
         let fill = if selected {
@@ -687,12 +703,13 @@ impl CoPilot {
             Stroke::new(1.0, col::line())
         };
         p.skin_frame(rect, 3.0, stroke, StrokeKind::Inside);
+        // The selected one's glow stays inside: outside it looked taller than the rest.
         if selected {
             p.skin_frame(
-                rect.expand(2.0),
-                4.0,
-                Stroke::new(3.0, col::glow().gamma_multiply(0.15)),
-                StrokeKind::Outside,
+                rect.shrink(1.5),
+                2.0,
+                Stroke::new(2.0, col::glow().gamma_multiply(0.15)),
+                StrokeKind::Inside,
             );
         }
         p.text(
@@ -706,7 +723,7 @@ impl CoPilot {
     }
 
     fn square(&self, ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
-        let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(BAR_H, BAR_H), Sense::click());
         let p = ui.painter();
         p.skin_fill(rect, 3.0, col::panel());
         p.skin_frame(
@@ -732,10 +749,6 @@ impl CoPilot {
         resp.on_hover_text(tip)
     }
 
-    fn boxed(&self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        sc_ui::boxed(ui, 3, egui::Margin::symmetric(12, 6), add);
-    }
-
     fn link_pill(&self, ui: &mut egui::Ui) {
         let status = self.live.data::<SystemStatus>("system/status");
         let (color, key) = match (&status, self.live.connected) {
@@ -749,61 +762,64 @@ impl CoPilot {
             (None, true) => (col::gray(), "link-gray"),
         };
         let tip = status.and_then(|s| s.reason).unwrap_or_default();
-        self.boxed(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 4.5, color);
-                ui.painter()
-                    .circle_filled(r.center(), 8.0, color.gamma_multiply(0.2));
-                ui.label(
-                    RichText::new(self.tr(key).to_uppercase())
-                        .size(12.0)
-                        .color(col::text()),
-                );
-            });
-        });
+        let g = ui.painter().layout_no_wrap(
+            self.tr(key).to_uppercase(),
+            FontId::proportional(12.0),
+            col::text(),
+        );
+        let rect = bar_box(ui, g.size().x + 40.0);
+        let p = ui.painter();
+        let at = pos2(rect.left() + 12.0, rect.center().y - g.size().y / 2.0);
+        p.galley(at, g, col::text());
+        let dot = pos2(rect.right() - 17.0, rect.center().y);
+        p.circle_filled(dot, 4.5, color);
+        p.circle_filled(dot, 8.0, color.gamma_multiply(0.2));
         let _ = tip;
     }
 
     fn channel_switch(&mut self, ui: &mut egui::Ui) {
         let client = self.live.data::<ClientInfo>("system/client");
         let running = client.as_ref().and_then(|c| c.channel.clone());
-        sc_ui::boxed(ui, 3, egui::Margin::symmetric(2, 2), |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                // Right to left: AUTO, PTU, LIVE.
-                for (label, choice) in [("AUTO", "auto"), ("PTU", "ptu"), ("LIVE", "live")] {
-                    let active = match running.as_deref() {
-                        Some(ch) if choice != "auto" => ch.eq_ignore_ascii_case(label),
-                        None => choice == "auto",
-                        _ => false,
-                    };
-                    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 30.0), Sense::click());
-                    let p = ui.painter();
-                    if active {
-                        p.skin_fill(rect, 2.0, col::selected());
-                        p.line_segment(
-                            [rect.left_bottom(), rect.right_bottom()],
-                            Stroke::new(2.0, col::accent()),
-                        );
-                    }
-                    p.text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        label,
-                        FontId::proportional(12.0),
-                        if active { col::text() } else { col::muted() },
-                    );
-                    if resp.on_hover_text(self.i18n.tr("channel-tip")).clicked() {
-                        let body = serde_json::json!({ "game": { "channel": choice } });
-                        let client = self.client.clone();
-                        std::thread::spawn(move || {
-                            let _ = client.put_config(&body);
-                        });
-                    }
-                }
-            });
-        });
+        const SEGMENT: f32 = 48.0;
+        let bar = bar_box(ui, 3.0 * SEGMENT + 4.0).shrink(2.0);
+        for (i, (label, choice)) in [("LIVE", "live"), ("PTU", "ptu"), ("AUTO", "auto")]
+            .into_iter()
+            .enumerate()
+        {
+            let active = match running.as_deref() {
+                Some(ch) if choice != "auto" => ch.eq_ignore_ascii_case(label),
+                None => choice == "auto",
+                _ => false,
+            };
+            let rect = egui::Rect::from_min_size(
+                bar.min + vec2(i as f32 * SEGMENT, 0.0),
+                vec2(SEGMENT, bar.height()),
+            );
+            let resp = ui.interact(rect, egui::Id::unique(("channel", choice)), Sense::click());
+            let p = ui.painter();
+            if active {
+                p.skin_fill(rect, 2.0, col::selected());
+                let y = rect.bottom() - 1.0;
+                p.line_segment(
+                    [pos2(rect.left() + 8.0, y), pos2(rect.right() - 8.0, y)],
+                    Stroke::new(2.0, col::accent()),
+                );
+            }
+            p.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(12.0),
+                if active { col::text() } else { col::muted() },
+            );
+            if resp.on_hover_text(self.i18n.tr("channel-tip")).clicked() {
+                let body = serde_json::json!({ "game": { "channel": choice } });
+                let client = self.client.clone();
+                std::thread::spawn(move || {
+                    let _ = client.put_config(&body);
+                });
+            }
+        }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
