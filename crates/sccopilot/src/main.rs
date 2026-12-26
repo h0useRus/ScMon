@@ -7,6 +7,8 @@ mod actions;
 mod app;
 mod bio;
 mod character;
+#[cfg(debug_assertions)]
+mod film;
 mod flight;
 mod gpws;
 mod interaction;

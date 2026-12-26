@@ -6,6 +6,10 @@ pub fn claim_instance() -> bool {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::core::HSTRING;
+    // Several record the promo picture at once (tools/promo).
+    if cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_FILM").is_some() {
+        return true;
+    }
     let name = HSTRING::from(if cfg!(debug_assertions) {
         "Local\\ScCoPilot.debug.instance"
     } else {

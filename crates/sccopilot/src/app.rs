@@ -195,6 +195,9 @@ pub struct CoPilot {
     /// Renders every skin to files (`SCCOPILOT_PREVIEW=folder`).
     #[cfg(debug_assertions)]
     preview: Option<crate::preview::Preview>,
+    /// Records the MFD panel for the promo picture (tools/promo).
+    #[cfg(debug_assertions)]
+    film: Option<crate::film::Film>,
 }
 
 impl CoPilot {
@@ -261,6 +264,8 @@ impl CoPilot {
             skin: Default::default(),
             #[cfg(debug_assertions)]
             preview: crate::preview::Preview::from_env(),
+            #[cfg(debug_assertions)]
+            film: crate::film::Film::from_env(),
         }
     }
 
@@ -1121,6 +1126,11 @@ impl eframe::App for CoPilot {
         if let Some(mut p) = self.preview.take() {
             p.step(self, ctx);
             self.preview = Some(p);
+        }
+        #[cfg(debug_assertions)]
+        if let Some(mut f) = self.film.take() {
+            f.step(self, ctx);
+            self.film = Some(f);
         }
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);

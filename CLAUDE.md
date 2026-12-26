@@ -64,6 +64,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   skin.rs picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
   or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
   preview.rs (debug builds) with `SCCOPILOT_PREVIEW=folder` saves a picture of the MFDs in every skin and closes.
+  film.rs (debug builds) records the MFD panel in every skin for `tools\promo\make.ps1`, which draws the animated promo
+  picture of the website (`-Site`) and Reddit again after a skin changed; its ships are in tools/promo/ships.txt.
   actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
   the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
@@ -73,7 +75,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
   (shard, FPS, ping, server FPS).
   shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (assets/ships, embedded by build.rs)
-  in rings, outside in: shield faces, armour (empty until the game sends it), hull.
+  in rings, outside in: shield faces, armour (empty until the game sends it), hull. Without an image
+  the message NO DATA.
   weaponsview.rs the WEAPONS page: preset, master mode and weapons power switches, the weapons table (ready / not
   ready / off, in the preset), decoy and noise counts, the 8 weapon settings as switches (explicit on/off catalog
   actions; the fallback convergence has none and is only shown).
