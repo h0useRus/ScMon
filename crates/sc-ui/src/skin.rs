@@ -205,12 +205,12 @@ pub const SKINS: &[Skin] = &[
             [0x060d10, 0x052426, 0x35b89a, 0x74f7dc, 0xe4fff8],
         )
     },
-    // Sepia screens in a near black housing, cream lines and amber behind them (hues taken
-    // from a cockpit). Caution is a pure yellow, as on the ship's HUD.
+    // Amber screens in a near black housing, orange lines and cream text (hues taken from a
+    // cockpit). Caution is a pure yellow, as on the ship's HUD.
     Skin {
-        warn: rgb(0xffd500),
+        warn: rgb(0xffe81a),
         bad: rgb(0xff4b2e),
-        sky: rgb(0xc8995c),
+        sky: rgb(0xe2913f),
         edge: 1.3,
         corners: Corners::Square,
         title: TitleMark::Brackets,
@@ -218,7 +218,7 @@ pub const SKINS: &[Skin] = &[
         ..cockpit(
             "drake",
             "Drake Interplanetary",
-            [0x0c0a07, 0x2a2013, 0xd69c52, 0xffe3b8, 0xfff6e6],
+            [0x0e0904, 0x35220a, 0xee8f33, 0xffb65c, 0xffeed0],
         )
     },
     // White with a touch of ice, thin lines, round corners.
