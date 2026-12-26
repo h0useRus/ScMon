@@ -538,6 +538,9 @@ mod tests {
 /// A number that counts up or down to its new value instead of jumping (the wallet).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Count {
+    /// The balance before the change: what the shown change is counted from.
+    base: i64,
+    /// The value on screen when this count started.
     from: i64,
     to: i64,
     start: f64,
@@ -588,19 +591,30 @@ impl Count {
         };
         Counted {
             value,
-            delta: if delta_alpha > 0.0 { diff } else { 0 },
+            delta: if delta_alpha > 0.0 {
+                self.to - self.base
+            } else {
+                0
+            },
             progress: t as f32,
             delta_alpha,
         }
     }
 
-    /// The count after the target became `target` at `now`: a new count from what is shown.
+    /// The count after the target became `target` at `now`: a new count from what is shown. A
+    /// change that comes while the last one still counts adds to it (`+12,500`, then `+12,525`).
     fn retarget(self, target: i64, now: f64) -> Count {
         if self.to == target {
             return self;
         }
+        let shown = self.at(now);
         Count {
-            from: self.at(now).value,
+            base: if shown.progress < 1.0 {
+                self.base
+            } else {
+                self.to
+            },
+            from: shown.value,
             to: target,
             start: now,
         }
@@ -622,6 +636,7 @@ pub fn counting(ctx: &egui::Context, id: egui::Id, target: i64) -> Counted {
             .is_some_and(|s| now - s <= COUNT_UNSEEN);
         let c = d.get_temp::<Count>(id).filter(|_| seen).map_or(
             Count {
+                base: target,
                 from: target,
                 to: target,
                 start: f64::NEG_INFINITY,
@@ -646,6 +661,7 @@ mod counting_tests {
     #[test]
     fn counts_to_the_new_value() {
         let c = Count {
+            base: 1_000,
             from: 1_000,
             to: 2_000,
             start: 10.0,
@@ -666,6 +682,7 @@ mod counting_tests {
     #[test]
     fn counts_down_and_retargets_from_what_is_shown() {
         let c = Count {
+            base: 5_000,
             from: 5_000,
             to: 1_000,
             start: 0.0,
@@ -681,8 +698,31 @@ mod counting_tests {
     }
 
     #[test]
+    fn a_change_during_the_count_adds_to_the_shown_one() {
+        let c = Count {
+            base: 1_000_000,
+            from: 1_000_000,
+            to: 1_012_500,
+            start: 0.0,
+        };
+        let half = count_time(12_500) / 2.0;
+        // A small income, then a small fee: the sum of the real changes, whatever is on screen.
+        let more = c.retarget(1_012_525, half);
+        assert_eq!(more.at(half).delta, 12_525);
+        assert_eq!(more.at(half).value, c.at(half).value);
+        assert_eq!(
+            more.retarget(1_012_400, half + 0.1).at(half + 0.1).delta,
+            12_400
+        );
+        // Once the count is over, the next change stands alone.
+        let later = count_time(12_500) + 0.1;
+        assert_eq!(c.retarget(1_012_475, later).at(later).delta, -25);
+    }
+
+    #[test]
     fn the_first_value_does_not_count() {
         let c = Count {
+            base: 7,
             from: 7,
             to: 7,
             start: f64::NEG_INFINITY,
