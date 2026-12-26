@@ -424,13 +424,38 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
                 sc_ui::col::mode(),
             );
         }
-        None => crate::widgets::outline(
-            &p,
-            c,
-            vec2(room, room) * 0.45,
-            crate::widgets::TOP_VIEW,
-            col::glow(),
-        ),
+        None => no_image(&p, c, hull_r - w, d.name.trim().is_empty(), fs),
+    }
+}
+
+/// The message in the rings without an image of the ship, `r` the free radius: its second line
+/// only while there is no ship at all, and where it can be read.
+fn no_image(p: &Painter, c: Pos2, r: f32, waiting: bool, fs: f32) {
+    // The second line is about 11 times as wide as `fs`: kept inside the hull ring.
+    let fs = fs.min(r / 7.5);
+    let sub = waiting && fs >= 7.0;
+    let lines: &[(f32, &str, f32, Color32)] = if sub {
+        &[
+            (-0.8, "NO DATA", 2.0, col::text()),
+            (1.0, "WAITING FOR THE SHIP", 0.9, col::muted()),
+        ]
+    } else {
+        &[(-0.1, "NO DATA", 2.0, col::text())]
+    };
+    for &(y, text, k, color) in lines {
+        p.text(
+            c + vec2(0.0, fs * y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(fs * k),
+            color,
+        );
+    }
+    for y in [-2.6, 2.4] {
+        p.line_segment(
+            [c + vec2(-r * 0.5, fs * y), c + vec2(r * 0.5, fs * y)],
+            Stroke::new(1.0, col::line_strong()),
+        );
     }
 }
 

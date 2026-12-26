@@ -272,53 +272,6 @@ fn body_textures(ctx: &egui::Context) -> BodyTextures {
     t
 }
 
-// ------------------------------------------------------------------ ship
-
-/// Our own generic fighter, top view, in a unit box (-1..1), nose up.
-pub(crate) const TOP_VIEW: &[(f32, f32)] = &[
-    (0.0, -1.0),
-    (0.07, -0.72),
-    (0.1, -0.35),
-    (0.16, -0.18),
-    (0.62, 0.12),
-    (0.7, 0.26),
-    (0.28, 0.24),
-    (0.3, 0.62),
-    (0.4, 0.78),
-    (0.4, 0.9),
-    (0.14, 0.86),
-    (0.1, 0.96),
-    (-0.1, 0.96),
-    (-0.14, 0.86),
-    (-0.4, 0.9),
-    (-0.4, 0.78),
-    (-0.3, 0.62),
-    (-0.28, 0.24),
-    (-0.7, 0.26),
-    (-0.62, 0.12),
-    (-0.16, -0.18),
-    (-0.1, -0.35),
-    (-0.07, -0.72),
-];
-
-pub(crate) fn outline(
-    painter: &egui::Painter,
-    center: Pos2,
-    scale: Vec2,
-    pts: &[(f32, f32)],
-    color: Color32,
-) {
-    let mapped: Vec<Pos2> = pts
-        .iter()
-        .map(|(x, y)| center + vec2(x * scale.x, y * scale.y))
-        .collect();
-    painter.add(Shape::closed_line(
-        mapped.clone(),
-        Stroke::new(5.0, color.gamma_multiply(0.12)),
-    ));
-    painter.add(Shape::closed_line(mapped, Stroke::new(1.6, color)));
-}
-
 /// Annunciator tile: framed caption, amber/red/green by state, flashing when asked.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Lamp {
