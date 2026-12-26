@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 LOGO = HERE / "../../site/img/made-by-the-community.png"
 HEADLINE = "The dashboard wears your ship's colors"
 # Tile size (half of FILM_CROP), frame rate, loop (LOOP_S in film.rs) and title card in seconds.
-W, H, FPS, P, CARD = 483, 363, 12, 9.0, 1.2
+W, H, FPS, P, CARD = 487, 366, 12, 9.0, 1.2
 N = int(P * FPS)
 C = []
 for line in (HERE / "ships.txt").read_text(encoding="utf-8").splitlines():

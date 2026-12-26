@@ -66,7 +66,7 @@ local = "full"
         $procs += Start-Process "$run\scmon-mock.exe" '--port 2953 --scenario area18 --from 88 --passphrase "test words"' -WorkingDirectory $run -WindowStyle Hidden -PassThru
         $procs += Start-Process "$run\ScMon.exe" "--minimized" -WorkingDirectory $run -WindowStyle Minimized -PassThru
         # Five at once, a fifth of the ships each. The crop is the MFD panel in a window of 1262x842.
-        $env:SCCOPILOT_FILM = $film; $env:FILM_CROP = "148,65,966,726"
+        $env:SCCOPILOT_FILM = $film; $env:FILM_CROP = "144,60,974,732"
         $n = 5; $each = [math]::Ceiling($ships.Count / $n); $cops = @()
         for ($i = 0; $i -lt $n; $i++) {
             $d = "$run\cop$i"; New-Item -ItemType Directory -Force $d | Out-Null
