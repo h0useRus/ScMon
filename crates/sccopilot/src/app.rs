@@ -171,6 +171,8 @@ pub struct CoPilot {
     pub cleared_at_ms: i64,
     /// The game's action catalog (5.x): what the buttons may send.
     pub game_actions: Option<Vec<GameAction>>,
+    /// The dangerous button tapped once, and when: the second tap sends it.
+    pub(crate) armed: Option<(&'static str, Instant)>,
     actions_asked: Option<Instant>,
     /// The catalog request in flight (it may take seconds: never on the UI thread).
     actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
@@ -188,6 +190,8 @@ pub struct CoPilot {
     own_off: bool,
     /// ScMon refused a command (401, or a scope missing).
     refused: bool,
+    /// The search for ScMon on the local network (phones and tablets).
+    pub finder: crate::connect::Finder,
     show_settings: bool,
     draft: Settings,
     fullscreen: bool,
@@ -201,10 +205,10 @@ pub struct CoPilot {
 }
 
 /// The height of every control in the top bar.
-const BAR_H: f32 = 36.0;
+pub(crate) const BAR_H: f32 = 36.0;
 
 /// A framed box of the top bar, `width` wide, for its caller to draw in.
-fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
+pub(crate) fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::hover());
     let p = ui.painter();
     p.skin_fill(rect, 3.0, col::panel());
@@ -212,10 +216,32 @@ fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
     rect
 }
 
+/// The id and name ScCoPilot asks ScMon for access with: a phone or tablet under its own, so
+/// the player tells the devices apart and one's request does not replace another's.
+fn program(device: Option<String>) -> (String, String) {
+    let Some(device) = device else {
+        return (COPILOT.into(), "ScCoPilot".into());
+    };
+    let id: String = device
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(40)
+        .collect();
+    (format!("{COPILOT}-{id}"), format!("ScCoPilot · {device}"))
+}
+
 impl CoPilot {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings) -> Self {
         sc_ui::install(&cc.egui_ctx);
-        cc.egui_ctx.set_zoom_factor(settings.zoom.clamp(0.6, 2.0));
+        if !crate::MOBILE {
+            cc.egui_ctx.set_zoom_factor(settings.zoom.clamp(0.6, 2.0));
+        }
         let mut i18n = I18n::new(crate::LANGUAGES, None);
         let lang = if settings.language.is_empty() {
             crate::platform::system_language().to_string()
@@ -261,6 +287,7 @@ impl CoPilot {
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
             game_actions: None,
+            armed: None,
             actions_asked: None,
             actions_rx: None,
             toast: None,
@@ -271,6 +298,7 @@ impl CoPilot {
             own_at: None,
             own_off: false,
             refused: false,
+            finder: Default::default(),
             show_settings: false,
             fullscreen: false,
             skin: Default::default(),
@@ -311,6 +339,18 @@ impl CoPilot {
         self.actions_rx = None;
     }
 
+    /// Saves the settings after another ScMon was chosen and connects to it.
+    pub fn settings_replaced(&mut self, ctx: &egui::Context) {
+        self.draft = self.settings.clone();
+        settings::save(&self.settings);
+        self.auth_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.auth = None;
+        self.auth_asked = false;
+        self.refused = false;
+        self.reconnect(ctx);
+    }
+
     /// Asks ScMon for an access token: ScMon shows the request in its window.
     fn ask_access(&mut self) {
         if self.auth.is_some() {
@@ -326,8 +366,14 @@ impl CoPilot {
         );
         std::thread::spawn(move || {
             // Everything the panels read and the buttons send, and the channel switch.
-            let scopes = copilot_scopes();
-            let r = scmon_client::authorize(&base, COPILOT, "ScCoPilot", &scopes, &cancel);
+            let mut scopes = copilot_scopes();
+            // The tablet's EJECT, SELF DESTRUCT and EMERGENCY EXIT: the player sees this right
+            // in ScMon's request. The desktop has no such buttons and does not ask for it.
+            if crate::MOBILE && !crate::platform::phone() {
+                scopes.push(EMERGENCY);
+            }
+            let (id, name) = program(crate::platform::device());
+            let r = scmon_client::authorize(&base, &id, &name, &scopes, &cancel);
             let _ = tx.send(r);
             ctx.request_repaint();
         });
@@ -513,8 +559,7 @@ impl CoPilot {
                     .square(ui, icon::GEAR_SIX, &self.tr("settings"))
                     .clicked()
                 {
-                    self.draft = self.settings.clone();
-                    self.show_settings = true;
+                    self.open_settings();
                 }
                 if self
                     .square(ui, icon::ARROW_SQUARE_OUT, &self.tr("screen-detach"))
@@ -554,7 +599,7 @@ impl CoPilot {
                 ui.painter()
                     .galley(rect.center() - g.size() / 2.0, g, col::text());
                 self.link_pill(ui);
-                self.channel_switch(ui);
+                self.channel_switch(ui, 148.0);
             });
         });
     }
@@ -568,12 +613,26 @@ impl CoPilot {
         screens.iter().position(|s| !s.detached)
     }
 
-    fn select_screen(&mut self, si: usize) {
+    pub(crate) fn select_screen(&mut self, si: usize) {
         if self.screen != si {
             self.screen = si;
             self.settings.page = self.settings.layout.screens[si].id.clone();
             settings::save(&self.settings);
         }
+    }
+
+    pub(crate) fn screen_glyph(&self, si: usize) -> &'static str {
+        match self.settings.layout.screens[si].id.as_str() {
+            "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
+            "telemetry" => icon::CHART_LINE,
+            "interaction" => icon::HAND_TAP,
+            _ => icon::SQUARES_FOUR,
+        }
+    }
+
+    pub(crate) fn open_settings(&mut self) {
+        self.draft = self.settings.clone();
+        self.show_settings = true;
     }
 
     /// One tab per screen. A click shows it (or brings its window forward); dropping a dragged
@@ -583,12 +642,7 @@ impl CoPilot {
         let shown = self.shown_screen();
         for si in 0..self.settings.layout.screens.len() {
             let s = &self.settings.layout.screens[si];
-            let glyph = match s.id.as_str() {
-                "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
-                "telemetry" => icon::CHART_LINE,
-                "interaction" => icon::HAND_TAP,
-                _ => icon::SQUARES_FOUR,
-            };
+            let glyph = self.screen_glyph(si);
             let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
             let mut caption = self.screen_name(si);
             if detached {
@@ -722,7 +776,7 @@ impl CoPilot {
         resp
     }
 
-    fn square(&self, ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
+    pub(crate) fn square(&self, ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(vec2(BAR_H, BAR_H), Sense::click());
         let p = ui.painter();
         p.skin_fill(rect, 3.0, col::panel());
@@ -749,9 +803,10 @@ impl CoPilot {
         resp.on_hover_text(tip)
     }
 
-    fn link_pill(&self, ui: &mut egui::Ui) {
+    /// The link's color and the i18n key of its name.
+    pub(crate) fn link_state(&self) -> (Color32, &'static str) {
         let status = self.live.data::<SystemStatus>("system/status");
-        let (color, key) = match (&status, self.live.connected) {
+        match (&status, self.live.connected) {
             (_, false) => (col::bad(), "link-no-scmon"),
             (Some(s), true) => match s.status {
                 LinkStatus::Gray => (col::gray(), "link-gray"),
@@ -760,8 +815,11 @@ impl CoPilot {
                 LinkStatus::Red => (col::bad(), "link-red"),
             },
             (None, true) => (col::gray(), "link-gray"),
-        };
-        let tip = status.and_then(|s| s.reason).unwrap_or_default();
+        }
+    }
+
+    fn link_pill(&self, ui: &mut egui::Ui) {
+        let (color, key) = self.link_state();
         let g = ui.painter().layout_no_wrap(
             self.tr(key).to_uppercase(),
             FontId::proportional(12.0),
@@ -774,14 +832,14 @@ impl CoPilot {
         let dot = pos2(rect.right() - 17.0, rect.center().y);
         p.circle_filled(dot, 4.5, color);
         p.circle_filled(dot, 8.0, color.gamma_multiply(0.2));
-        let _ = tip;
     }
 
-    fn channel_switch(&mut self, ui: &mut egui::Ui) {
+    /// LIVE, PTU or AUTO, `width` wide.
+    pub(crate) fn channel_switch(&mut self, ui: &mut egui::Ui, width: f32) {
         let client = self.live.data::<ClientInfo>("system/client");
         let running = client.as_ref().and_then(|c| c.channel.clone());
-        const SEGMENT: f32 = 48.0;
-        let bar = bar_box(ui, 3.0 * SEGMENT + 4.0).shrink(2.0);
+        let bar = bar_box(ui, width).shrink(2.0);
+        let segment = bar.width() / 3.0;
         for (i, (label, choice)) in [("LIVE", "live"), ("PTU", "ptu"), ("AUTO", "auto")]
             .into_iter()
             .enumerate()
@@ -792,8 +850,8 @@ impl CoPilot {
                 _ => false,
             };
             let rect = egui::Rect::from_min_size(
-                bar.min + vec2(i as f32 * SEGMENT, 0.0),
-                vec2(SEGMENT, bar.height()),
+                bar.min + vec2(i as f32 * segment, 0.0),
+                vec2(segment, bar.height()),
             );
             let resp = ui.interact(rect, egui::Id::unique(("channel", choice)), Sense::click());
             let p = ui.painter();
@@ -838,24 +896,36 @@ impl CoPilot {
                     .num_columns(2)
                     .spacing([12.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label(self.i18n.tr("set-url"));
-                        ui.add(sc_ui::text_field(&mut self.draft.url).desired_width(260.0));
-                        ui.end_row();
-                        ui.label(self.i18n.tr("set-token"));
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                sc_ui::text_field(&mut self.draft.token)
-                                    .desired_width(230.0)
-                                    .password(true),
-                            );
-                            let tip = self.i18n.tr("access-ask");
-                            if sc_ui::icon_button(ui, self.auth.is_none(), icon::KEY, &tip)
-                                .clicked()
-                            {
-                                self.ask_access();
+                        // A phone chooses from the network (connect.rs) and asks by itself.
+                        if crate::MOBILE {
+                            ui.label(self.i18n.tr("set-url"));
+                            let text =
+                                format!("{}  {}", icon::DESKTOP, self.i18n.tr("connect-other"));
+                            if ui.button(text).clicked() {
+                                self.finder.open = true;
+                                self.show_settings = false;
                             }
-                        });
-                        ui.end_row();
+                            ui.end_row();
+                        } else {
+                            ui.label(self.i18n.tr("set-url"));
+                            ui.add(sc_ui::text_field(&mut self.draft.url).desired_width(260.0));
+                            ui.end_row();
+                            ui.label(self.i18n.tr("set-token"));
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    sc_ui::text_field(&mut self.draft.token)
+                                        .desired_width(230.0)
+                                        .password(true),
+                                );
+                                let tip = self.i18n.tr("access-ask");
+                                if sc_ui::icon_button(ui, self.auth.is_none(), icon::KEY, &tip)
+                                    .clicked()
+                                {
+                                    self.ask_access();
+                                }
+                            });
+                            ui.end_row();
+                        }
                         ui.label(self.i18n.tr("set-language"));
                         let mut options = vec![(String::new(), self.i18n.tr("language-system"))];
                         options.extend(self.i18n.languages());
@@ -902,11 +972,14 @@ impl CoPilot {
                         );
                         ui.end_row();
                     });
-                let label = self.i18n.tr("set-on-top");
-                ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
-                let label = self.i18n.tr("set-sound");
-                ui.add(sc_ui::switch(&mut self.draft.sound, label))
-                    .on_hover_text(self.i18n.tr("set-sound-hint"));
+                // Android: always the whole screen, and no voice yet.
+                if !crate::MOBILE {
+                    let label = self.i18n.tr("set-on-top");
+                    ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
+                    let label = self.i18n.tr("set-sound");
+                    ui.add(sc_ui::switch(&mut self.draft.sound, label))
+                        .on_hover_text(self.i18n.tr("set-sound-hint"));
+                }
                 let label = self.i18n.tr("set-terrain-warning");
                 ui.add(sc_ui::switch(&mut self.draft.terrain_warning, label))
                     .on_hover_text(self.i18n.tr("set-terrain-warning-hint"));
@@ -953,7 +1026,9 @@ impl CoPilot {
             self.gpws
                 .sound
                 .store(self.settings.sound, std::sync::atomic::Ordering::Relaxed);
-            ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
+            if !crate::MOBILE {
+                ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
                 if self.settings.always_on_top {
                     egui::WindowLevel::AlwaysOnTop
@@ -1006,6 +1081,10 @@ impl CoPilot {
     /// Shown while ScMon refuses ScCoPilot: waiting for the player's approval, or a button
     /// to ask again.
     fn no_access(&mut self, ui: &mut egui::Ui) {
+        let button = |ui: &mut egui::Ui, text: &str| match crate::MOBILE {
+            true => crate::connect::big(ui, text, 320.0),
+            false => ui.button(text),
+        };
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.28);
             ui.label(
@@ -1023,18 +1102,21 @@ impl CoPilot {
             if self.auth.is_some() {
                 ui.label(RichText::new(self.tr("access-waiting")).color(col::muted()));
                 ui.add_space(12.0);
-                if ui.button(self.tr("cancel")).clicked() {
+                if button(ui, &self.tr("cancel")).clicked() {
                     self.auth_cancel
                         .store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             } else {
                 ui.label(RichText::new(self.tr("access-explain")).color(col::muted()));
                 ui.add_space(12.0);
-                if ui
-                    .button(format!("{}  {}", icon::KEY, self.tr("access-ask")))
-                    .clicked()
-                {
+                if button(ui, &format!("{}  {}", icon::KEY, self.tr("access-ask"))).clicked() {
                     self.ask_access();
+                }
+            }
+            if crate::MOBILE {
+                ui.add_space(8.0);
+                if button(ui, &self.tr("connect-other")).clicked() {
+                    self.finder.open = true;
                 }
             }
         });
@@ -1042,8 +1124,12 @@ impl CoPilot {
 
     /// Shown while ScMon does not answer.
     fn no_scmon(&mut self, ui: &mut egui::Ui) {
-        if self.live.denied.is_some() {
+        if self.live.denied.is_some() && !self.finder.open {
             self.no_access(ui);
+            return;
+        }
+        if crate::MOBILE {
+            self.connect_page(ui);
             return;
         }
         ui.vertical_centered(|ui| {
@@ -1076,6 +1162,30 @@ impl CoPilot {
                 ui.label(RichText::new(self.tr("scmon-missing")).color(col::muted()));
             }
         });
+    }
+
+    /// The latest message over the top edge, for a phone or tablet: it has no bottom bar, and
+    /// the buttons are at the bottom.
+    fn toast_over(&self, ctx: &egui::Context) {
+        let Some((text, color, at)) = &self.toast else {
+            return;
+        };
+        if at.elapsed() >= Duration::from_secs(4) {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("toast"))
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 10.0))
+            .default_width(ctx.content_rect().width() * 0.7)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(col::deep())
+                    .stroke(Stroke::new(1.0, col::line()))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(text).size(15.0).color(*color));
+                    });
+            });
     }
 
     fn bottom_bar(&self, ui: &mut egui::Ui) {
@@ -1157,6 +1267,9 @@ impl eframe::App for CoPilot {
             self.fullscreen = !self.fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         }
+        if crate::MOBILE {
+            fit_screen(ctx, self.settings.zoom);
+        }
         if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
             let w = [r.min.x, r.min.y, r.width(), r.height()];
             if self.settings.window != Some(w)
@@ -1174,6 +1287,22 @@ impl eframe::App for CoPilot {
         let bar = egui::Frame::new()
             .fill(col::deep())
             .inner_margin(egui::Margin::symmetric(10, 8));
+        let offline = self.finder.open || (!self.live.connected && self.live.values.is_empty());
+        if crate::MOBILE {
+            // No bars: their controls are beside the panels (mobile.rs).
+            self.sample_history();
+            let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(4);
+            egui::CentralPanel::default().frame(page).show(root, |ui| {
+                if offline {
+                    self.no_scmon(ui);
+                } else {
+                    self.mobile_screen(ui);
+                }
+            });
+            self.toast_over(&ctx);
+            self.settings_window(&ctx);
+            return;
+        }
         egui::Panel::top("top")
             .frame(bar)
             .show(root, |ui| self.top_bar(ui));
@@ -1191,7 +1320,6 @@ impl eframe::App for CoPilot {
                 .show(root, |ui| self.tray(ui, &mut ops));
         }
         let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
-        let offline = !self.live.connected && self.live.values.is_empty();
         egui::CentralPanel::default().frame(page).show(root, |ui| {
             if offline {
                 self.no_scmon(ui);
@@ -1211,6 +1339,25 @@ impl eframe::App for CoPilot {
         }
         self.settings_window(&ctx);
     }
+}
+
+/// Zooms so that the dashboard fits the screen: about 1180 x 737 points on a tablet, 1080 x 580
+/// on a phone (its actions are not under the MFDs). The zoom setting goes on top.
+fn fit_screen(ctx: &egui::Context, zoom: f32) {
+    let size = ctx.content_rect().size() * ctx.zoom_factor();
+    let fit = fit_zoom(size, crate::platform::phone()) * zoom.clamp(0.6, 2.0);
+    if (fit - ctx.zoom_factor()).abs() > 0.005 {
+        ctx.set_zoom_factor(fit);
+    }
+}
+
+fn fit_zoom(size: egui::Vec2, phone: bool) -> f32 {
+    let (w, h) = if phone {
+        (1080.0, 580.0)
+    } else {
+        (1180.0, 737.0)
+    };
+    (size.x / w).min(size.y / h).clamp(0.45, 2.0)
 }
 
 /// A card that fills its cell.

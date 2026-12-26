@@ -158,19 +158,25 @@ impl CoPilot {
                         self.floating_place(ui, brect, id, ops);
                     } else {
                         // Under the block's own widgets: a right click on its free space.
-                        ui.interact(
+                        let menu = ui.interact(
                             brect,
                             Id::unique(("block-menu", id.as_str())),
                             Sense::click(),
-                        )
-                        .context_menu(|ui| {
-                            let text =
-                                format!("{}  {}", icon::ARROW_SQUARE_OUT, self.tr("block-detach"));
-                            if ui.button(text).clicked() {
-                                ops.push(Op::Float(id.clone(), true));
-                                ui.close();
-                            }
-                        });
+                        );
+                        // No own windows on a phone.
+                        if !crate::MOBILE {
+                            menu.context_menu(|ui| {
+                                let text = format!(
+                                    "{}  {}",
+                                    icon::ARROW_SQUARE_OUT,
+                                    self.tr("block-detach")
+                                );
+                                if ui.button(text).clicked() {
+                                    ops.push(Op::Float(id.clone(), true));
+                                    ui.close();
+                                }
+                            });
+                        }
                         self.block(id, &mut child, &mut todo);
                     }
                     if editing {

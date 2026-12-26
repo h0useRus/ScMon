@@ -265,7 +265,7 @@ pub async fn run(ctx: Ctx) {
     loop {
         let api = settings.borrow_and_update().api.clone();
         let ip = if api.allow_lan {
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            IpAddr::V4(crate::discovery::lan_bind())
         } else {
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         };

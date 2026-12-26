@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ScCoPilot for Android. No Java of ours: the system's NativeActivity loads libsccopilot.so
+     (crates/sccopilot, android.rs). build.ps1 fills in the version. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.h0userus.sccopilot">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <!-- allowBackup off: the access token stays on this device. -->
+    <application
+        android:label="ScCoPilot"
+        android:icon="@mipmap/icon"
+        android:allowBackup="false"
+        android:hasCode="false"
+        android:extractNativeLibs="false"
+        android:appCategory="game"
+        android:resizeableActivity="true">
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
+            android:theme="@style/Dashboard">
+            <meta-data android:name="android.app.lib_name" android:value="sccopilot" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

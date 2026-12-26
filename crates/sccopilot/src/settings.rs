@@ -1,7 +1,9 @@
 //! ScCoPilot's settings: `%APPDATA%\ScCoPilot\settings.toml` (Linux:
-//! `~/.config/ScCoPilot/settings.toml`), or next to the exe.
+//! `~/.config/ScCoPilot/settings.toml`; Android: its private folder), or next to the exe.
 
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
+use std::path::Path;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +12,9 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// ScMon's address.
     pub url: String,
+    /// The computer that address belongs to, when it was found on the local network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// Bearer token, for a ScMon on another computer.
     pub token: String,
     /// UI language code; empty: the system's.
@@ -34,6 +39,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             url: scmon_client::DEFAULT_URL.into(),
+            host: None,
             token: String::new(),
             language: String::new(),
             always_on_top: false,
@@ -48,6 +54,21 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Whether a ScMon was chosen before (a phone starts with this computer's own address,
+    /// where there never is one).
+    pub fn connected_once(&self) -> bool {
+        self.url != scmon_client::DEFAULT_URL
+    }
+}
+
+/// Android: the app's private folder.
+#[cfg(target_os = "android")]
+fn dir() -> Option<PathBuf> {
+    crate::android::data_dir()
+}
+
+#[cfg(not(target_os = "android"))]
 fn dir() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe()
         .ok()
@@ -72,7 +93,7 @@ fn dir() -> Option<PathBuf> {
 pub fn sound_dirs() -> Vec<PathBuf> {
     let exe = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf));
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
     [dir(), exe]
         .into_iter()
         .flatten()

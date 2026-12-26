@@ -10,6 +10,7 @@ mod app;
 mod commands;
 mod derive;
 mod detect;
+mod discovery;
 mod error;
 mod forward;
 mod game;
@@ -129,6 +130,7 @@ fn start_core(hub: Arc<Hub>, link: Arc<GameLink>) {
                 tokio::spawn(game::run(hub.clone(), link.clone()));
                 tokio::spawn(status::run(hub.clone()));
                 tokio::spawn(forward::run(hub.clone()));
+                tokio::spawn(discovery::run(hub.clone()));
                 tokio::spawn(osc::run(hub.clone(), link.clone()));
                 api::run(api::Ctx { hub, link }).await;
             });

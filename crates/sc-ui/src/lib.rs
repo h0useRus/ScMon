@@ -4,6 +4,8 @@
 use egui::{Color32, CornerRadius, Stroke, StrokeKind};
 pub use gob_ui::*;
 
+// Its `thread_local!` is const; built for Android clippy does not see that.
+#[allow(clippy::missing_const_for_thread_local)]
 pub mod skin;
 pub use skin::{Skin, Skinned, col};
 

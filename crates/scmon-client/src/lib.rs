@@ -2,8 +2,10 @@
 //! that follows the multiplexed SSE stream and keeps the latest value of every resource, and
 //! the OAuth request for an access token ([`authorize`]).
 
+mod discover;
 mod oauth;
 
+pub use discover::{Found, discover};
 pub use oauth::{authorize, companion_token, is_local, token_expiry};
 
 use std::collections::{HashMap, VecDeque};

@@ -49,7 +49,7 @@ pub fn claim_instance() -> bool {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 pub fn claim_instance() -> bool {
     true
 }
@@ -62,7 +62,7 @@ pub fn local_time() -> (u16, u16, u16) {
     (t.wHour, t.wMinute, t.wSecond)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn local_time() -> (u16, u16, u16) {
     // SAFETY: localtime_r fills the struct it is given; time(NULL) takes no pointer.
     unsafe {
@@ -75,7 +75,7 @@ pub fn local_time() -> (u16, u16, u16) {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 pub fn local_time() -> (u16, u16, u16) {
     let s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -94,7 +94,34 @@ pub fn system_language() -> &'static str {
     if lang & 0x3ff == 0x19 { "ru" } else { "en" }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+pub fn system_language() -> &'static str {
+    match crate::android::language() {
+        Some(l) if l.eq_ignore_ascii_case("ru") => "ru",
+        _ => "en",
+    }
+}
+
+/// A phone: too small for the 4:3 panels, its screens fill the wide display instead.
+pub fn phone() -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android::phone();
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
+/// How this device calls itself when it asks ScMon for access; `None` on a computer.
+#[cfg(target_os = "android")]
+pub fn device() -> Option<String> {
+    Some(crate::android::device().unwrap_or_else(|| "Android".into()))
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn device() -> Option<String> {
+    None
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn system_language() -> &'static str {
     let lang = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()

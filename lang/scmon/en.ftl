@@ -69,6 +69,7 @@ api-title = Local API
 api-port = Port
 api-lan = Allow access from the local network
 api-lan-help = Tablets and phones can connect. Requests from other computers need an access token (Access page), or the fixed token below, which has every right.
+api-lan-address = Address for ScCoPilot on a phone or tablet:
 api-token = Fixed token (every right)
 api-generate = Generate a token
 api-rate = Stream rate limit

@@ -85,6 +85,17 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
   plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
   StarDeck icons may not be reused).
+  Android (phone and tablet; lib.rs holds the app, main.rs only starts it on the desktop): android.rs the activity
+  (NativeActivity, no Java), `crate::MOBILE`, `platform::phone()` (under 600 dp). mobile.rs the layouts without bars and
+  without the layout editor: MFDs at the sides, controls and lamps between them; the actions between them too (phone) or
+  in two rows under them (tablet; the red ones need a second tap, `Do::Arm`, and only the tablet asks ScMon for the
+  emergency scope). connect.rs finds ScMon on the local network or takes a typed address; the token goes only to the
+  ScMon that gave it.
+- LAN discovery: UDP on the API port (scmon-model discovery.rs the datagram, scmon discovery.rs answers only with
+  `api.allow_lan` on and only private addresses, scmon-client discover.rs asks). Debug builds with `SCMON_LAN_LOOPBACK`
+  stay on 127.0.0.1 (no firewall prompt in tests).
+- tools/android/build.ps1 builds and signs the APK (aapt2, no Gradle; `-Abi`, `-Version`, `-Dev`) into target/android;
+  the key from `ANDROID_KEYSTORE`, else a throwaway debug key (such an APK cannot be updated by one with another key).
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps. skin.rs the skins:
   the default and one per vehicle manufacturer (colors, corners, title mark, backdrop; our own approximations). ScCoPilot
   draws only with `col::*()` and `Skinned` (`skin_fill`, `skin_frame`), never with the constants, which are the default

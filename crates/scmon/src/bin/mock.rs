@@ -185,6 +185,8 @@ const ACTIONS: &[(&str, &str, bool)] = &[
     ("v_invoke_ping", "spaceship_radar", true),
     ("v_eject", "seat_general", false),
     ("v_emergency_exit", "seat_general", false),
+    ("v_self_destruct", "spaceship_general", false),
+    ("v_atc_loading_area_request", "spaceship_movement", false),
     ("toggle_flashlight", "player", false),
     ("mobiglas", "player", false),
     ("toggleEquipHelmet", "player", false),
