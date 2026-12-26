@@ -1241,8 +1241,16 @@ fn attitude(
     }
 }
 
-/// A readout box: its title small above the value.
-pub(crate) fn readout(p: &Painter, r: Rect, title: &str, value: String, color: Color32, fs: f32) {
+/// A readout box: its title small above the value, the unit small after it (as the wallet).
+pub(crate) fn readout(
+    p: &Painter,
+    r: Rect,
+    title: &str,
+    value: String,
+    unit: &str,
+    color: Color32,
+    fs: f32,
+) {
     p.rect_filled(r, 4.0, BG_DEEP);
     p.rect_stroke(r, 4.0, Stroke::new(1.0, LINE_STRONG), StrokeKind::Inside);
     p.text(
@@ -1252,21 +1260,30 @@ pub(crate) fn readout(p: &Painter, r: Rect, title: &str, value: String, color: C
         font(fs * 0.75),
         MUTED,
     );
-    p.text(
-        pos2(r.center().x, r.top() + r.height() * 0.68),
-        Align2::CENTER_CENTER,
-        value,
-        font(fs * 1.25),
-        color,
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        &value,
+        0.0,
+        egui::TextFormat::simple(font(fs * 1.25), color),
     );
+    if !unit.is_empty() && value != "—" {
+        job.append(
+            unit,
+            fs * 0.3,
+            egui::TextFormat::simple(font(fs * 0.85), MUTED),
+        );
+    }
+    let g = p.layout_job(job);
+    let at = pos2(r.center().x, r.top() + r.height() * 0.68) - g.size() / 2.0;
+    p.galley(at, g, color);
 }
 
-/// Speed in m/s, in km/s from 1 km/s.
-pub fn fmt_speed(s: f32) -> String {
+/// Speed and its unit: m/s, km/s from 1 km/s.
+pub fn speed_parts(s: f32) -> (String, &'static str) {
     if s >= 1000.0 {
-        format!("{:.2} km/s", s / 1000.0)
+        (format!("{:.2}", s / 1000.0), "km/s")
     } else {
-        format!("{s:.0} m/s")
+        (format!("{s:.0}"), "m/s")
     }
 }
 
@@ -1506,26 +1523,21 @@ fn navball(
     // The corners.
     let corner = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), vec2(bw, bh));
     let (left, right, top, bottom) = (r.left(), r.right() - bw, r.top(), r.bottom() - bh);
-    readout(
-        p,
-        corner(left, top),
-        "SPEED",
-        speed.map_or("—".into(), fmt_speed),
-        TEXT,
-        fs,
-    );
+    let (spd, spd_unit) = speed.map_or(("—".into(), ""), speed_parts);
+    readout(p, corner(left, top), "SPEED", spd, spd_unit, TEXT, fs);
     let g = d.flight.and_then(|f| f.g_load).filter(|g| g.is_finite());
     readout(
         p,
         corner(right, top),
         "G LOAD",
-        g.map_or("—".into(), |g| format!("{g:.1} g")),
+        g.map_or("—".into(), |g| format!("{g:.1}")),
+        "g",
         TEXT,
         fs,
     );
     let (boost, bc) = match d.boost {
         Some(b) => (
-            format!("{:.0} %", b.reserves_ratio * 100.0),
+            format!("{:.0}", b.reserves_ratio * 100.0),
             if b.critical {
                 BAD
             } else if b.engaged {
@@ -1536,15 +1548,15 @@ fn navball(
         ),
         None => ("—".into(), MUTED),
     };
-    readout(p, corner(left, bottom), "BOOST", boost, bc, fs);
+    readout(p, corner(left, bottom), "BOOST", boost, "%", bc, fs);
     let (shld, sc) = match d.shields {
         Some(s) => (
-            format!("{:.0} %", s.level_ratio * 100.0),
+            format!("{:.0}", s.level_ratio * 100.0),
             fuel_color(s.level_ratio * 0.5),
         ),
         None => ("—".into(), MUTED),
     };
-    readout(p, corner(right, bottom), "SHIELDS", shld, sc, fs);
+    readout(p, corner(right, bottom), "SHIELDS", shld, "%", sc, fs);
     // The speed limiter on: SPD boxed in cyan under the speed.
     if d.assists
         .and_then(|a| a.speed_limiter)

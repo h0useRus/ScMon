@@ -12,6 +12,10 @@ pub struct PlayerData<'a> {
     pub crime_stat: Option<u32>,
     /// The balance, already grouped (`10,916,625`).
     pub balance: Option<String>,
+    /// The balance's colour: tinted green or red while it counts to a new value.
+    pub balance_color: Color32,
+    /// The change being counted (`+12,500`), already faded, beside the balance.
+    pub balance_change: Option<(String, Color32)>,
     /// From the widest place (system) to the narrowest.
     pub places: &'a [&'a str],
     pub jurisdiction: Option<&'a str>,
@@ -233,14 +237,26 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     job.append(
         d.balance.as_deref().unwrap_or("—"),
         0.0,
-        egui::TextFormat::simple(FontId::proportional(fs * 2.7), GLOW),
+        egui::TextFormat::simple(FontId::proportional(fs * 2.7), d.balance_color),
     );
     job.append(
         "  aUEC",
         0.0,
         egui::TextFormat::simple(FontId::proportional(fs * 1.1), MUTED),
     );
-    y = centred(p, p.layout_job(job), x, y);
+    let g = p.layout_job(job);
+    let (right, top, h) = (x + g.size().x / 2.0, y, g.size().y);
+    y = centred(p, g, x, y);
+    // The change beside it while it counts, not moving the balance.
+    if let Some((text, color)) = &d.balance_change {
+        p.text(
+            pos2(right + fs * 0.8, top + h / 2.0),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::proportional(fs * 1.2),
+            *color,
+        );
+    }
 
     // The session along the bottom: four cells.
     let cell_h = fs * 3.4;

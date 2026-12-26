@@ -508,3 +508,167 @@ mod tests {
         assert_eq!(injury_color(Injury::Severe), Some(BAD));
     }
 }
+
+/// A number that counts up or down to its new value instead of jumping (the wallet).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Count {
+    from: i64,
+    to: i64,
+    start: f64,
+}
+
+/// What a counting number shows now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Counted {
+    /// The value to draw this frame.
+    pub value: i64,
+    /// The change being counted (0 when there is none to show).
+    pub delta: i64,
+    /// 0 when the count starts, 1 when it reached the new value.
+    pub progress: f32,
+    /// How visible the change is: 1 while counting and for a moment after, then fading to 0.
+    pub delta_alpha: f32,
+}
+
+/// How long the change stays after the count, and how long it fades.
+const DELTA_HOLD: f64 = 1.5;
+const DELTA_FADE: f64 = 0.5;
+
+/// Seconds to count a change: longer for bigger ones, from 0.6 s to 1.6 s.
+fn count_time(diff: i64) -> f64 {
+    let digits = (diff.unsigned_abs().max(1) as f64).log10();
+    (0.6 + digits * 0.15).min(1.6)
+}
+
+impl Count {
+    fn at(&self, now: f64) -> Counted {
+        let diff = self.to - self.from;
+        let dur = count_time(diff);
+        let t = ((now - self.start) / dur).clamp(0.0, 1.0);
+        // Ease out: fast at first, slowing into the new value.
+        let e = 1.0 - (1.0 - t).powi(3);
+        let value = if t >= 1.0 {
+            self.to
+        } else {
+            self.from + (diff as f64 * e).round() as i64
+        };
+        let after = now - self.start - dur;
+        let delta_alpha = if diff == 0 || after > DELTA_HOLD + DELTA_FADE {
+            0.0
+        } else if after > DELTA_HOLD {
+            (1.0 - (after - DELTA_HOLD) / DELTA_FADE) as f32
+        } else {
+            1.0
+        };
+        Counted {
+            value,
+            delta: if delta_alpha > 0.0 { diff } else { 0 },
+            progress: t as f32,
+            delta_alpha,
+        }
+    }
+
+    /// The count after the target became `target` at `now`: a new count from what is shown.
+    fn retarget(self, target: i64, now: f64) -> Count {
+        if self.to == target {
+            return self;
+        }
+        Count {
+            from: self.at(now).value,
+            to: target,
+            start: now,
+        }
+    }
+}
+
+/// Not drawn for longer than this (another page, no wallet): the value shows at once again, so
+/// a change made meanwhile is not counted as new.
+const COUNT_UNSEEN: f64 = 1.0;
+
+/// The value to show for `target` under `id`: the first value shows at once, a change counts
+/// to the new value (repainting until done).
+pub fn counting(ctx: &egui::Context, id: egui::Id, target: i64) -> Counted {
+    let now = ctx.input(|i| i.time);
+    let seen_id = id.with("seen");
+    let count = ctx.data_mut(|d| {
+        let seen = d
+            .get_temp::<f64>(seen_id)
+            .is_some_and(|s| now - s <= COUNT_UNSEEN);
+        let c = d.get_temp::<Count>(id).filter(|_| seen).map_or(
+            Count {
+                from: target,
+                to: target,
+                start: f64::NEG_INFINITY,
+            },
+            |c| c.retarget(target, now),
+        );
+        d.insert_temp(id, c);
+        d.insert_temp(seen_id, now);
+        c
+    });
+    let shown = count.at(now);
+    if shown.delta_alpha > 0.0 {
+        ctx.request_repaint();
+    }
+    shown
+}
+
+#[cfg(test)]
+mod counting_tests {
+    use super::*;
+
+    #[test]
+    fn counts_to_the_new_value() {
+        let c = Count {
+            from: 1_000,
+            to: 2_000,
+            start: 10.0,
+        };
+        assert_eq!(c.at(10.0).value, 1_000);
+        let mid = c.at(10.0 + count_time(1_000) / 2.0);
+        assert!(mid.value > 1_500 && mid.value < 2_000, "{mid:?}");
+        assert_eq!(mid.delta, 1_000);
+        let done = c.at(10.0 + count_time(1_000));
+        assert_eq!(
+            (done.value, done.progress, done.delta_alpha),
+            (2_000, 1.0, 1.0)
+        );
+        let gone = c.at(10.0 + count_time(1_000) + DELTA_HOLD + DELTA_FADE + 0.1);
+        assert_eq!((gone.value, gone.delta, gone.delta_alpha), (2_000, 0, 0.0));
+    }
+
+    #[test]
+    fn counts_down_and_retargets_from_what_is_shown() {
+        let c = Count {
+            from: 5_000,
+            to: 1_000,
+            start: 0.0,
+        };
+        let half = count_time(-4_000) / 2.0;
+        let shown = c.at(half).value;
+        assert!(shown < 5_000 && shown > 1_000);
+        let again = c.retarget(9_000, half);
+        assert_eq!((again.from, again.to), (shown, 9_000));
+        assert_eq!(again.at(half).value, shown);
+        // The same target keeps the running count.
+        assert_eq!(c.retarget(1_000, half), c);
+    }
+
+    #[test]
+    fn the_first_value_does_not_count() {
+        let c = Count {
+            from: 7,
+            to: 7,
+            start: f64::NEG_INFINITY,
+        };
+        let now = c.at(3.0);
+        assert_eq!((now.value, now.delta, now.delta_alpha), (7, 0, 0.0));
+    }
+
+    #[test]
+    fn big_changes_take_longer_but_not_long() {
+        assert!(count_time(10) < count_time(1_000_000));
+        assert!(count_time(i64::MAX) <= 1.6);
+        assert!(count_time(0) >= 0.6);
+    }
+}

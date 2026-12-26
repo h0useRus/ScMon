@@ -144,10 +144,11 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
     let grav = v.map(|v| v.gravity_g);
     let pres = v.map(|v| v.pressure);
     let dash = || "—".to_string();
-    let items: [(&str, String, Color32); 3] = [
+    let items: [(&str, String, &str, Color32); 3] = [
         (
-            "EXT °C",
+            "EXT",
             ext.map_or_else(dash, |c| format!("{c:.0}")),
+            "°C",
             ext.map_or(MUTED, |c| {
                 if (-20.0..=45.0).contains(&c) {
                     TEXT
@@ -157,24 +158,26 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
             }),
         ),
         (
-            "GRAV G",
+            "GRAV",
             grav.map_or_else(dash, |g| format!("{g:.2}")),
+            "g",
             grav.map_or(MUTED, |_| TEXT),
         ),
         (
-            "PRESS hPa",
+            "PRESS",
             pres.map_or_else(dash, |p| format!("{p:.0}")),
+            "hPa",
             pres.map_or(MUTED, |_| TEXT),
         ),
     ];
     let n = items.len() as f32;
     let bw = (ro_r.width() - gap * (n - 1.0)) / n;
-    for (i, (title, value, color)) in items.into_iter().enumerate() {
+    for (i, (title, value, unit, color)) in items.into_iter().enumerate() {
         let b = Rect::from_min_size(
             pos2(ro_r.left() + (bw + gap) * i as f32, ro_r.top()),
             vec2(bw, ro_r.height()),
         );
-        readout(&p, b, title, value, color, fs * 0.9);
+        readout(&p, b, title, value, unit, color, fs * 0.9);
     }
 
     (resp, part)

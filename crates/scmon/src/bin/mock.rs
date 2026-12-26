@@ -425,7 +425,7 @@ impl Mock {
                 } else {
                     String::new()
                 },
-                uec_balance: 1_284_560 + (t as i64 / 10) * 25,
+                uec_balance: wallet(t),
                 // QT operator mode through the jump, like the game (the quantum UI follows it).
                 operator_mode: Some(if seated && (spooling || aligning || traveling) {
                     pb::ActorOperatorMode::QuantumNavigation as i32
@@ -1451,4 +1451,11 @@ async fn main() {
         .serve(([127, 0, 0, 1], port).into())
         .await
         .expect("serving");
+}
+
+/// The balance: a trickle every 10 s, a contract reward every 40 s and a purchase 20 s after
+/// each, so the wallet goes up and down in steps of every size.
+fn wallet(t: f32) -> i64 {
+    let s = t.max(0.0) as i64;
+    1_284_560 + s / 10 * 25 + s / 40 * 12_500 - (s + 20) / 40 * 3_240
 }

@@ -403,6 +403,10 @@ impl CoPilot {
     fn mfd_player(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
         let player = self.live.data::<Player>("player");
         let wallet = self.live.data::<Wallet>("wallet");
+        // The balance counts to a new value instead of jumping.
+        let counted = wallet.map(|w| {
+            crate::widgets::counting(ui.ctx(), egui::Id::unique("wallet-count"), w.balance_auec)
+        });
         let loc = self.live.data::<Location>("player/location");
         let contract = self.live.data::<Contract>("contracts/tracked");
         let session = self.live.data::<Session>("session");
@@ -415,7 +419,19 @@ impl CoPilot {
         let data = crate::playerview::PlayerData {
             name: player.as_ref().and_then(|p| p.name.as_deref()),
             crime_stat: player.as_ref().map(|p| p.crime_stat),
-            balance: wallet.map(|w| self.num(w.balance_auec)),
+            balance: counted.map(|c| self.num(c.value)),
+            balance_color: counted.map_or(sc_ui::GLOW, |c| {
+                let tint = if c.delta >= 0 { sc_ui::OK } else { sc_ui::BAD };
+                sc_ui::GLOW.lerp_to_gamma(tint, if c.progress < 1.0 { 0.6 } else { 0.0 })
+            }),
+            balance_change: counted.filter(|c| c.delta != 0).map(|c| {
+                let sign = if c.delta > 0 { "+" } else { "−" };
+                let color = if c.delta > 0 { sc_ui::OK } else { sc_ui::BAD };
+                (
+                    format!("{sign}{}", self.num(c.delta.abs())),
+                    color.gamma_multiply(c.delta_alpha),
+                )
+            }),
             places: &places,
             jurisdiction: loc
                 .as_ref()
