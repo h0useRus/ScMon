@@ -6,7 +6,7 @@ use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
     pos2, vec2,
 };
-use sc_ui::{ACCENT, BG_DEEP, GLOW, LINE, MUTED, PANEL, TEXT, icon};
+use sc_ui::{Skinned as _, col, icon};
 
 use crate::app::CoPilot;
 use crate::layout::{self, Op, Target};
@@ -112,7 +112,7 @@ impl CoPilot {
                 Align2::CENTER_CENTER,
                 icon::COLUMNS_PLUS_RIGHT,
                 FontId::proportional(20.0),
-                if hot { GLOW } else { MUTED },
+                if hot { col::glow() } else { col::muted() },
             );
             let resp = resp.on_hover_text(self.tr("layout-new-column"));
             if let Some(d) = resp.dnd_release_payload::<Dragged>() {
@@ -228,15 +228,22 @@ impl CoPilot {
         let resp = ui.interact(r, Id::unique(("edit-block", id)), Sense::click_and_drag());
         let p = ui.painter();
         let dragging_me = resp.dragged();
-        p.rect_filled(
+        p.skin_fill(
             r,
             4.0,
-            BG_DEEP.gamma_multiply(if dragging_me { 0.9 } else { 0.62 }),
+            col::deep().gamma_multiply(if dragging_me { 0.9 } else { 0.62 }),
         );
-        p.rect_stroke(
+        p.skin_frame(
             r,
             4.0,
-            Stroke::new(1.5, if resp.hovered() { GLOW } else { ACCENT }),
+            Stroke::new(
+                1.5,
+                if resp.hovered() {
+                    col::glow()
+                } else {
+                    col::accent()
+                },
+            ),
             StrokeKind::Inside,
         );
         p.text(
@@ -244,14 +251,14 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             icon::ARROWS_OUT_CARDINAL,
             FontId::proportional(22.0),
-            GLOW,
+            col::glow(),
         );
         p.text(
             r.center() + vec2(0.0, 14.0),
             Align2::CENTER_CENTER,
             self.block_name(id).to_uppercase(),
             FontId::proportional(12.5),
-            TEXT,
+            col::text(),
         );
         // Its own window (or back), top right.
         let floating = self.settings.layout.floating(id);
@@ -269,7 +276,11 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             glyph,
             FontId::proportional(16.0),
-            if br.hovered() { TEXT } else { GLOW },
+            if br.hovered() {
+                col::text()
+            } else {
+                col::glow()
+            },
         );
         if br.clicked() {
             ops.push(Op::Float(id.to_string(), !floating));
@@ -284,7 +295,11 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             icon::EYE_SLASH,
             FontId::proportional(16.0),
-            if hr.hovered() { TEXT } else { GLOW },
+            if hr.hovered() {
+                col::text()
+            } else {
+                col::glow()
+            },
         );
         if hr.clicked() {
             ops.push(Op::Move(id.to_string(), Target::Tray));
@@ -307,8 +322,8 @@ impl CoPilot {
             return;
         }
         let (target, zone) = drop_zone(r, pos, id);
-        p.rect_filled(zone, 3.0, GLOW.gamma_multiply(0.28));
-        p.rect_stroke(zone, 3.0, Stroke::new(2.0, GLOW), StrokeKind::Inside);
+        p.skin_fill(zone, 3.0, col::glow().gamma_multiply(0.28));
+        p.skin_frame(zone, 3.0, Stroke::new(2.0, col::glow()), StrokeKind::Inside);
         if let Some(d) = release {
             ops.push(Op::Move(d.0.clone(), target));
         }
@@ -320,11 +335,18 @@ impl CoPilot {
             .interact(r, Id::unique(("block-away", id)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         let p = ui.painter();
-        p.rect_filled(r, 4.0, Color32::from_black_alpha(40));
-        p.rect_stroke(
+        p.skin_fill(r, 4.0, Color32::from_black_alpha(40));
+        p.skin_frame(
             r,
             4.0,
-            Stroke::new(1.0, if resp.hovered() { ACCENT } else { LINE }),
+            Stroke::new(
+                1.0,
+                if resp.hovered() {
+                    col::accent()
+                } else {
+                    col::line()
+                },
+            ),
             StrokeKind::Inside,
         );
         let c = r.center();
@@ -333,21 +355,21 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             icon::ARROW_SQUARE_OUT,
             FontId::proportional(20.0),
-            MUTED,
+            col::muted(),
         );
         p.text(
             c,
             Align2::CENTER_CENTER,
             self.block_name(id).to_uppercase(),
             FontId::proportional(12.5),
-            TEXT,
+            col::text(),
         );
         p.text(
             c + vec2(0.0, 18.0),
             Align2::CENTER_CENTER,
             self.tr("block-floating"),
             FontId::proportional(11.5),
-            MUTED,
+            col::muted(),
         );
         if resp.clicked() {
             ui.ctx()
@@ -379,7 +401,7 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             self.tr("layout-drop-here"),
             FontId::proportional(12.0),
-            MUTED,
+            col::muted(),
         );
         if let Some(d) = resp.dnd_release_payload::<Dragged>() {
             ops.push(Op::Move(d.0.clone(), Target::Column(si, ci)));
@@ -394,7 +416,11 @@ impl CoPilot {
                 Align2::CENTER_CENTER,
                 icon::X,
                 FontId::proportional(15.0),
-                if resp.hovered() { TEXT } else { MUTED },
+                if resp.hovered() {
+                    col::text()
+                } else {
+                    col::muted()
+                },
             );
             if resp.clicked() {
                 ops.push(Op::RemoveColumn(si, ci));
@@ -404,110 +430,108 @@ impl CoPilot {
 
     /// The editor's tray: hidden blocks to drag back, and the editor's buttons.
     pub fn tray(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
-        let frame = egui::Frame::new()
-            .fill(PANEL)
-            .stroke(Stroke::new(1.0, LINE))
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(10, 8));
-        let resp = frame
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!("{}  {}", icon::LAYOUT, self.tr("layout-tray")))
-                            .color(MUTED)
-                            .size(12.0),
-                    );
-                    let hidden = self.settings.layout.hidden.clone();
-                    if hidden.is_empty() {
-                        ui.label(RichText::new(self.tr("layout-tray-empty")).color(MUTED));
-                    }
-                    let shown = self.shown_screen();
-                    for id in hidden {
-                        let text = format!("{}  {}", icon::DOTS_SIX_VERTICAL, self.block_name(&id));
-                        let chip = egui::Button::new(RichText::new(text).size(12.0).color(TEXT))
-                            .sense(Sense::click_and_drag());
-                        let r = ui.add(chip).on_hover_text(self.tr("layout-tray-chip"));
-                        if r.drag_started() || r.dragged() {
-                            r.dnd_set_drag_payload(Dragged(id.clone()));
-                        } else if r.clicked()
-                            && let Some(si) = shown
-                        {
-                            ops.push(Op::Move(id.clone(), Target::Screen(si)));
-                        }
-                    }
-                });
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(self.tr("layout-hint"))
-                            .color(MUTED)
-                            .size(11.0),
-                    )
-                    .wrap(),
+        let resp = sc_ui::boxed(ui, 4, egui::Margin::symmetric(10, 8), |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("{}  {}", icon::LAYOUT, self.tr("layout-tray")))
+                        .color(col::muted())
+                        .size(12.0),
                 );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(format!("{}  {}", icon::CHECK, self.tr("layout-done")))
-                            .clicked()
-                        {
-                            self.editing = false;
+                let hidden = self.settings.layout.hidden.clone();
+                if hidden.is_empty() {
+                    ui.label(RichText::new(self.tr("layout-tray-empty")).color(col::muted()));
+                }
+                let shown = self.shown_screen();
+                for id in hidden {
+                    let text = format!("{}  {}", icon::DOTS_SIX_VERTICAL, self.block_name(&id));
+                    let chip = egui::Button::new(RichText::new(text).size(12.0).color(col::text()))
+                        .sense(Sense::click_and_drag());
+                    let r = ui.add(chip).on_hover_text(self.tr("layout-tray-chip"));
+                    if r.drag_started() || r.dragged() {
+                        r.dnd_set_drag_payload(Dragged(id.clone()));
+                    } else if r.clicked()
+                        && let Some(si) = shown
+                    {
+                        ops.push(Op::Move(id.clone(), Target::Screen(si)));
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(self.tr("layout-hint"))
+                        .color(col::muted())
+                        .size(11.0),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button(format!("{}  {}", icon::CHECK, self.tr("layout-done")))
+                        .clicked()
+                    {
+                        self.editing = false;
+                    }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            icon::ARROW_COUNTER_CLOCKWISE,
+                            self.tr("layout-reset")
+                        ))
+                        .clicked()
+                    {
+                        self.settings.layout = layout::Layout::default();
+                        self.screen = 0;
+                        self.settings.page = self.settings.layout.screens[0].id.clone();
+                        settings::save(&self.settings);
+                    }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            icon::COLUMNS,
+                            self.tr("layout-add-column")
+                        ))
+                        .clicked()
+                    {
+                        // The screen in the main window, not a detached one.
+                        if let Some(si) = self.shown_screen() {
+                            ops.push(Op::AddColumn(si));
                         }
-                        if ui
-                            .button(format!(
-                                "{}  {}",
-                                icon::ARROW_COUNTER_CLOCKWISE,
-                                self.tr("layout-reset")
-                            ))
-                            .clicked()
-                        {
-                            self.settings.layout = layout::Layout::default();
-                            self.screen = 0;
-                            self.settings.page = self.settings.layout.screens[0].id.clone();
-                            settings::save(&self.settings);
-                        }
-                        if ui
-                            .button(format!(
-                                "{}  {}",
-                                icon::COLUMNS,
-                                self.tr("layout-add-column")
-                            ))
-                            .clicked()
-                        {
-                            // The screen in the main window, not a detached one.
-                            if let Some(si) = self.shown_screen() {
-                                ops.push(Op::AddColumn(si));
-                            }
-                        }
-                        // Also a drop target: a block dropped on it gets a new screen of its own.
-                        let r = ui
-                            .button(format!("{}  {}", icon::PLUS, self.tr("layout-add-screen")))
-                            .on_hover_text(self.tr("layout-add-screen-hint"));
-                        if r.dnd_hover_payload::<Dragged>().is_some() {
-                            ui.painter().rect_stroke(
-                                r.rect.expand(2.0),
-                                4.0,
-                                Stroke::new(2.0, GLOW),
-                                StrokeKind::Outside,
-                            );
-                        }
-                        if let Some(d) = r.dnd_release_payload::<Dragged>() {
-                            ops.push(Op::Move(d.0.clone(), Target::NewScreen));
-                        } else if r.clicked() {
-                            ops.push(Op::AddScreen(String::new()));
-                        }
-                    });
+                    }
+                    // Also a drop target: a block dropped on it gets a new screen of its own.
+                    let r = ui
+                        .button(format!("{}  {}", icon::PLUS, self.tr("layout-add-screen")))
+                        .on_hover_text(self.tr("layout-add-screen-hint"));
+                    if r.dnd_hover_payload::<Dragged>().is_some() {
+                        ui.painter().skin_frame(
+                            r.rect.expand(2.0),
+                            4.0,
+                            Stroke::new(2.0, col::glow()),
+                            StrokeKind::Outside,
+                        );
+                    }
+                    if let Some(d) = r.dnd_release_payload::<Dragged>() {
+                        ops.push(Op::Move(d.0.clone(), Target::NewScreen));
+                    } else if r.clicked() {
+                        ops.push(Op::AddScreen(String::new()));
+                    }
                 });
-            })
-            .response;
+            });
+        })
+        .response;
         // A drop area over the whole tray (hover only: the buttons under it still click).
         let resp = ui.interact(resp.rect, Id::unique("layout-tray-drop"), Sense::hover());
         let hot = resp.dnd_hover_payload::<Dragged>().is_some();
         if hot {
-            ui.painter()
-                .rect_stroke(resp.rect, 4.0, Stroke::new(2.0, GLOW), StrokeKind::Inside);
+            ui.painter().skin_frame(
+                resp.rect,
+                4.0,
+                Stroke::new(2.0, col::glow()),
+                StrokeKind::Inside,
+            );
         }
         if let Some(d) = resp.dnd_release_payload::<Dragged>() {
             ops.push(Op::Move(d.0.clone(), Target::Tray));
@@ -538,7 +562,7 @@ impl CoPilot {
             let saved = s.window;
             let pin_tip = self.tr("window-on-top");
             ctx.show_viewport_immediate(vid, b, |root, _| {
-                let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(10);
+                let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
                     drag_window(ui, on_top, ("drag-screen", si));
                     self.screen_ui(ui, si, &mut ops);
@@ -617,7 +641,9 @@ impl CoPilot {
             ctx.show_viewport_immediate(block_viewport(&f.id), b, |root, _| {
                 let bare = crate::actions::is_mfd(&f.id);
                 let margin = if bare { 0 } else { 6 };
-                let page = egui::Frame::new().fill(sc_ui::BG).inner_margin(margin);
+                let page = egui::Frame::new()
+                    .fill(sc_ui::col::bg())
+                    .inner_margin(margin);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
                     drag_window(ui, on_top, ("drag-block", f.id.as_str()));
                     let r = ui.available_rect_before_wrap();
@@ -753,7 +779,11 @@ fn pin(
                             egui::viewport::ResizeDirection::SouthEast,
                         ));
                 }
-                let c = if resp.hovered() { TEXT } else { MUTED };
+                let c = if resp.hovered() {
+                    col::text()
+                } else {
+                    col::muted()
+                };
                 for d in [4.0, 9.0, 14.0] {
                     ui.painter().line_segment(
                         [
@@ -790,7 +820,7 @@ fn icon_toggle(ui: &mut egui::Ui, glyph_on: &str, glyph_off: &str, on: bool, tip
     let resp = resp.on_hover_text(tip);
     let hot = resp.hovered();
     if on || hot {
-        ui.painter().rect_filled(r, 3.0, BG_DEEP);
+        ui.painter().skin_fill(r, 3.0, col::deep());
     }
     ui.painter().text(
         r.center(),
@@ -798,11 +828,11 @@ fn icon_toggle(ui: &mut egui::Ui, glyph_on: &str, glyph_off: &str, on: bool, tip
         if on { glyph_on } else { glyph_off },
         FontId::proportional(14.0),
         if on {
-            GLOW
+            col::glow()
         } else if hot {
-            TEXT
+            col::text()
         } else {
-            MUTED.gamma_multiply(0.6)
+            col::muted().gamma_multiply(0.6)
         },
     );
     resp.clicked()
@@ -835,7 +865,7 @@ fn drop_zone(r: Rect, pos: egui::Pos2, id: &str) -> (Target, Rect) {
 }
 
 fn splitter_look(ui: &egui::Ui, r: Rect, hot: bool) {
-    let c = if hot { GLOW } else { LINE };
+    let c = if hot { col::glow() } else { col::line() };
     let mid = r.center();
     if r.width() < r.height() {
         ui.painter().line_segment(
@@ -852,19 +882,22 @@ fn splitter_look(ui: &egui::Ui, r: Rect, hot: bool) {
 
 fn drop_look(ui: &egui::Ui, r: Rect, hot: bool) {
     let p = ui.painter();
-    p.rect_filled(
+    p.skin_fill(
         r,
         4.0,
         if hot {
-            GLOW.gamma_multiply(0.18)
+            col::glow().gamma_multiply(0.18)
         } else {
             Color32::from_black_alpha(40)
         },
     );
-    p.rect_stroke(
+    p.skin_frame(
         r,
         4.0,
-        Stroke::new(if hot { 2.0 } else { 1.0 }, if hot { GLOW } else { LINE }),
+        Stroke::new(
+            if hot { 2.0 } else { 1.0 },
+            if hot { col::glow() } else { col::line() },
+        ),
         StrokeKind::Inside,
     );
 }

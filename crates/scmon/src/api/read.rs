@@ -2,13 +2,14 @@
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{Extension, Query, State};
 use axum::routing::get;
 use scmon_model::*;
 use serde::Deserialize;
 use utoipa::OpenApi;
 
 use super::Ctx;
+use crate::access::Grant;
 use crate::error::Fail;
 use crate::resources::View;
 
@@ -147,17 +148,25 @@ pub struct ValuesQuery {
 /// Several single values at once, as a flat `{path: value}` map (`null` when unavailable):
 /// the simplest form for scripts (Lua, Stream Deck plugins).
 #[utoipa::path(get, path = "/values", tag = "Streams", params(ValuesQuery),
-    responses((status = 200, body = Object)))]
+    responses((status = 200, body = Object), (status = 403, body = ApiError)))]
 pub async fn values(
     State(c): State<Ctx>,
+    Extension(grant): Extension<Grant>,
     Query(q): Query<ValuesQuery>,
-) -> Json<serde_json::Map<String, serde_json::Value>> {
+) -> Result<Json<serde_json::Map<String, serde_json::Value>>, Fail> {
+    let paths: Vec<&str> = q
+        .paths
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    for p in &paths {
+        allowed_path(&grant, p)?;
+    }
     let view = View::new(&c.hub);
-    Json(
-        q.paths
-            .split(',')
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
+    Ok(Json(
+        paths
+            .into_iter()
             .map(|p| {
                 (
                     p.to_string(),
@@ -165,5 +174,18 @@ pub async fn values(
                 )
             })
             .collect(),
-    )
+    ))
+}
+
+/// Whether `grant` may read `path`: a resource or a field in one (`vehicle/shields/level_ratio`).
+pub(super) fn allowed_path(grant: &Grant, path: &str) -> Result<(), Fail> {
+    let path = path.trim_matches('/');
+    let resource = RESOURCES
+        .iter()
+        .filter(|r| path == **r || path.starts_with(&format!("{r}/")))
+        .max_by_key(|r| r.len());
+    match resource {
+        Some(r) if !grant.allows_read(r) => Err(Fail::insufficient(read_scope(r))),
+        _ => Ok(()),
+    }
 }

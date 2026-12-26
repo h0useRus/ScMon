@@ -6,7 +6,7 @@ use egui::{
     Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Vec2, pos2,
     vec2,
 };
-use sc_ui::{ACCENT, BAD, GLOW, LINE, LINE_STRONG, MUTED, OK, PANEL_2, TEXT, WARN};
+use sc_ui::{Skinned as _, col};
 use scmon_model::{BodyPart, BodyParts, Injury};
 
 /// Points along an arc (angles in radians, 0 = right, clockwise on screen).
@@ -33,9 +33,9 @@ pub fn glow_line(painter: &egui::Painter, pts: Vec<Pos2>, width: f32, color: Col
 pub fn injury_color(injury: Injury) -> Option<Color32> {
     match injury {
         Injury::None => None,
-        Injury::Minor => Some(WARN),
-        Injury::Moderate => Some(WARN.lerp_to_gamma(BAD, 0.5)),
-        Injury::Severe => Some(BAD),
+        Injury::Minor => Some(col::warn()),
+        Injury::Moderate => Some(col::warn().lerp_to_gamma(col::bad(), 0.5)),
+        Injury::Severe => Some(col::bad()),
     }
 }
 
@@ -58,7 +58,7 @@ pub fn body_figure_in(
     while y < fr.bottom() {
         let mut x = fr.left() + step / 2.0;
         while x < fr.right() {
-            p.circle_filled(pos2(x, y), 0.8, LINE_STRONG.gamma_multiply(0.6));
+            p.circle_filled(pos2(x, y), 0.8, col::line_strong().gamma_multiply(0.6));
             x += step;
         }
         y += step;
@@ -70,21 +70,21 @@ pub fn body_figure_in(
         (fr.left_bottom(), 1.0, -1.0),
         (fr.right_bottom(), -1.0, -1.0),
     ] {
-        p.line_segment([c, c + vec2(k * dx, 0.0)], Stroke::new(1.5, ACCENT));
-        p.line_segment([c, c + vec2(0.0, k * dy)], Stroke::new(1.5, ACCENT));
+        p.line_segment([c, c + vec2(k * dx, 0.0)], Stroke::new(1.5, col::accent()));
+        p.line_segment([c, c + vec2(0.0, k * dy)], Stroke::new(1.5, col::accent()));
     }
     for i in 0..=20 {
         let y = fr.top() + fr.height() * i as f32 / 20.0;
         let len = if i % 5 == 0 { 8.0 } else { 4.0 };
         p.line_segment(
             [pos2(fr.left() + 4.0, y), pos2(fr.left() + 4.0 + len, y)],
-            Stroke::new(1.0, LINE_STRONG),
+            Stroke::new(1.0, col::line_strong()),
         );
     }
     let sy = fr.top() + fr.height() * ((t * 0.25).fract() as f32);
     p.line_segment(
         [pos2(fr.left() + 16.0, sy), pos2(fr.right() - 4.0, sy)],
-        Stroke::new(1.0, GLOW.gamma_multiply(0.25)),
+        Stroke::new(1.0, col::glow().gamma_multiply(0.25)),
     );
 
     // Heartbeat: 0..1, peaks at each beat.
@@ -128,17 +128,27 @@ pub fn body_figure_in(
             // Healthy: the figure's own blue, brightening a little on each beat; a second,
             // additive pass brings back the glow of the original art.
             (None, Some(h)) if h >= 0.5 => {
-                p.image(zone.color.id(), img, uv, Color32::WHITE);
-                let v = (255.0 * (0.25 + 0.25 * pulse)) as u8;
-                p.image(zone.color.id(), img, uv, additive(Color32::from_gray(v)));
+                // The art is blue: another skin tints the white mask with its own glow.
+                let (tex, tint) = if sc_ui::skin::current().id == sc_ui::skin::DEFAULT.id {
+                    (zone.color.id(), Color32::WHITE)
+                } else {
+                    (zone.mono.id(), col::glow().gamma_multiply(0.75))
+                };
+                p.image(tex, img, uv, tint);
+                p.image(
+                    tex,
+                    img,
+                    uv,
+                    additive(tint.gamma_multiply(0.25 + 0.25 * pulse)),
+                );
             }
             // Low overall health: amber or red.
             (None, Some(h)) => {
-                let c = if h < 0.25 { BAD } else { WARN };
+                let c = if h < 0.25 { col::bad() } else { col::warn() };
                 p.image(zone.mono.id(), img, uv, c.gamma_multiply(0.8 + 0.2 * pulse));
             }
             (None, None) => {
-                p.image(zone.mono.id(), img, uv, MUTED.gamma_multiply(0.6));
+                p.image(zone.mono.id(), img, uv, col::muted().gamma_multiply(0.6));
             }
         }
     }
@@ -262,53 +272,6 @@ fn body_textures(ctx: &egui::Context) -> BodyTextures {
     t
 }
 
-// ------------------------------------------------------------------ ship
-
-/// Our own generic fighter, top view, in a unit box (-1..1), nose up.
-pub(crate) const TOP_VIEW: &[(f32, f32)] = &[
-    (0.0, -1.0),
-    (0.07, -0.72),
-    (0.1, -0.35),
-    (0.16, -0.18),
-    (0.62, 0.12),
-    (0.7, 0.26),
-    (0.28, 0.24),
-    (0.3, 0.62),
-    (0.4, 0.78),
-    (0.4, 0.9),
-    (0.14, 0.86),
-    (0.1, 0.96),
-    (-0.1, 0.96),
-    (-0.14, 0.86),
-    (-0.4, 0.9),
-    (-0.4, 0.78),
-    (-0.3, 0.62),
-    (-0.28, 0.24),
-    (-0.7, 0.26),
-    (-0.62, 0.12),
-    (-0.16, -0.18),
-    (-0.1, -0.35),
-    (-0.07, -0.72),
-];
-
-pub(crate) fn outline(
-    painter: &egui::Painter,
-    center: Pos2,
-    scale: Vec2,
-    pts: &[(f32, f32)],
-    color: Color32,
-) {
-    let mapped: Vec<Pos2> = pts
-        .iter()
-        .map(|(x, y)| center + vec2(x * scale.x, y * scale.y))
-        .collect();
-    painter.add(Shape::closed_line(
-        mapped.clone(),
-        Stroke::new(5.0, color.gamma_multiply(0.12)),
-    ));
-    painter.add(Shape::closed_line(mapped, Stroke::new(1.6, color)));
-}
-
 /// Annunciator tile: framed caption, amber/red/green by state, flashing when asked.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Lamp {
@@ -323,29 +286,32 @@ pub enum Lamp {
 fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64) -> bool {
     let on = !flashing || (t * 2.5).fract() < 0.6;
     let color = match lamp {
-        Lamp::Off => LINE_STRONG,
-        Lamp::Advisory => OK,
-        Lamp::Caution => WARN,
-        Lamp::Warning => BAD,
+        Lamp::Off => col::line_strong(),
+        Lamp::Advisory => col::ok(),
+        Lamp::Caution => col::warn(),
+        Lamp::Warning => col::bad(),
     };
     let lit = lamp != Lamp::Off && on;
-    p.rect_filled(
+    p.skin_fill(
         rect,
         3.0,
         if lit {
             color.gamma_multiply(0.12)
         } else {
-            PANEL_2
+            col::panel_2()
         },
     );
-    p.rect_stroke(
+    p.skin_frame(
         rect,
         3.0,
-        Stroke::new(if lit { 2.0 } else { 1.0 }, if lit { color } else { LINE }),
+        Stroke::new(
+            if lit { 2.0 } else { 1.0 },
+            if lit { color } else { col::line() },
+        ),
         StrokeKind::Inside,
     );
     if lit {
-        p.rect_stroke(
+        p.skin_frame(
             rect.expand(2.0),
             4.0,
             Stroke::new(3.0, color.gamma_multiply(0.15)),
@@ -366,7 +332,11 @@ pub fn lamp(
     t: f64,
 ) {
     let lit = lamp_frame(p, rect, lamp, flashing, t);
-    let tc = if lit { TEXT } else { MUTED.gamma_multiply(0.7) };
+    let tc = if lit {
+        col::text()
+    } else {
+        col::muted().gamma_multiply(0.7)
+    };
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -397,7 +367,11 @@ pub fn annunciator(
     );
     let p = ui.painter();
     let lit = lamp_frame(p, rect, lamp, flashing, t);
-    let tc = if lit { TEXT } else { MUTED.gamma_multiply(0.7) };
+    let tc = if lit {
+        col::text()
+    } else {
+        col::muted().gamma_multiply(0.7)
+    };
     if sub.is_empty() {
         p.text(
             rect.center(),
@@ -423,7 +397,12 @@ pub fn annunciator(
         );
     }
     if clickable && resp.hovered() {
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+        p.skin_frame(
+            rect,
+            3.0,
+            Stroke::new(1.0, col::accent()),
+            StrokeKind::Inside,
+        );
     }
     resp
 }
@@ -504,7 +483,211 @@ mod tests {
     #[test]
     fn injury_colors() {
         assert_eq!(injury_color(Injury::None), None);
-        assert_eq!(injury_color(Injury::Minor), Some(WARN));
-        assert_eq!(injury_color(Injury::Severe), Some(BAD));
+        assert_eq!(injury_color(Injury::Minor), Some(col::warn()));
+        assert_eq!(injury_color(Injury::Severe), Some(col::bad()));
+    }
+}
+
+/// A number that counts up or down to its new value instead of jumping (the wallet).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Count {
+    /// The balance before the change: what the shown change is counted from.
+    base: i64,
+    /// The value on screen when this count started.
+    from: i64,
+    to: i64,
+    start: f64,
+}
+
+/// What a counting number shows now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Counted {
+    /// The value to draw this frame.
+    pub value: i64,
+    /// The change being counted (0 when there is none to show).
+    pub delta: i64,
+    /// 0 when the count starts, 1 when it reached the new value.
+    pub progress: f32,
+    /// How visible the change is: 1 while counting and for a moment after, then fading to 0.
+    pub delta_alpha: f32,
+}
+
+/// How long the change stays after the count, and how long it fades.
+const DELTA_HOLD: f64 = 1.5;
+const DELTA_FADE: f64 = 0.5;
+
+/// Seconds to count a change: longer for bigger ones, from 0.6 s to 1.6 s.
+fn count_time(diff: i64) -> f64 {
+    let digits = (diff.unsigned_abs().max(1) as f64).log10();
+    (0.6 + digits * 0.15).min(1.6)
+}
+
+impl Count {
+    fn at(&self, now: f64) -> Counted {
+        let diff = self.to - self.from;
+        let dur = count_time(diff);
+        let t = ((now - self.start) / dur).clamp(0.0, 1.0);
+        // Ease out: fast at first, slowing into the new value.
+        let e = 1.0 - (1.0 - t).powi(3);
+        let value = if t >= 1.0 {
+            self.to
+        } else {
+            self.from + (diff as f64 * e).round() as i64
+        };
+        let after = now - self.start - dur;
+        let delta_alpha = if diff == 0 || after > DELTA_HOLD + DELTA_FADE {
+            0.0
+        } else if after > DELTA_HOLD {
+            (1.0 - (after - DELTA_HOLD) / DELTA_FADE) as f32
+        } else {
+            1.0
+        };
+        Counted {
+            value,
+            delta: if delta_alpha > 0.0 {
+                self.to - self.base
+            } else {
+                0
+            },
+            progress: t as f32,
+            delta_alpha,
+        }
+    }
+
+    /// The count after the target became `target` at `now`: a new count from what is shown. A
+    /// change that comes while the last one still counts adds to it (`+12,500`, then `+12,525`).
+    fn retarget(self, target: i64, now: f64) -> Count {
+        if self.to == target {
+            return self;
+        }
+        let shown = self.at(now);
+        Count {
+            base: if shown.progress < 1.0 {
+                self.base
+            } else {
+                self.to
+            },
+            from: shown.value,
+            to: target,
+            start: now,
+        }
+    }
+}
+
+/// Not drawn for longer than this (another page, no wallet): the value shows at once again, so
+/// a change made meanwhile is not counted as new.
+const COUNT_UNSEEN: f64 = 1.0;
+
+/// The value to show for `target` under `id`: the first value shows at once, a change counts
+/// to the new value (repainting until done).
+pub fn counting(ctx: &egui::Context, id: egui::Id, target: i64) -> Counted {
+    let now = ctx.input(|i| i.time);
+    let seen_id = id.with("seen");
+    let count = ctx.data_mut(|d| {
+        let seen = d
+            .get_temp::<f64>(seen_id)
+            .is_some_and(|s| now - s <= COUNT_UNSEEN);
+        let c = d.get_temp::<Count>(id).filter(|_| seen).map_or(
+            Count {
+                base: target,
+                from: target,
+                to: target,
+                start: f64::NEG_INFINITY,
+            },
+            |c| c.retarget(target, now),
+        );
+        d.insert_temp(id, c);
+        d.insert_temp(seen_id, now);
+        c
+    });
+    let shown = count.at(now);
+    if shown.delta_alpha > 0.0 {
+        ctx.request_repaint();
+    }
+    shown
+}
+
+#[cfg(test)]
+mod counting_tests {
+    use super::*;
+
+    #[test]
+    fn counts_to_the_new_value() {
+        let c = Count {
+            base: 1_000,
+            from: 1_000,
+            to: 2_000,
+            start: 10.0,
+        };
+        assert_eq!(c.at(10.0).value, 1_000);
+        let mid = c.at(10.0 + count_time(1_000) / 2.0);
+        assert!(mid.value > 1_500 && mid.value < 2_000, "{mid:?}");
+        assert_eq!(mid.delta, 1_000);
+        let done = c.at(10.0 + count_time(1_000));
+        assert_eq!(
+            (done.value, done.progress, done.delta_alpha),
+            (2_000, 1.0, 1.0)
+        );
+        let gone = c.at(10.0 + count_time(1_000) + DELTA_HOLD + DELTA_FADE + 0.1);
+        assert_eq!((gone.value, gone.delta, gone.delta_alpha), (2_000, 0, 0.0));
+    }
+
+    #[test]
+    fn counts_down_and_retargets_from_what_is_shown() {
+        let c = Count {
+            base: 5_000,
+            from: 5_000,
+            to: 1_000,
+            start: 0.0,
+        };
+        let half = count_time(-4_000) / 2.0;
+        let shown = c.at(half).value;
+        assert!(shown < 5_000 && shown > 1_000);
+        let again = c.retarget(9_000, half);
+        assert_eq!((again.from, again.to), (shown, 9_000));
+        assert_eq!(again.at(half).value, shown);
+        // The same target keeps the running count.
+        assert_eq!(c.retarget(1_000, half), c);
+    }
+
+    #[test]
+    fn a_change_during_the_count_adds_to_the_shown_one() {
+        let c = Count {
+            base: 1_000_000,
+            from: 1_000_000,
+            to: 1_012_500,
+            start: 0.0,
+        };
+        let half = count_time(12_500) / 2.0;
+        // A small income, then a small fee: the sum of the real changes, whatever is on screen.
+        let more = c.retarget(1_012_525, half);
+        assert_eq!(more.at(half).delta, 12_525);
+        assert_eq!(more.at(half).value, c.at(half).value);
+        assert_eq!(
+            more.retarget(1_012_400, half + 0.1).at(half + 0.1).delta,
+            12_400
+        );
+        // Once the count is over, the next change stands alone.
+        let later = count_time(12_500) + 0.1;
+        assert_eq!(c.retarget(1_012_475, later).at(later).delta, -25);
+    }
+
+    #[test]
+    fn the_first_value_does_not_count() {
+        let c = Count {
+            base: 7,
+            from: 7,
+            to: 7,
+            start: f64::NEG_INFINITY,
+        };
+        let now = c.at(3.0);
+        assert_eq!((now.value, now.delta, now.delta_alpha), (7, 0, 0.0));
+    }
+
+    #[test]
+    fn big_changes_take_longer_but_not_long() {
+        assert!(count_time(10) < count_time(1_000_000));
+        assert!(count_time(i64::MAX) <= 1.6);
+        assert!(count_time(0) >= 0.6);
     }
 }

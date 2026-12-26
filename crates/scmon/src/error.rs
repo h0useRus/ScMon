@@ -35,6 +35,14 @@ impl Fail {
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::new(503, "game_unavailable", message)
     }
+    /// The token (or this computer's access without one) lacks `scope`.
+    pub fn insufficient(scope: &str) -> Self {
+        Self::new(
+            403,
+            "insufficient_scope",
+            format!("this needs the access scope {scope}"),
+        )
+    }
     pub fn body(&self) -> ApiError {
         ApiError {
             error: self.code.to_string(),

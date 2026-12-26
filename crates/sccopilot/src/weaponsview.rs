@@ -4,7 +4,7 @@
 //! when the game lists it); the fallback convergence has no action and is only shown.
 
 use egui::{Align2, Color32, FontId, Painter, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{BG_DEEP, GLOW, GRAY, LINE, LINE_STRONG, MODE, MUTED, OK, PANEL_2, TEXT, WARN};
+use sc_ui::{Skinned as _, col};
 use scmon_model::{
     Countermeasures, MasterMode, MasterModeKind, Power, Weapon, WeaponSettings, Weapons,
 };
@@ -68,11 +68,11 @@ pub const SETTINGS: [Setting; 8] = [
 /// A weapon's state: ready, powered but not ready, off.
 pub fn state(w: &Weapon) -> (&'static str, Color32) {
     if w.ready {
-        ("READY", OK)
+        ("READY", col::ok())
     } else if w.powered {
-        ("NOT RDY", WARN)
+        ("NOT RDY", col::warn())
     } else {
-        ("OFF", GRAY)
+        ("OFF", col::gray())
     }
 }
 
@@ -100,7 +100,7 @@ impl CoPilot {
                 Align2::CENTER_CENTER,
                 "NO WEAPONS DATA",
                 FontId::proportional(fs * 1.3),
-                MUTED,
+                col::muted(),
             );
             return;
         };
@@ -118,17 +118,17 @@ impl CoPilot {
             Align2::LEFT_TOP,
             format!("PRESET {}", wp.preset_index),
             FontId::proportional(fs * 1.0),
-            MUTED,
+            col::muted(),
         );
         let bw = fs * 7.5;
         let name = fit(
             &p,
             &wp.preset_name.to_uppercase(),
             fs * 2.1,
-            GLOW,
+            col::glow(),
             head.width() - 2.0 * bw - pad * 3.0,
         );
-        p.galley(head.left_top() + vec2(pad, fs * 1.05), name, GLOW);
+        p.galley(head.left_top() + vec2(pad, fs * 1.05), name, col::glow());
         let by = head.top() + fs * 0.9;
         let pwr_r = Rect::from_min_size(pos2(head.right() - bw, by), vec2(bw, fs * 2.8));
         let mode_r = pwr_r.translate(vec2(-bw - pad, 0.0));
@@ -146,7 +146,7 @@ impl CoPilot {
             ("mode", 0),
             mode_text,
             None,
-            MODE,
+            col::mode(),
             false,
             writable && mode_to.is_some(),
             fs * 1.4,
@@ -160,9 +160,9 @@ impl CoPilot {
         }
         let on = power.map(|p| p.weapons);
         let (pwr_text, pwr_color) = match on {
-            Some(true) => ("PWR ON", OK),
-            Some(false) => ("PWR OFF", GRAY),
-            None => ("PWR —", GRAY),
+            Some(true) => ("PWR ON", col::ok()),
+            Some(false) => ("PWR OFF", col::gray()),
+            None => ("PWR —", col::gray()),
         };
         if self.switch(
             ui,
@@ -192,7 +192,7 @@ impl CoPilot {
             Align2::LEFT_BOTTOM,
             "SETTINGS",
             FontId::proportional(fs * 0.95),
-            MUTED,
+            col::muted(),
         );
         let gap = fs * 0.45;
         let tw = (sets.width() - 3.0 * gap) / 4.0;
@@ -216,7 +216,7 @@ impl CoPilot {
                 ("set", i),
                 label,
                 Some(sub),
-                OK,
+                col::ok(),
                 lit,
                 can,
                 (th * 0.2).clamp(fs * 0.85, fs * 1.4),
@@ -248,7 +248,7 @@ impl CoPilot {
                 Align2::CENTER_CENTER,
                 "NO WEAPONS",
                 FontId::proportional(fs),
-                MUTED,
+                col::muted(),
             );
         }
         for (i, w) in wp.weapons.iter().take(shown).enumerate() {
@@ -257,8 +257,8 @@ impl CoPilot {
                 vec2(table.width(), rh - gap * 0.6),
             );
             let (st, col) = state(w);
-            p.rect_filled(row, 2.0, PANEL_2);
-            p.rect_stroke(row, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            p.skin_fill(row, 2.0, col::panel_2());
+            p.skin_frame(row, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
             p.rect_filled(
                 Rect::from_min_size(row.min, vec2(fs * 0.35, row.height())),
                 1.0,
@@ -270,15 +270,15 @@ impl CoPilot {
                 Align2::LEFT_CENTER,
                 (i + 1).to_string(),
                 FontId::proportional(rfs),
-                MUTED,
+                col::muted(),
             );
             let pill_w = rfs * 5.2;
             let pill = Rect::from_center_size(
                 pos2(row.right() - pad - pill_w / 2.0, cy),
                 vec2(pill_w, (row.height() * 0.62).min(rfs * 1.9)),
             );
-            p.rect_filled(pill, 3.0, col.gamma_multiply(0.22));
-            p.rect_stroke(pill, 3.0, Stroke::new(1.0, col), StrokeKind::Inside);
+            p.skin_fill(pill, 3.0, col.gamma_multiply(0.22));
+            p.skin_frame(pill, 3.0, Stroke::new(1.0, col), StrokeKind::Inside);
             p.text(
                 pill.center(),
                 Align2::CENTER_CENTER,
@@ -290,18 +290,22 @@ impl CoPilot {
             if w.in_preset {
                 let b =
                     Rect::from_center_size(pos2(right - rfs * 0.9, cy), vec2(rfs * 1.8, rfs * 1.4));
-                p.rect_stroke(b, 2.0, Stroke::new(1.0, GLOW), StrokeKind::Inside);
+                p.skin_frame(b, 2.0, Stroke::new(1.0, col::glow()), StrokeKind::Inside);
                 p.text(
                     b.center(),
                     Align2::CENTER_CENTER,
                     "P",
                     FontId::proportional(rfs * 0.8),
-                    GLOW,
+                    col::glow(),
                 );
                 right = b.left() - pad;
             }
             let nx = row.left() + fs * 2.6;
-            let color = if w.in_preset { TEXT } else { MUTED };
+            let color = if w.in_preset {
+                col::text()
+            } else {
+                col::muted()
+            };
             let g = fit(&p, &w.name.to_uppercase(), rfs * 1.1, color, right - nx);
             p.galley(pos2(nx, cy - g.size().y / 2.0), g, color);
         }
@@ -311,33 +315,33 @@ impl CoPilot {
                 Align2::CENTER_CENTER,
                 format!("+{} MORE", wp.weapons.len() - shown),
                 FontId::proportional(rfs),
-                MUTED,
+                col::muted(),
             );
         }
         let cmx = mid.right() - cmw;
         let ch = ((mid.height() - gap) / 2.0).min(fs * 7.5);
         for (k, (label, n, color)) in [
-            ("DECOY", cm.and_then(|c| c.decoy), TEXT),
-            ("NOISE", cm.and_then(|c| c.noise), WARN),
+            ("DECOY", cm.and_then(|c| c.decoy), col::text()),
+            ("NOISE", cm.and_then(|c| c.noise), col::warn()),
         ]
         .into_iter()
         .enumerate()
         {
             let b =
                 Rect::from_min_size(pos2(cmx, mid.top() + k as f32 * (ch + gap)), vec2(cmw, ch));
-            p.rect_filled(b, 2.0, PANEL_2);
-            p.rect_stroke(b, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            p.skin_fill(b, 2.0, col::panel_2());
+            p.skin_frame(b, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
             p.text(
                 pos2(b.center().x, b.top() + fs * 0.9),
                 Align2::CENTER_CENTER,
                 label,
                 FontId::proportional(fs * 0.95),
-                MUTED,
+                col::muted(),
             );
             let (text, c) = match n {
-                Some(0) => ("0".to_string(), sc_ui::BAD),
+                Some(0) => ("0".to_string(), sc_ui::col::bad()),
                 Some(n) => (n.to_string(), color),
-                None => ("—".to_string(), MUTED),
+                None => ("—".to_string(), col::muted()),
             };
             p.text(
                 pos2(b.center().x, b.center().y + fs * 0.5),
@@ -372,36 +376,36 @@ impl CoPilot {
         let down = resp.is_pointer_button_down_on();
         let hot = can && (resp.hovered() || down);
         let fill = if down {
-            GLOW.gamma_multiply(0.25)
+            col::glow().gamma_multiply(0.25)
         } else if lit {
             color.gamma_multiply(0.2)
         } else if hot {
-            GLOW.gamma_multiply(0.1)
+            col::glow().gamma_multiply(0.1)
         } else {
-            BG_DEEP
+            col::deep()
         };
-        p.rect_filled(r, 3.0, fill);
+        p.skin_fill(r, 3.0, fill);
         let edge = if hot {
-            GLOW
+            col::glow()
         } else if lit {
             color
         } else if can {
-            LINE_STRONG
+            col::line_strong()
         } else {
-            LINE
+            col::line()
         };
-        p.rect_stroke(
+        p.skin_frame(
             r,
             3.0,
             Stroke::new(if lit || hot { 1.5 } else { 1.0 }, edge),
             StrokeKind::Inside,
         );
         let text = if lit {
-            TEXT
+            col::text()
         } else if can {
-            MUTED
+            col::muted()
         } else {
-            MUTED.gamma_multiply(0.6)
+            col::muted().gamma_multiply(0.6)
         };
         match sub {
             Some(s) => {
@@ -417,7 +421,7 @@ impl CoPilot {
                     Align2::CENTER_CENTER,
                     s,
                     FontId::proportional(size * 0.85),
-                    if lit { color } else { GRAY },
+                    if lit { color } else { col::gray() },
                 );
             }
             None => {

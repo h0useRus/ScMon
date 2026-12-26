@@ -1,7 +1,7 @@
 //! The journal (on the PLAYER page) and the character's names and numbers as text.
 
 use egui::{Color32, RichText};
-use sc_ui::{ACCENT, BAD, GLOW, LINE, MUTED, OK, TEXT, WARN, icon};
+use sc_ui::{col, icon};
 use scmon_model::*;
 
 use crate::app::CoPilot;
@@ -45,7 +45,11 @@ impl CoPilot {
         events.truncate(JOURNAL_SHOWN);
         ui.horizontal(|ui| {
             if let Some(c) = caption {
-                ui.label(RichText::new(sc_ui::spaced(c)).size(11.0 * z).color(MUTED));
+                ui.label(
+                    RichText::new(sc_ui::spaced(c))
+                        .size(11.0 * z)
+                        .color(col::muted()),
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -63,14 +67,14 @@ impl CoPilot {
                     ui.label(
                         RichText::new(self.tr("journal-empty"))
                             .size(13.0 * z)
-                            .color(MUTED),
+                            .color(col::muted()),
                     );
                 }
                 for (e, same) in &events {
                     let (glyph, color) = event_look(e.kind);
                     egui::Frame::new()
-                        .fill(sc_ui::PANEL_2)
-                        .stroke(egui::Stroke::new(1.0, LINE))
+                        .fill(sc_ui::col::panel_2())
+                        .stroke(egui::Stroke::new(1.0, col::line()))
                         .inner_margin(egui::Margin::symmetric(8, 6))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -96,7 +100,7 @@ impl CoPilot {
                                             ui.add(
                                                 egui::Label::new(
                                                     RichText::new(text)
-                                                        .color(TEXT)
+                                                        .color(col::text())
                                                         .strong()
                                                         .size(12.5 * z),
                                                 )
@@ -104,7 +108,7 @@ impl CoPilot {
                                             );
                                             ui.label(
                                                 RichText::new(clock(e.at_unix_ms))
-                                                    .color(MUTED)
+                                                    .color(col::muted())
                                                     .size(10.5 * z),
                                             );
                                         });
@@ -159,16 +163,16 @@ fn kind_key(k: EventKind) -> String {
 fn event_look(k: EventKind) -> (&'static str, Color32) {
     use EventKind::*;
     match k {
-        ActorDead | Death | ActorDowned => (icon::SKULL, BAD),
-        ActorSpawn | ActorRespawn => (icon::USER_PLUS, OK),
-        ActorEnterSeat | VehicleChanged => (icon::AIRPLANE_TILT, GLOW),
-        ActorLeaveSeat | VehicleLeft => (icon::SIGN_OUT, MUTED),
-        QuantumStarted | QuantumArrived => (icon::LIGHTNING, GLOW),
-        QuantumInterrupted => (icon::LIGHTNING, BAD),
-        ContractChanged | ObjectiveChanged => (icon::CHECK, OK),
-        MasterModeChanged => (icon::SWAP, ACCENT),
-        TelemetryConnected => (icon::PLUGS_CONNECTED, OK),
-        TelemetryLost => (icon::PLUGS, WARN),
+        ActorDead | Death | ActorDowned => (icon::SKULL, col::bad()),
+        ActorSpawn | ActorRespawn => (icon::USER_PLUS, col::ok()),
+        ActorEnterSeat | VehicleChanged => (icon::AIRPLANE_TILT, col::glow()),
+        ActorLeaveSeat | VehicleLeft => (icon::SIGN_OUT, col::muted()),
+        QuantumStarted | QuantumArrived => (icon::LIGHTNING, col::glow()),
+        QuantumInterrupted => (icon::LIGHTNING, col::bad()),
+        ContractChanged | ObjectiveChanged => (icon::CHECK, col::ok()),
+        MasterModeChanged => (icon::SWAP, col::accent()),
+        TelemetryConnected => (icon::PLUGS_CONNECTED, col::ok()),
+        TelemetryLost => (icon::PLUGS, col::warn()),
     }
 }
 

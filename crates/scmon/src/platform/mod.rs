@@ -23,3 +23,24 @@ pub struct Usage {
     pub memory: u64,
     pub cpu_time: std::time::Duration,
 }
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod tests {
+    /// The process at the other end of a loopback connection is found: here, this test itself.
+    #[test]
+    fn finds_the_program_that_connects() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (_server_side, seen) = listener.accept().unwrap();
+        let exe = super::peer_exe(seen, port).expect("peer found");
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(
+            exe.canonicalize().unwrap(),
+            me.canonicalize().unwrap(),
+            "{exe:?}"
+        );
+        // Not a connection to that port: nothing.
+        assert!(super::peer_exe(seen, port.wrapping_add(1)).is_none());
+    }
+}

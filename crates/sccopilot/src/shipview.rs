@@ -6,7 +6,7 @@
 use std::f32::consts::{PI, TAU};
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MUTED, TEXT, level_color};
+use sc_ui::{Skinned as _, col, level_color};
 
 use crate::widgets::{Lamp, arc_points};
 
@@ -158,7 +158,11 @@ fn face_label(n: usize, f: usize) -> Option<&'static str> {
 }
 
 fn shield_color(v: f32) -> Color32 {
-    if v >= 0.5 { GLOW } else { level_color(v) }
+    if v >= 0.5 {
+        col::glow()
+    } else {
+        level_color(v)
+    }
 }
 
 fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, w: f32, color: Color32) {
@@ -213,10 +217,10 @@ fn hits(ctx: &egui::Context, faces: &[f32], t: f64) -> Vec<bool> {
 /// The name at the top of `r`, as large as 1.5 `fs` allows, the manufacturer small under it.
 fn title(p: &egui::Painter, r: Rect, maker: &str, name: &str, fs: f32) {
     let name = name.to_uppercase();
-    let mut g = p.layout_no_wrap(name.clone(), FontId::proportional(fs * 1.5), TEXT);
+    let mut g = p.layout_no_wrap(name.clone(), FontId::proportional(fs * 1.5), col::text());
     if g.size().x > r.width() && g.size().x > 0.0 {
         let size = (fs * 1.5 * r.width() / g.size().x).max(fs * 0.7);
-        g = p.layout_no_wrap(name, FontId::proportional(size), TEXT);
+        g = p.layout_no_wrap(name, FontId::proportional(size), col::text());
     }
     p.galley(
         pos2(
@@ -224,14 +228,14 @@ fn title(p: &egui::Painter, r: Rect, maker: &str, name: &str, fs: f32) {
             r.top() + fs * 0.8 - g.size().y / 2.0,
         ),
         g,
-        TEXT,
+        col::text(),
     );
     p.text(
         pos2(r.center().x, r.top() + fs * 1.95),
         Align2::CENTER_CENTER,
         maker.trim().to_uppercase(),
         FontId::proportional((fs * 0.7).max(9.0)),
-        MUTED,
+        col::muted(),
     );
 }
 
@@ -280,24 +284,28 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
         (
             "SHIELD",
             pct(d.shield),
-            d.shield.map_or(LINE_STRONG, shield_color),
+            d.shield.map_or(col::line_strong(), shield_color),
         ),
-        ("HULL", pct(d.hull), d.hull.map_or(LINE_STRONG, level_color)),
+        (
+            "HULL",
+            pct(d.hull),
+            d.hull.map_or(col::line_strong(), level_color),
+        ),
     ];
     for (i, (label, value, color)) in cols.into_iter().enumerate() {
         let b = Rect::from_min_size(
             pos2(row.left() + i as f32 * (bw + gap), row.top()),
             vec2(bw, box_h),
         );
-        p.rect_filled(b, 2.0, BG_DEEP);
-        p.rect_stroke(b, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        p.skin_fill(b, 2.0, col::deep());
+        p.skin_frame(b, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
         let pad = fs * 0.7;
         p.text(
             pos2(b.left() + pad, b.center().y),
             Align2::LEFT_CENTER,
             label,
             font(0.9),
-            MUTED,
+            col::muted(),
         );
         p.text(
             pos2(b.right() - pad, b.center().y),
@@ -327,7 +335,7 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
     let spans = face_spans(n);
     let hit = d.faces.map(|f| hits(ui.ctx(), f, t)).unwrap_or_default();
     if n == 0 {
-        arc(&p, c, outer, 0.0, TAU, w, LINE);
+        arc(&p, c, outer, 0.0, TAU, w, col::line());
     }
     for (f, &(a0, a1)) in spans.iter().enumerate() {
         let v = d
@@ -336,13 +344,13 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
             .copied()
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
-        arc(&p, c, outer, a0, a1, w, LINE);
+        arc(&p, c, outer, a0, a1, w, col::line());
         // Fills from the middle of its arc outwards.
         let (mid, half) = ((a0 + a1) / 2.0, (a1 - a0) / 2.0 * v);
         arc(&p, c, outer, mid - half, mid + half, w, shield_color(v));
         if hit.get(f).copied().unwrap_or(false) {
             let blink = ((t * 6.0).sin() * 0.5 + 0.5) as f32;
-            let col = BAD.gamma_multiply(0.4 + 0.6 * blink);
+            let col = col::bad().gamma_multiply(0.4 + 0.6 * blink);
             for rr in [outer + w * 0.5 + w * 0.4, outer - w * 0.5 - w * 0.4] {
                 arc(&p, c, rr, a0, a1, (w * 0.25).max(1.0), col);
             }
@@ -355,7 +363,7 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
                 Align2::CENTER_CENTER,
                 label,
                 font(0.85),
-                MUTED,
+                col::muted(),
             );
             p.text(
                 at + vec2(0.0, fs * 0.55),
@@ -379,13 +387,13 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
             a,
             a + TAU / dashes as f32 * 0.45,
             (w * 0.3).max(1.0),
-            LINE,
+            col::line(),
         );
     }
 
     // Hull: one ring, filled clockwise from the nose.
     let hull_r = armour - step;
-    arc(&p, c, hull_r, 0.0, TAU, w, LINE);
+    arc(&p, c, hull_r, 0.0, TAU, w, col::line());
     if let Some(h) = d.hull {
         let h = h.clamp(0.0, 1.0);
         arc(
@@ -400,7 +408,7 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
     }
     p.line_segment(
         [c - vec2(0.0, hull_r + w), c - vec2(0.0, hull_r - w)],
-        Stroke::new(1.5, MUTED),
+        Stroke::new(1.5, col::muted()),
     );
 
     // The ship, inside the hull ring.
@@ -413,16 +421,41 @@ pub fn ship_page(ui: &egui::Ui, r: Rect, d: &ShipData, fs: f32, t: f64) {
                 tex.id(),
                 Rect::from_center_size(c, size * k),
                 Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                sc_ui::MODE,
+                sc_ui::col::mode(),
             );
         }
-        None => crate::widgets::outline(
-            &p,
-            c,
-            vec2(room, room) * 0.45,
-            crate::widgets::TOP_VIEW,
-            GLOW,
-        ),
+        None => no_image(&p, c, hull_r - w, d.name.trim().is_empty(), fs),
+    }
+}
+
+/// The message in the rings without an image of the ship, `r` the free radius: its second line
+/// only while there is no ship at all, and where it can be read.
+fn no_image(p: &Painter, c: Pos2, r: f32, waiting: bool, fs: f32) {
+    // The second line is about 11 times as wide as `fs`: kept inside the hull ring.
+    let fs = fs.min(r / 7.5);
+    let sub = waiting && fs >= 7.0;
+    let lines: &[(f32, &str, f32, Color32)] = if sub {
+        &[
+            (-0.8, "NO DATA", 2.0, col::text()),
+            (1.0, "WAITING FOR THE SHIP", 0.9, col::muted()),
+        ]
+    } else {
+        &[(-0.1, "NO DATA", 2.0, col::text())]
+    };
+    for &(y, text, k, color) in lines {
+        p.text(
+            c + vec2(0.0, fs * y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(fs * k),
+            color,
+        );
+    }
+    for y in [-2.6, 2.4] {
+        p.line_segment(
+            [c + vec2(-r * 0.5, fs * y), c + vec2(r * 0.5, fs * y)],
+            Stroke::new(1.0, col::line_strong()),
+        );
     }
 }
 

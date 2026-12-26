@@ -4,6 +4,7 @@
 //! telemetry service and serves it as a REST/SSE/WebSocket API with an OpenAPI document,
 //! forwards it to a remote site and bridges it to OSC.
 
+mod access;
 mod api;
 mod app;
 mod commands;
@@ -59,9 +60,6 @@ pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), 
     if next.api.port == 0 {
         return Err("the API port cannot be 0".into());
     }
-    if next.api.allow_lan && next.api.token.trim().is_empty() {
-        return Err("LAN access needs a token".into());
-    }
     if next.forwarding.enabled {
         let url = next.forwarding.url.trim();
         let ok = match next.forwarding.mode {
@@ -78,13 +76,32 @@ pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), 
             );
         }
     }
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    // Tokens change only through `update_access`: a window's older draft keeps them as saved.
     let previous = hub.settings();
+    next.access = previous.access.clone();
     if previous.general.autostart != next.general.autostart
         && let Err(e) = platform::set_autostart(next.general.autostart, MINIMIZED_ARG)
     {
         log::warn!("autostart: {e}");
     }
     logfile::set_level(next.general.log_level);
+    settings::save(&next)?;
+    hub.settings.send_replace(next);
+    Ok(())
+}
+
+/// One settings change at a time (the window, the API, token requests).
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Changes the access settings (tokens, local access) alone, saved at once.
+pub fn update_access(
+    hub: &Hub,
+    change: impl FnOnce(&mut scmon_model::AccessSettings),
+) -> Result<(), String> {
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut next = hub.settings();
+    change(&mut next.access);
     settings::save(&next)?;
     hub.settings.send_replace(next);
     Ok(())
@@ -201,7 +218,12 @@ mod tests {
             .filter_map(|l| l.split_once(" ="))
             .map(|(k, _)| k.trim())
             .collect();
-        let text = [include_str!("app.rs"), include_str!("update.rs")].concat();
+        let text = [
+            include_str!("app.rs"),
+            include_str!("app/access.rs"),
+            include_str!("update.rs"),
+        ]
+        .concat();
         let mut missing = Vec::new();
         for (at, _) in text.match_indices("tr(\"") {
             let rest = &text[at + 4..];

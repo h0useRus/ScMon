@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use egui::{
     Align2, Color32, FontId, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, LINE_STRONG, MUTED, OK, PANEL_2, TEXT, WARN};
+use sc_ui::{Skinned as _, col};
 use scmon_model::*;
 
 use crate::app::{CoPilot, cell_card};
@@ -31,18 +31,18 @@ pub struct Metric {
 }
 
 fn glow(_: f32) -> Color32 {
-    GLOW
+    col::glow()
 }
 fn accent(_: f32) -> Color32 {
-    ACCENT
+    col::accent()
 }
 fn loss_color(pct: f32) -> Color32 {
     if pct < 0.5 {
-        OK
+        col::ok()
     } else if pct < 2.0 {
-        WARN
+        col::warn()
     } else {
-        BAD
+        col::bad()
     }
 }
 
@@ -181,20 +181,20 @@ fn chart(
     color: Color32,
     grid: bool,
 ) {
-    p.rect_filled(r, 2.0, BG_DEEP);
+    p.skin_fill(r, 2.0, col::deep());
     if grid {
         for i in 1..4 {
             let y = r.top() + r.height() * i as f32 / 4.0;
             p.line_segment(
                 [pos2(r.left(), y), pos2(r.right(), y)],
-                Stroke::new(1.0, LINE),
+                Stroke::new(1.0, col::line()),
             );
         }
         for i in 1..10 {
             let x = r.left() + r.width() * i as f32 / 10.0;
             p.line_segment(
                 [pos2(x, r.top()), pos2(x, r.bottom())],
-                Stroke::new(1.0, LINE.gamma_multiply(0.6)),
+                Stroke::new(1.0, col::line().gamma_multiply(0.6)),
             );
         }
     }
@@ -233,7 +233,7 @@ fn chart(
         }
     }
     flush(&mut run);
-    p.rect_stroke(r, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
 }
 
 /// The chart's top: the metric's least, raised to fit the last `slots` values with some room.
@@ -292,7 +292,7 @@ impl CoPilot {
                     .as_ref()
                     .and_then(|c| c.build.as_deref())
                     .map_or(String::new(), |b| format!("build {b}")),
-                TEXT,
+                col::text(),
             ),
             (
                 "SHARD",
@@ -304,7 +304,7 @@ impl CoPilot {
                     .as_ref()
                     .and_then(|s| s.shard_id.clone())
                     .unwrap_or_default(),
-                TEXT,
+                col::text(),
             ),
             (
                 "MODE",
@@ -318,7 +318,7 @@ impl CoPilot {
                     GameState::FrontEnd => "menu".into(),
                     GameState::Unknown => String::new(),
                 }),
-                TEXT,
+                col::text(),
             ),
             (
                 "PLAYER",
@@ -330,7 +330,7 @@ impl CoPilot {
                     let names: Vec<&str> = l.hierarchy.iter().map(|p| p.name.as_str()).collect();
                     names[names.len().saturating_sub(2)..].join(" › ")
                 }),
-                TEXT,
+                col::text(),
             ),
             (
                 "TELEMETRY",
@@ -343,7 +343,7 @@ impl CoPilot {
                     ),
                     _ => String::new(),
                 },
-                if linked { OK } else { BAD },
+                if linked { col::ok() } else { col::bad() },
             ),
             (
                 "SCMON",
@@ -351,10 +351,10 @@ impl CoPilot {
                 status
                     .as_ref()
                     .map_or(String::new(), |s| uptime(s.uptime_s)),
-                TEXT,
+                col::text(),
             ),
         ];
-        cell_card(ui, "SESSION", ACCENT, |ui| {
+        cell_card(ui, "SESSION", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
             let p = ui.painter();
@@ -365,8 +365,8 @@ impl CoPilot {
             for (i, (k, v, sub, color)) in cards.iter().enumerate() {
                 let b =
                     Rect::from_min_size(pos2(r.left() + i as f32 * (w + gap), r.top()), vec2(w, h));
-                p.rect_filled(b, 3.0, BG_DEEP);
-                p.rect_stroke(b, 3.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+                p.skin_fill(b, 3.0, col::deep());
+                p.skin_frame(b, 3.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
                 let pad = fs * 0.8;
                 let clip = p.with_clip_rect(b.shrink(2.0));
                 clip.text(
@@ -374,7 +374,7 @@ impl CoPilot {
                     Align2::LEFT_CENTER,
                     sc_ui::spaced(k),
                     FontId::proportional(fs * 0.62),
-                    MUTED,
+                    col::muted(),
                 );
                 clip.text(
                     pos2(b.left() + pad, b.top() + h * 0.48),
@@ -388,7 +388,7 @@ impl CoPilot {
                     Align2::LEFT_CENTER,
                     sub,
                     FontId::proportional(fs * 0.7),
-                    MUTED,
+                    col::muted(),
                 );
             }
         });
@@ -405,7 +405,7 @@ impl CoPilot {
             .is_some_and(|s| s.telemetry_connected);
         let no_debug = (linked && perf.is_none() && net.is_none()).then(|| self.tr("tel-no-debug"));
         let mut chosen = self.chart.min(METRICS.len() - 1);
-        cell_card(ui, "LIVE", ACCENT, |ui| {
+        cell_card(ui, "LIVE", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
             let p = ui.painter().clone();
@@ -429,26 +429,26 @@ impl CoPilot {
                     chosen = i;
                 }
                 let sel = i == chosen;
-                p.rect_filled(
+                p.skin_fill(
                     row,
                     4.0,
                     if sel {
-                        GLOW.gamma_multiply(0.12)
+                        col::glow().gamma_multiply(0.12)
                     } else {
-                        PANEL_2
+                        col::panel_2()
                     },
                 );
-                p.rect_stroke(
+                p.skin_frame(
                     row,
                     4.0,
                     Stroke::new(
                         if sel { 2.0 } else { 1.0 },
                         if sel {
-                            ACCENT
+                            col::accent()
                         } else if resp.hovered() {
-                            LINE_STRONG
+                            col::line_strong()
                         } else {
-                            LINE
+                            col::line()
                         },
                     ),
                     StrokeKind::Inside,
@@ -457,7 +457,7 @@ impl CoPilot {
                 let cw = (lw * 0.38).min(150.0);
                 let cr = Rect::from_min_size(row.min + vec2(pad, pad), vec2(cw, rh - 2.0 * pad));
                 let now = s.back().copied().flatten();
-                let color = now.map_or(MUTED, m.color);
+                let color = now.map_or(col::muted(), m.color);
                 chart(&p, cr, s, KEEP / 2, top_of(m, s, KEEP / 2), color, false);
                 let tx = cr.right() + pad * 1.6;
                 p.text(
@@ -465,19 +465,19 @@ impl CoPilot {
                     Align2::LEFT_CENTER,
                     m.label,
                     FontId::proportional(fs * 0.85),
-                    MUTED,
+                    col::muted(),
                 );
                 let value = now.map_or("—".to_string(), |v| fmt(v, m.decimals));
-                let g = p.layout_no_wrap(value, FontId::proportional(fs * 1.5), TEXT);
+                let g = p.layout_no_wrap(value, FontId::proportional(fs * 1.5), col::text());
                 let vy = row.top() + rh * 0.68;
                 let vw = g.size().x;
-                p.galley(pos2(tx, vy - g.size().y / 2.0), g, TEXT);
+                p.galley(pos2(tx, vy - g.size().y / 2.0), g, col::text());
                 p.text(
                     pos2(tx + vw + 5.0, vy + fs * 0.2),
                     Align2::LEFT_CENTER,
                     m.unit,
                     FontId::proportional(fs * 0.75),
-                    MUTED,
+                    col::muted(),
                 );
             }
 
@@ -490,14 +490,14 @@ impl CoPilot {
                 Align2::LEFT_TOP,
                 m.title,
                 FontId::proportional(fs * 1.1),
-                TEXT,
+                col::text(),
             );
             p.text(
                 big.right_top() + vec2(0.0, fs * 0.2),
                 Align2::RIGHT_TOP,
                 "last 2 min",
                 FontId::proportional(fs * 0.65),
-                MUTED,
+                col::muted(),
             );
             let stats_h = fs * 6.4;
             let cr = Rect::from_min_max(
@@ -506,22 +506,30 @@ impl CoPilot {
             );
             let top = top_of(m, s, KEEP);
             let now = s.back().copied().flatten();
-            chart(&p, cr, s, KEEP, top, now.map_or(MUTED, m.color), true);
+            chart(
+                &p,
+                cr,
+                s,
+                KEEP,
+                top,
+                now.map_or(col::muted(), m.color),
+                true,
+            );
             // FPS, ping and the rest come only with the game's Debug Info switched on.
             if let Some(hint) = &no_debug {
                 let g = p.layout(
                     hint.clone(),
                     FontId::proportional(fs * 0.85),
-                    TEXT,
+                    col::text(),
                     (cr.width() * 0.8).max(100.0),
                 );
                 let at = cr.center() - g.size() / 2.0;
-                p.rect_filled(
+                p.skin_fill(
                     Rect::from_min_size(at, g.size()).expand(fs * 0.8),
                     4.0,
-                    BG_DEEP,
+                    col::deep(),
                 );
-                p.galley(at, g, TEXT);
+                p.galley(at, g, col::text());
             }
             for i in 0..3 {
                 let v = top * (1.0 - i as f32 / 4.0);
@@ -533,7 +541,7 @@ impl CoPilot {
                     Align2::RIGHT_TOP,
                     fmt(v, if top < 10.0 { 1 } else { 0 }),
                     FontId::proportional(fs * 0.55),
-                    MUTED,
+                    col::muted(),
                 );
             }
             // Now, average, low, high; then the values that go with this one.
@@ -548,25 +556,29 @@ impl CoPilot {
                 (
                     "NOW",
                     f(st.map(|s| s.0), m.unit),
-                    st.map_or(MUTED, |s| (m.color)(s.0)),
+                    st.map_or(col::muted(), |s| (m.color)(s.0)),
                 ),
-                ("AVERAGE", f(st.map(|s| s.1), m.unit), TEXT),
-                ("LOW", f(st.map(|s| s.2), m.unit), TEXT),
-                ("HIGH", f(st.map(|s| s.3), m.unit), TEXT),
+                ("AVERAGE", f(st.map(|s| s.1), m.unit), col::text()),
+                ("LOW", f(st.map(|s| s.2), m.unit), col::text()),
+                ("HIGH", f(st.map(|s| s.3), m.unit), col::text()),
             ];
             if chosen <= 1 || chosen == 7 {
                 cells.extend([
-                    ("FRAME", ms(perf.as_ref().map(|p| p.frame_time_ms)), TEXT),
-                    ("GPU", ms(perf.as_ref().and_then(|p| p.gpu_ms)), TEXT),
+                    (
+                        "FRAME",
+                        ms(perf.as_ref().map(|p| p.frame_time_ms)),
+                        col::text(),
+                    ),
+                    ("GPU", ms(perf.as_ref().and_then(|p| p.gpu_ms)), col::text()),
                     (
                         "MAIN THREAD",
                         ms(perf.as_ref().map(|p| p.main_thread_ms)),
-                        TEXT,
+                        col::text(),
                     ),
                     (
                         "RENDER THREAD",
                         ms(perf.as_ref().map(|p| p.render_thread_ms)),
-                        TEXT,
+                        col::text(),
                     ),
                 ]);
             } else {
@@ -576,13 +588,13 @@ impl CoPilot {
                         "PING",
                         n.and_then(|n| n.ping_ms)
                             .map_or("—".into(), |v| format!("{v:.0} ms")),
-                        TEXT,
+                        col::text(),
                     ),
                     (
                         "PACKET LOSS",
                         n.and_then(|n| n.packet_loss_ratio)
                             .map_or("—".into(), |v| format!("{:.1} %", v * 100.0)),
-                        TEXT,
+                        col::text(),
                     ),
                     (
                         "SERVER FRAME",
@@ -592,13 +604,13 @@ impl CoPilot {
                             Some((a, b)) => format!("{a:.0}–{b:.0} ms"),
                             None => "—".into(),
                         },
-                        TEXT,
+                        col::text(),
                     ),
                     (
                         "HITCHES",
                         n.and_then(|n| n.server_hitch_count)
                             .map_or("—".into(), |h| h.to_string()),
-                        TEXT,
+                        col::text(),
                     ),
                 ]);
             }
@@ -612,7 +624,7 @@ impl CoPilot {
                     Align2::LEFT_TOP,
                     sc_ui::spaced(k),
                     FontId::proportional(fs * 0.5),
-                    MUTED,
+                    col::muted(),
                 );
                 p.text(
                     pos2(x, y + fs * 0.85),

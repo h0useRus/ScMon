@@ -37,15 +37,23 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
+  access.rs access tokens (JWT HS256, key = PBKDF2 of the game passphrase + install salt: the passphrase never
+  leaves ScMon; records in `[access]`, revoked = record removed; voided by a new passphrase) and the OAuth requests
+  waiting for the player; scopes, levels (Read/Control/Full) and what each route/action needs in scmon-model access.rs;
+  api/mod.rs `guard` checks every request (token scopes, else `access.local` on this computer), api/oauth.rs the
+  OAuth endpoints (code + PKCE S256, loopback redirects; the companion grant: ScCoPilot from ScMon's own folder,
+  found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
+  `access.companion_off`), app/access.rs the Access page and the consent dialog;
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
   app.rs settings window (rail with page names, first start asks for the passphrase, the simulation switch only with
   `[general] developer = true`); usage.rs memory/CPU on the Status page and the working set trimmed in the tray (as JoystickGobloon);
   update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
   never settings.toml; AppImage replaced; `--wait-pid`);
-  bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS`,
+  bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS --maker DRAK,ORIG`,
   `--sink PORT` prints forwarded data).
-- crates/scmon-client  blocking ureq client + SSE follower thread (`Live`) for ScCoPilot.
-- crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, TELEMETRY, INTERACTION; only blocks with
+- crates/scmon-client  blocking ureq client + SSE follower thread (`Live`, `denied` on 401/403) for ScCoPilot;
+  oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
+- crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, INTERACTION, TELEMETRY; only blocks with
   real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
   app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops, saved in settings; blocks in a row
   weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
@@ -53,6 +61,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
   weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS) turned by the
   arrows of the bar under it or a right click.
+  skin.rs picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
+  or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
+  preview.rs (debug builds) with `SCCOPILOT_PREVIEW=folder` saves a picture of the MFDs in every skin and closes.
+  film.rs (debug builds) records the MFD panel in every skin for `tools\promo\make.ps1`, which draws the animated promo
+  picture of the website (`-Site`) and Reddit again after a skin changed; its ships are in tools/promo/ships.txt.
   actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
   the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
@@ -62,7 +75,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
   (shard, FPS, ping, server FPS).
   shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (assets/ships, embedded by build.rs)
-  in rings, outside in: shield faces, armour (empty until the game sends it), hull.
+  in rings, outside in: shield faces, armour (empty until the game sends it), hull. Without an image
+  the message NO DATA.
   weaponsview.rs the WEAPONS page: preset, master mode and weapons power switches, the weapons table (ready / not
   ready / off, in the preset), decoy and noise counts, the 8 weapon settings as switches (explicit on/off catalog
   actions; the fallback convergence has none and is only shown).
@@ -71,7 +85,13 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
   plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
   StarDeck icons may not be reused).
-- crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps.
+- crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps. skin.rs the skins:
+  the default and one per vehicle manufacturer (colors, corners, title mark, backdrop; our own approximations). ScCoPilot
+  draws only with `col::*()` and `Skinned` (`skin_fill`, `skin_frame`), never with the constants, which are the default
+  palette (ScMon always wears it). The manufacturers' are nearly
+  monochrome (`cockpit`: dark housing, lit screens, no green, the horizon's sky and ground by brightness; Drake's and Anvil's
+  hues are from game screenshots). Its tests keep text readable and caution and warning apart
+  from a skin's own colors.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).
 - site/ the website (published by website.yml), installer/ Inno Setup.
@@ -83,7 +103,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   never bumped by hand. Work on `dev`; `main` only gets release requests.
 - Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes. User-visible strings through i18n; log
   messages in English. OS code only in `platform` modules.
-- Only the palette of Star Citizen / the RSI launcher (sc-ui constants); no game assets (our own drawings), except the
+- Only the palettes of sc-ui: the RSI launcher's (the constants) and the manufacturer skins (skin.rs), no logos; no game assets (our own drawings), except the
   vehicle images (originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py) and the "Made
   by the Community" logo in ScMon's About (assets/icon, a small copy in crates/scmon/assets): CIG fan kit terms, see
   the READMEs.

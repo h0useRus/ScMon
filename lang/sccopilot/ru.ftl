@@ -13,9 +13,13 @@ link-green = Игра подключена
 link-red = Ошибка
 
 set-url = Адрес ScMon
-set-token = Токен (другой компьютер)
+set-token = Токен доступа
 set-language = Язык
 language-system = Системный
+set-skin = Оформление
+set-skin-hint = Стиль производителя техники. Автоматически: по технике, в которой вы сидите; пешком или если производитель неизвестен — стандартное.
+skin-auto = Автоматически
+skin-default = Стандартное
 set-zoom = Масштаб
 set-on-top = Поверх всех окон
 set-sound = Звук
@@ -181,3 +185,11 @@ block-character-actions = Персонаж
 block-emotes = Эмоции
 block-unknown = Блок
 mfd-too-small = Увеличьте этот блок, чтобы показать МФД
+
+no-access = ScMon просит ScCoPilot запросить доступ
+access-explain = ScMon пускает только программы, одобренные игроком.
+access-ask = Запросить доступ у ScMon
+access-waiting = Одобрите запрос в окне ScMon.
+access-granted = ScMon одобрил ScCoPilot
+access-refused = Нет доступа
+toast-no-access = ScMon не разрешил это (одобрите ScCoPilot в ScMon)

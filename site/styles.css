@@ -89,6 +89,7 @@ h3 { font-size: 19px; margin: 26px 0 8px; }
 .card p { color: var(--muted); margin: 0; font-size: 15px; }
 .card .ico { font-size: 22px; color: var(--glow); margin-bottom: 6px; display: block; }
 
+.wide { display: block; width: 100%; height: auto; border: 1px solid var(--line); }
 .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .shots figure { margin: 0; }
 .shots img { border: 1px solid var(--line); display: block; }

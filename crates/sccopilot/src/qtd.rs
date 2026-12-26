@@ -10,7 +10,7 @@
 //! and the speed inside it, the distance left under it. The heading tape stays.
 
 use egui::{Align2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{ACCENT, BAD, BG_DEEP, GLOW, LINE, MUTED, OK, TEXT, WARN, icon};
+use sc_ui::{Skinned as _, col, icon};
 use scmon_model::{Quantum, QuantumState};
 
 use crate::flight::fmt_dist;
@@ -126,7 +126,7 @@ pub fn draw(
 
     // Tunnel background: the streaks pick up where the spool band left them (SPOOL_TUNNEL) and
     // speed up over a second and a half into the jump.
-    p.rect_filled(body, 2.0, BG_DEEP);
+    p.skin_fill(body, 2.0, col::deep());
     let since = jump_time(ui.ctx(), traveling, t).map(|s| (t - s) as f32);
     let ramp = since.map_or(0.0, |s| {
         let x = (s / 1.5).clamp(0.0, 1.0);
@@ -144,7 +144,7 @@ pub fn draw(
     if let Some(s) = since {
         flash(p, body, s);
     }
-    p.rect_stroke(body, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    p.skin_frame(body, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
 
     destination(p, body, attitude, q, fs);
 
@@ -188,7 +188,7 @@ fn flash(p: &Painter, r: Rect, s: f32) {
         clip.circle_filled(
             r.center(),
             reach * (0.1 + 1.0 * k) * (1.0 - f * 0.85),
-            GLOW.gamma_multiply(0.035 * fade),
+            col::glow().gamma_multiply(0.035 * fade),
         );
     }
     for i in 0..8 {
@@ -228,7 +228,7 @@ pub fn spool_rings(
 ) {
     let s = q.spool_ratio.clamp(0.0, 1.0);
     // Dim what is under the rings: the attitude column, or the nav ball (`round`, in space).
-    let dim = BG_DEEP.gamma_multiply(0.7 * (s * 2.0).min(1.0));
+    let dim = col::deep().gamma_multiply(0.7 * (s * 2.0).min(1.0));
     if round {
         p.circle_filled(attitude.center(), attitude.width() / 2.0, dim);
     } else {
@@ -343,13 +343,13 @@ pub fn remember(ctx: &egui::Context, q: Option<&Quantum>) -> Option<Quantum> {
 fn strip(p: &Painter, r: Rect, q: &Quantum, interrupted: bool, fs: f32) {
     // The row's background comes from pfd.
     let phase = match q.state {
-        _ if interrupted => ("INTERRUPTED", BAD),
-        QuantumState::Traveling => ("TRAVEL", GLOW),
-        _ if q.spool_ratio >= 1.0 && q.calibration_ratio >= 1.0 => ("READY", OK),
-        _ => ("ALIGN", WARN),
+        _ if interrupted => ("INTERRUPTED", col::bad()),
+        QuantumState::Traveling => ("TRAVEL", col::glow()),
+        _ if q.spool_ratio >= 1.0 && q.calibration_ratio >= 1.0 => ("READY", col::ok()),
+        _ => ("ALIGN", col::warn()),
     };
     let cells = [
-        ("QUANTUM".to_string(), ACCENT),
+        ("QUANTUM".to_string(), col::accent()),
         (phase.0.to_string(), phase.1),
     ];
     let cw = r.width() / cells.len() as f32;
@@ -358,7 +358,7 @@ fn strip(p: &Painter, r: Rect, q: &Quantum, interrupted: bool, fs: f32) {
         if i > 0 {
             p.line_segment(
                 [pos2(x, r.top() + 4.0), pos2(x, r.bottom() - 4.0)],
-                Stroke::new(1.0, LINE),
+                Stroke::new(1.0, col::line()),
             );
         }
         p.text(
@@ -393,7 +393,7 @@ fn tunnel(p: &Painter, r: Rect, speed: f32, alpha: f32, t: f64) {
         let alpha = (phase * 1.4).min(1.0) * (0.35 + 0.45 * speed) * a_mul;
         clip.line_segment(
             [a, b],
-            Stroke::new(1.0 + phase * 1.5, GLOW.gamma_multiply(alpha)),
+            Stroke::new(1.0 + phase * 1.5, col::glow().gamma_multiply(alpha)),
         );
     }
 }
@@ -411,7 +411,7 @@ fn align(p: &Painter, body: Rect, attitude: Rect, q: &Quantum, fs: f32, t: f64) 
     let ly = c.y + r + fs * 1.4;
     for (i, (radius, v, name)) in rings.into_iter().enumerate() {
         let v = v.clamp(0.0, 1.0);
-        let col = if v >= 1.0 { OK } else { GLOW };
+        let col = if v >= 1.0 { col::ok() } else { col::glow() };
         dial(p, c, radius, fs * 0.45, v, col, false);
         let (x, align) = if i == 0 {
             (c.x - fs * 0.8, Align2::RIGHT_CENTER)
@@ -432,7 +432,11 @@ fn align(p: &Painter, body: Rect, attitude: Rect, q: &Quantum, fs: f32, t: f64) 
     } else {
         0.6 + 0.4 * (t * 3.0).sin().abs() as f32
     };
-    let col = if ready { OK } else { WARN.gamma_multiply(k) };
+    let col = if ready {
+        col::ok()
+    } else {
+        col::warn().gamma_multiply(k)
+    };
     let s = r * 0.32;
     for (a, b) in [
         (vec2(-s, 0.0), vec2(-s * 0.35, 0.0)),
@@ -449,7 +453,7 @@ fn align(p: &Painter, body: Rect, attitude: Rect, q: &Quantum, fs: f32, t: f64) 
             Align2::CENTER_CENTER,
             "READY TO JUMP",
             font(fs * 1.3),
-            OK,
+            col::ok(),
         );
     }
 }
@@ -464,7 +468,7 @@ fn dial(p: &Painter, c: egui::Pos2, r: f32, w: f32, v: f32, fill: Color32, head:
         c + vec2(a.cos(), a.sin()) * r
     };
     let track = (0..STEPS).map(|i| at(i as f32 / STEPS as f32)).collect();
-    p.add(Shape::closed_line(track, Stroke::new(w, LINE)));
+    p.add(Shape::closed_line(track, Stroke::new(w, col::line())));
     let v = v.clamp(0.0, 1.0);
     if v <= 0.0 {
         return;
@@ -499,8 +503,8 @@ fn travel(
     let w = fs * 0.45;
     // The same two dials as while aligning: the outer one now fills with the jump, the inner one
     // (calibration) stays full. A dark disc inside keeps the readouts clear of the streaks.
-    p.circle_filled(c, r * 0.72 - w / 2.0, BG_DEEP.gamma_multiply(0.9));
-    dial(p, c, r * 0.72, w, 1.0, OK, false);
+    p.circle_filled(c, r * 0.72 - w / 2.0, col::deep().gamma_multiply(0.9));
+    dial(p, c, r * 0.72, w, 1.0, col::ok(), false);
     let start = start_distance(ui.ctx(), q);
     let done = match (start, q.distance_m) {
         (Some(s), Some(left)) => Some(progress(s, left)),
@@ -511,7 +515,7 @@ fn travel(
         ui.ctx()
             .animate_value_with_time(egui::Id::unique("sccopilot-qtd-progress"), d, 0.3)
     });
-    let fill = if interrupted { BAD } else { GLOW };
+    let fill = if interrupted { col::bad() } else { col::glow() };
     dial(p, c, r, w, shown.unwrap_or(0.0), fill, !interrupted);
     if interrupted {
         p.text(
@@ -519,14 +523,14 @@ fn travel(
             Align2::CENTER_CENTER,
             "QUANTUM",
             font(fs * 0.85),
-            MUTED,
+            col::muted(),
         );
         p.text(
             pos2(c.x, c.y - r * 0.08),
             Align2::CENTER_CENTER,
             "INTERRUPTED",
             font((r * 0.16).clamp(fs * 0.9, fs * 1.5)),
-            BAD,
+            col::bad(),
         );
     } else {
         p.text(
@@ -534,7 +538,7 @@ fn travel(
             Align2::CENTER_CENTER,
             "ETA",
             font(fs * 0.85),
-            MUTED,
+            col::muted(),
         );
         p.text(
             pos2(c.x, c.y - r * 0.08),
@@ -543,7 +547,7 @@ fn travel(
                 .filter(|s| s.is_finite())
                 .map_or("—".into(), fmt_eta),
             font((r * 0.28).clamp(fs * 1.3, fs * 2.4)),
-            GLOW,
+            col::glow(),
         );
     }
     p.text(
@@ -553,7 +557,7 @@ fn travel(
             .filter(|s| s.is_finite())
             .map_or("—".into(), |s| format!("{}/s", fmt_dist(s))),
         font(fs * 0.95),
-        TEXT,
+        col::text(),
     );
     // Under the ring, where the spool and calibration readouts were.
     let ly = c.y + r + fs * 1.4;
@@ -565,14 +569,14 @@ fn travel(
             q.distance_m.map_or("—".into(), |d| fmt_dist(d as f32))
         ),
         font(fs),
-        TEXT,
+        col::text(),
     );
     p.text(
         pos2(c.x + fs * 0.8, ly),
         Align2::LEFT_CENTER,
         done.map_or("—".into(), |d| format!("{:.0} %", d * 100.0)),
         font(fs),
-        GLOW,
+        col::glow(),
     );
 }
 
@@ -580,8 +584,8 @@ fn travel(
 fn destination(p: &Painter, body: Rect, attitude: Rect, q: &Quantum, fs: f32) {
     let (c, r) = rings(body, attitude, fs);
     let (text, color) = match q.destination.as_ref() {
-        Some(d) => (format!("{} {}", icon::MAP_PIN, d.name), TEXT),
-        None => ("NO TARGET".to_string(), MUTED),
+        Some(d) => (format!("{} {}", icon::MAP_PIN, d.name), col::text()),
+        None => ("NO TARGET".to_string(), col::muted()),
     };
     p.text(
         pos2(c.x, c.y - r - fs * 1.4),

@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post, put};
 use scmon_model::*;
@@ -12,6 +12,7 @@ use serde_json::Value;
 use utoipa::OpenApi;
 
 use super::Ctx;
+use crate::access::Grant;
 use crate::commands;
 use crate::error::Fail;
 use crate::game;
@@ -161,12 +162,14 @@ pub async fn player_actions(State(c): State<Ctx>) -> Result<Json<Vec<GameAction>
         (status = 409, body = ApiError), (status = 501, body = ApiError)))]
 pub async fn invoke(
     State(c): State<Ctx>,
+    Extension(grant): Extension<Grant>,
     Path(name): Path<String>,
     body: Option<Json<InvokeRequest>>,
 ) -> Changed {
     if !c.hub.writable() {
         return Err(Fail::unsupported());
     }
+    check_action(&c, &grant, &name).await?;
     let req = body.map(|b| b.0).unwrap_or_default();
     let outcome = game::trigger(&c.hub, &c.link, &name, req.hold_ms, req.confirm).await?;
     let ok = outcome.status == ActionStatus::Ok;
@@ -178,6 +181,55 @@ pub async fn invoke(
             ok,
         }),
     ))
+}
+
+/// Whether `grant` may trigger the game action `name`: its scope follows its catalog
+/// category; one the catalog does not list needs every right.
+pub(super) async fn check_action(c: &Ctx, grant: &Grant, name: &str) -> Result<(), Fail> {
+    let category = game::catalog(&c.hub, &c.link)
+        .await
+        .ok()
+        .and_then(|all| all.into_iter().find(|a| a.name == name))
+        .map(|a| a.category);
+    let scope = action_scope(name, category.as_deref());
+    if grant.allows(scope) {
+        Ok(())
+    } else {
+        Err(Fail::insufficient(scope))
+    }
+}
+
+/// Shown instead of a secret by `GET /system/config`; sent back, it keeps the secret as is.
+pub const HIDDEN: &str = "********";
+
+/// The settings without their secrets: the game passphrase, the tokens ScMon sends or takes,
+/// the salt of the token key.
+fn redacted(mut s: Settings) -> Settings {
+    for secret in [
+        &mut s.game.passphrase,
+        &mut s.api.token,
+        &mut s.forwarding.token,
+        &mut s.access.salt,
+    ] {
+        if !secret.is_empty() {
+            *secret = HIDDEN.to_string();
+        }
+    }
+    s
+}
+
+/// Puts the secrets back where a document sent [`HIDDEN`].
+fn unredacted(mut next: Settings, current: &Settings) -> Settings {
+    let keep = |v: &mut String, old: &str| {
+        if v == HIDDEN {
+            *v = old.to_string();
+        }
+    };
+    keep(&mut next.game.passphrase, &current.game.passphrase);
+    keep(&mut next.api.token, &current.api.token);
+    keep(&mut next.forwarding.token, &current.forwarding.token);
+    keep(&mut next.access.salt, &current.access.salt);
+    next
 }
 
 fn local_only(addr: &SocketAddr) -> Result<(), Fail> {
@@ -192,7 +244,7 @@ fn local_only(addr: &SocketAddr) -> Result<(), Fail> {
     }
 }
 
-/// ScMon's settings (only from this computer).
+/// ScMon's settings (only from this computer), the secrets shown as `********`.
 #[utoipa::path(get, path = "/system/config", tag = "System",
     responses((status = 200, body = Settings), (status = 403, body = ApiError)))]
 pub async fn get_config(
@@ -200,11 +252,13 @@ pub async fn get_config(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Result<Json<Settings>, Fail> {
     local_only(&addr)?;
-    Ok(Json(c.hub.settings()))
+    Ok(Json(redacted(c.hub.settings())))
 }
 
 /// Replaces ScMon's settings (only from this computer); missing fields take defaults. Also
 /// takes a partial document like `{"game": {"channel": "ptu"}}`, merged into the current one.
+/// A secret sent as `********` stays as it is; tokens and access are changed only in ScMon's
+/// window.
 #[utoipa::path(put, path = "/system/config", tag = "System", request_body = Settings,
     responses((status = 200, body = Settings), (status = 400, body = ApiError), (status = 403, body = ApiError)))]
 pub async fn put_config(
@@ -213,12 +267,14 @@ pub async fn put_config(
     Json(body): Json<Value>,
 ) -> Result<Json<Settings>, Fail> {
     local_only(&addr)?;
-    let mut current = serde_json::to_value(c.hub.settings()).unwrap_or_default();
+    let saved = c.hub.settings();
+    let mut current = serde_json::to_value(&saved).unwrap_or_default();
     merge(&mut current, body);
     let next: Settings =
         serde_json::from_value(current).map_err(|e| Fail::bad_request(e.to_string()))?;
-    crate::apply_settings(&c.hub, next.clone()).map_err(Fail::bad_request)?;
-    Ok(Json(next))
+    let next = unredacted(next, &saved);
+    crate::apply_settings(&c.hub, next).map_err(Fail::bad_request)?;
+    Ok(Json(redacted(c.hub.settings())))
 }
 
 /// JSON merge patch (RFC 7386).
@@ -257,8 +313,8 @@ pub async fn patch_forwarding(
     if let Some(on) = p.osc_enabled {
         s.osc.enabled = on;
     }
-    crate::apply_settings(&c.hub, s.clone()).map_err(Fail::bad_request)?;
-    Ok(Json(s))
+    crate::apply_settings(&c.hub, s).map_err(Fail::bad_request)?;
+    Ok(Json(redacted(c.hub.settings())))
 }
 
 /// Sets the heading marker; streams send it to every dashboard.
@@ -294,6 +350,23 @@ pub async fn delete_heading_marker(State(c): State<Ctx>) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_stay_home() {
+        let mut s = Settings::default();
+        s.game.passphrase = "words of the game".into();
+        s.forwarding.token = "site-secret".into();
+        s.access.salt = "salt-secret".into();
+        let shown = redacted(s.clone());
+        let text = serde_json::to_string(&shown).unwrap();
+        assert!(
+            !text.contains("words")
+                && !text.contains("site-secret")
+                && !text.contains("salt-secret")
+        );
+        assert_eq!(shown.api.token, "");
+        assert_eq!(unredacted(shown, &s), s);
+    }
 
     #[test]
     fn merge_patch() {

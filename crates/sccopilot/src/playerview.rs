@@ -5,13 +5,17 @@
 use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Galley, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
-use sc_ui::{BAD, BG_DEEP, GLOW, LINE, MODE, MUTED, OK, TEXT, WARN, icon};
+use sc_ui::{Skinned as _, col, icon};
 
 pub struct PlayerData<'a> {
     pub name: Option<&'a str>,
     pub crime_stat: Option<u32>,
     /// The balance, already grouped (`10,916,625`).
     pub balance: Option<String>,
+    /// The balance's colour: tinted green or red while it counts to a new value.
+    pub balance_color: Color32,
+    /// The change being counted (`+12,500`), already faded, beside the balance.
+    pub balance_change: Option<(String, Color32)>,
     /// From the widest place (system) to the narrowest.
     pub places: &'a [&'a str],
     pub jurisdiction: Option<&'a str>,
@@ -35,10 +39,10 @@ pub struct ContractData<'a> {
 /// The CrimeStat's colour: cyan when clean, amber for 1 and 2, red from 3.
 pub fn cs_color(cs: Option<u32>) -> Color32 {
     match cs {
-        None => MUTED,
-        Some(0) => MODE,
-        Some(1..=2) => WARN,
-        Some(_) => BAD,
+        None => col::muted(),
+        Some(0) => col::mode(),
+        Some(1..=2) => col::warn(),
+        Some(_) => col::bad(),
     }
 }
 
@@ -108,7 +112,7 @@ pub fn armistice_mark(p: &Painter, c: egui::Pos2, r: f32, color: Color32) {
     p.line_segment([guard, c - d * r * 0.62], Stroke::new(w * 1.8, color));
     // The slash, top left to bottom right, cut out of the blade by a dark edge.
     let s = vec2(-1.0, -1.0).normalized() * r * 0.95;
-    p.line_segment([c - s, c + s], Stroke::new(w * 3.2, BG_DEEP));
+    p.line_segment([c - s, c + s], Stroke::new(w * 3.2, col::deep()));
     p.line_segment([c - s, c + s], Stroke::new(w, color));
 }
 
@@ -135,53 +139,57 @@ fn lines(p: &Painter, text: &str, size: f32, color: Color32, w: f32, rows: usize
 /// Draws `g` with its top centred at `x`, returns its bottom.
 fn centred(p: &Painter, g: Arc<Galley>, x: f32, top: f32) -> f32 {
     let h = g.size().y;
-    p.galley(pos2(x - g.size().x / 2.0, top), g, TEXT);
+    p.galley(pos2(x - g.size().x / 2.0, top), g, col::text());
     top + h
 }
 
 /// A section's caption (spaced, dim) and a rule after it; returns the bottom.
 fn caption(p: &Painter, r: Rect, top: f32, text: &str, fs: f32) -> f32 {
-    let g = p.layout_no_wrap(sc_ui::spaced(text), FontId::proportional(fs * 0.85), MUTED);
+    let g = p.layout_no_wrap(
+        sc_ui::spaced(text),
+        FontId::proportional(fs * 0.85),
+        col::muted(),
+    );
     let y = top + g.size().y / 2.0;
     p.line_segment(
         [
             pos2(r.left() + g.size().x + fs * 0.6, y),
             pos2(r.right(), y),
         ],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0, col::line()),
     );
     let h = g.size().y;
-    p.galley(pos2(r.left(), top), g, MUTED);
+    p.galley(pos2(r.left(), top), g, col::muted());
     top + h
 }
 
 pub fn fps_color(fps: f32) -> Color32 {
     if fps >= 30.0 {
-        OK
+        col::ok()
     } else if fps >= 20.0 {
-        WARN
+        col::warn()
     } else {
-        BAD
+        col::bad()
     }
 }
 
 pub fn ping_color(ms: f32) -> Color32 {
     if ms < 80.0 {
-        OK
+        col::ok()
     } else if ms < 150.0 {
-        WARN
+        col::warn()
     } else {
-        BAD
+        col::bad()
     }
 }
 
 pub fn server_fps_color(fps: f32) -> Color32 {
     if fps >= 15.0 {
-        OK
+        col::ok()
     } else if fps >= 6.0 {
-        WARN
+        col::warn()
     } else {
-        BAD
+        col::bad()
     }
 }
 
@@ -195,7 +203,13 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     let mut y = r.top() + fs * 0.2;
     y = centred(
         p,
-        line(p, &d.name.unwrap_or("—").to_uppercase(), fs * 2.1, TEXT, w),
+        line(
+            p,
+            &d.name.unwrap_or("—").to_uppercase(),
+            fs * 2.1,
+            col::text(),
+            w,
+        ),
         x,
         y,
     );
@@ -223,7 +237,7 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     p.galley(pos2(tx, mid - g.size().y / 2.0), g.clone(), color);
     if d.armistice {
         let c = pos2(tx + g.size().x + gap * 2.0 + bh / 2.0, mid);
-        armistice_mark(p, c, bh * 0.46, GLOW);
+        armistice_mark(p, c, bh * 0.46, col::glow());
     }
     y += bh;
 
@@ -233,14 +247,26 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     job.append(
         d.balance.as_deref().unwrap_or("—"),
         0.0,
-        egui::TextFormat::simple(FontId::proportional(fs * 2.7), GLOW),
+        egui::TextFormat::simple(FontId::proportional(fs * 2.7), d.balance_color),
     );
     job.append(
         "  aUEC",
         0.0,
-        egui::TextFormat::simple(FontId::proportional(fs * 1.1), MUTED),
+        egui::TextFormat::simple(FontId::proportional(fs * 1.1), col::muted()),
     );
-    y = centred(p, p.layout_job(job), x, y);
+    let g = p.layout_job(job);
+    let (right, top, h) = (x + g.size().x / 2.0, y, g.size().y);
+    y = centred(p, g, x, y);
+    // The change beside it while it counts, not moving the balance.
+    if let Some((text, color)) = &d.balance_change {
+        p.text(
+            pos2(right + fs * 0.8, top + h / 2.0),
+            Align2::LEFT_CENTER,
+            text,
+            FontId::proportional(fs * 1.2),
+            *color,
+        );
+    }
 
     // The session along the bottom: four cells.
     let cell_h = fs * 3.4;
@@ -249,22 +275,26 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
         (
             "SHARD",
             d.shard.unwrap_or("—").to_string(),
-            if d.shard.is_some() { TEXT } else { MUTED },
+            if d.shard.is_some() {
+                col::text()
+            } else {
+                col::muted()
+            },
         ),
         (
             "FPS",
             d.fps.map_or("—".into(), |f| format!("{f:.0}")),
-            d.fps.map_or(MUTED, fps_color),
+            d.fps.map_or(col::muted(), fps_color),
         ),
         (
             "PING",
             d.ping_ms.map_or("—".into(), |m| format!("{m:.0} ms")),
-            d.ping_ms.map_or(MUTED, ping_color),
+            d.ping_ms.map_or(col::muted(), ping_color),
         ),
         (
             "SERVER FPS",
             d.server_fps.map_or("—".into(), |f| format!("{f:.0}")),
-            d.server_fps.map_or(MUTED, server_fps_color),
+            d.server_fps.map_or(col::muted(), server_fps_color),
         ),
     ];
     let gap = fs * 0.4;
@@ -275,14 +305,14 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
         let cw = if i == 0 { unit * 2.0 } else { unit };
         let b = Rect::from_min_size(pos2(cx, strip.top()), vec2(cw, cell_h));
         cx += cw + gap;
-        p.rect_filled(b, 2.0, BG_DEEP);
-        p.rect_stroke(b, 2.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        p.skin_fill(b, 2.0, col::deep());
+        p.skin_frame(b, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
         p.text(
             pos2(b.center().x, b.top() + fs * 0.85),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(fs * 0.85),
-            MUTED,
+            col::muted(),
         );
         let g = line(p, &value, fs * 1.45, color, cw - fs * 0.6);
         p.galley(
@@ -314,36 +344,36 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     match d.places.split_last() {
         Some((here, up)) => {
             if !up.is_empty() {
-                let g = lines(p, &up.join(" › "), fs * 1.2, MUTED, cw, 2);
-                text_at(&mut y, g, left.left(), MUTED, 0.15);
+                let g = lines(p, &up.join(" › "), fs * 1.2, col::muted(), cw, 2);
+                text_at(&mut y, g, left.left(), col::muted(), 0.15);
             }
             let g = lines(
                 p,
                 &format!("{}  {here}", icon::MAP_PIN),
                 fs * 1.65,
-                TEXT,
+                col::text(),
                 cw,
                 2,
             );
-            text_at(&mut y, g, left.left(), TEXT, 0.3);
+            text_at(&mut y, g, left.left(), col::text(), 0.3);
             if let Some(j) = d.jurisdiction {
-                let g = line(p, j, fs * 1.2, MUTED, cw);
-                text_at(&mut y, g, left.left(), MUTED, 0.15);
+                let g = line(p, j, fs * 1.2, col::muted(), cw);
+                text_at(&mut y, g, left.left(), col::muted(), 0.15);
             }
             if d.armistice {
                 let g = line(
                     p,
                     &format!("{} ARMISTICE ZONE", icon::SHIELD_CHECK),
                     fs * 1.2,
-                    OK,
+                    col::ok(),
                     cw,
                 );
-                text_at(&mut y, g, left.left(), OK, 0.15);
+                text_at(&mut y, g, left.left(), col::ok(), 0.15);
             }
         }
         None => {
-            let g = line(p, "NO LOCATION", fs * 1.35, MUTED, cw);
-            text_at(&mut y, g, left.left(), MUTED, 0.0);
+            let g = line(p, "NO LOCATION", fs * 1.35, col::muted(), cw);
+            text_at(&mut y, g, left.left(), col::muted(), 0.0);
         }
     }
     bottom = bottom.max(y);
@@ -353,7 +383,10 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     let mut y = caption(p, right, right.top(), "contract", fs) + fs * 0.4;
     match &d.contract {
         Some(c) => {
-            for (text, size, color, rows) in [(c.title, 1.25, TEXT, 3), (c.giver, 1.05, MUTED, 1)] {
+            for (text, size, color, rows) in [
+                (c.title, 1.25, col::text(), 3),
+                (c.giver, 1.05, col::muted(), 1),
+            ] {
                 if !text.is_empty() {
                     let g = lines(p, text, fs * size, color, cw, rows);
                     text_at(&mut y, g, x, color, 0.15);
@@ -365,15 +398,15 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
                     p,
                     &format!("{}  {o}", icon::CROSSHAIR),
                     fs * 1.1,
-                    GLOW,
+                    col::glow(),
                     cw,
                     2,
                 );
-                text_at(&mut y, g, x, GLOW, 0.4);
+                text_at(&mut y, g, x, col::glow(), 0.4);
             }
             if c.total > 0 {
                 let count = format!("{}/{}", c.done, c.total);
-                let g = p.layout_no_wrap(count, FontId::proportional(fs * 1.05), TEXT);
+                let g = p.layout_no_wrap(count, FontId::proportional(fs * 1.05), col::text());
                 let bar = Rect::from_min_max(
                     pos2(x, y),
                     pos2(right.right() - g.size().x - fs * 0.6, y + fs * 0.7),
@@ -384,22 +417,22 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
                         bar.center().y - g.size().y / 2.0,
                     ),
                     g,
-                    TEXT,
+                    col::text(),
                 );
                 let ratio = c
                     .progress
                     .unwrap_or(c.done as f32 / c.total as f32)
                     .clamp(0.0, 1.0);
-                p.rect_filled(bar, 1.0, LINE);
+                p.rect_filled(bar, 1.0, col::line());
                 let mut fill = bar;
                 fill.set_width(bar.width() * ratio);
-                p.rect_filled(fill, 1.0, OK);
+                p.rect_filled(fill, 1.0, col::ok());
                 y = bar.bottom();
             }
         }
         None => {
-            let g = line(p, "NO TRACKED CONTRACT", fs * 1.2, MUTED, cw);
-            text_at(&mut y, g, x, MUTED, 0.0);
+            let g = line(p, "NO TRACKED CONTRACT", fs * 1.2, col::muted(), cw);
+            text_at(&mut y, g, x, col::muted(), 0.0);
         }
     }
     bottom = bottom.max(y);
@@ -416,20 +449,20 @@ mod tests {
 
     #[test]
     fn crime_stat_colours() {
-        assert_eq!(cs_color(None), MUTED);
-        assert_eq!(cs_color(Some(0)), MODE);
-        assert_eq!(cs_color(Some(2)), WARN);
-        assert_eq!(cs_color(Some(5)), BAD);
+        assert_eq!(cs_color(None), col::muted());
+        assert_eq!(cs_color(Some(0)), col::mode());
+        assert_eq!(cs_color(Some(2)), col::warn());
+        assert_eq!(cs_color(Some(5)), col::bad());
     }
 
     #[test]
     fn session_colours() {
-        assert_eq!(fps_color(60.0), OK);
-        assert_eq!(fps_color(25.0), WARN);
-        assert_eq!(fps_color(10.0), BAD);
-        assert_eq!(ping_color(40.0), OK);
-        assert_eq!(ping_color(200.0), BAD);
-        assert_eq!(server_fps_color(30.0), OK);
-        assert_eq!(server_fps_color(3.0), BAD);
+        assert_eq!(fps_color(60.0), col::ok());
+        assert_eq!(fps_color(25.0), col::warn());
+        assert_eq!(fps_color(10.0), col::bad());
+        assert_eq!(ping_color(40.0), col::ok());
+        assert_eq!(ping_color(200.0), col::bad());
+        assert_eq!(server_fps_color(30.0), col::ok());
+        assert_eq!(server_fps_color(3.0), col::bad());
     }
 }

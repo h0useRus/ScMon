@@ -394,6 +394,44 @@ pub fn wait_for_process(pid: u32, timeout: Duration) {
     }
 }
 
+// ------------------------------------------------------------------ who is calling
+
+/// The program at the other end of a TCP connection to ScMon on this computer: `client` is its
+/// address as ScMon saw it, `server_port` ScMon's port. IPv4 only (ScCoPilot uses 127.0.0.1);
+/// only this user's processes can be looked into.
+pub fn peer_exe(client: std::net::SocketAddr, server_port: u16) -> Option<std::path::PathBuf> {
+    let std::net::SocketAddr::V4(client) = client else {
+        return None;
+    };
+    // /proc/net/tcp prints the address as the kernel holds it (network order read natively).
+    let local = format!(
+        "{:08X}:{:04X}",
+        u32::from_ne_bytes(client.ip().octets()),
+        client.port()
+    );
+    let remote_port = format!(":{server_port:04X}");
+    let table = std::fs::read_to_string("/proc/net/tcp").ok()?;
+    let inode = table.lines().skip(1).find_map(|line| {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        (cols.get(1) == Some(&local.as_str())
+            && cols.get(2).is_some_and(|r| r.ends_with(&remote_port)))
+        .then(|| cols.get(9).map(|s| s.to_string()))
+        .flatten()
+    })?;
+    let socket = format!("socket:[{inode}]");
+    for proc in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Ok(fds) = std::fs::read_dir(proc.path().join("fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            if std::fs::read_link(fd.path()).is_ok_and(|t| t.as_os_str() == socket.as_str()) {
+                return std::fs::read_link(proc.path().join("exe")).ok();
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

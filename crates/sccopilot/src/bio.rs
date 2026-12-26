@@ -5,7 +5,7 @@
 use std::f32::consts::PI;
 
 use egui::{Align2, Color32, FontId, Painter, Rect, Response, Sense, Stroke, pos2, vec2};
-use sc_ui::{BAD, GLOW, LINE, LINE_STRONG, MUTED, OK, TEXT, WARN, icon, level_color};
+use sc_ui::{Skinned as _, col, icon, level_color};
 use scmon_model::{BodyPart, Environment, Gauge, Locomotion, Vitals};
 
 use crate::pfd::{ROW_FILL, mode_box, mode_box_size, readout};
@@ -41,7 +41,7 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
 
     // Mode row: BIO boxed in cyan in the first cell, the locomotion and the pulse after it.
     let row = Rect::from_min_size(rect.min, vec2(rect.width(), fs * 2.0));
-    p.rect_filled(row, 4.0, ROW_FILL);
+    p.skin_fill(row, 4.0, ROW_FILL);
     let cell = Rect::from_min_size(row.min, vec2(row.width() / 6.0, row.height()));
     mode_box(
         &p,
@@ -54,7 +54,7 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
             pos2(cell.right(), cell.top() + 4.0),
             pos2(cell.right(), cell.bottom() - 4.0),
         ],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0, col::line()),
     );
     let loco = match d.locomotion {
         Locomotion::Eva => "EVA",
@@ -65,13 +65,13 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
         Align2::LEFT_CENTER,
         format!("{}  {loco}", icon::PERSON_SIMPLE_WALK),
         font(fs),
-        GLOW,
+        col::glow(),
     );
     let breathable = d.environment.map(|e| e.breathable);
     let (air, air_c) = match breathable {
-        Some(true) => ("AIR OK", OK),
-        Some(false) => ("NO AIR", WARN),
-        None => ("AIR —", MUTED),
+        Some(true) => ("AIR OK", col::ok()),
+        Some(false) => ("NO AIR", col::warn()),
+        None => ("AIR —", col::muted()),
     };
     p.text(
         pos2(row.right() - fs, row.center().y),
@@ -144,37 +144,40 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
     let grav = v.map(|v| v.gravity_g);
     let pres = v.map(|v| v.pressure);
     let dash = || "—".to_string();
-    let items: [(&str, String, Color32); 3] = [
+    let items: [(&str, String, &str, Color32); 3] = [
         (
-            "EXT °C",
+            "EXT",
             ext.map_or_else(dash, |c| format!("{c:.0}")),
-            ext.map_or(MUTED, |c| {
+            "°C",
+            ext.map_or(col::muted(), |c| {
                 if (-20.0..=45.0).contains(&c) {
-                    TEXT
+                    col::text()
                 } else {
-                    WARN
+                    col::warn()
                 }
             }),
         ),
         (
-            "GRAV G",
+            "GRAV",
             grav.map_or_else(dash, |g| format!("{g:.2}")),
-            grav.map_or(MUTED, |_| TEXT),
+            "g",
+            grav.map_or(col::muted(), |_| col::text()),
         ),
         (
-            "PRESS hPa",
+            "PRESS",
             pres.map_or_else(dash, |p| format!("{p:.0}")),
-            pres.map_or(MUTED, |_| TEXT),
+            "hPa",
+            pres.map_or(col::muted(), |_| col::text()),
         ),
     ];
     let n = items.len() as f32;
     let bw = (ro_r.width() - gap * (n - 1.0)) / n;
-    for (i, (title, value, color)) in items.into_iter().enumerate() {
+    for (i, (title, value, unit, color)) in items.into_iter().enumerate() {
         let b = Rect::from_min_size(
             pos2(ro_r.left() + (bw + gap) * i as f32, ro_r.top()),
             vec2(bw, ro_r.height()),
         );
-        readout(&p, b, title, value, color, fs * 0.9);
+        readout(&p, b, title, value, unit, color, fs * 0.9);
     }
 
     (resp, part)
@@ -199,7 +202,7 @@ impl Ring {
             glyph,
             fill: r,
             value: r.map_or("—".into(), |r| format!("{:.0}", r * 100.0)),
-            color: r.map_or(MUTED, level_color),
+            color: r.map_or(col::muted(), level_color),
             blink: r.is_some_and(|r| r < 0.25),
         }
     }
@@ -213,7 +216,7 @@ impl Ring {
             fill: c.map(|c| ((c - 30.0) / 12.0).clamp(0.0, 1.0)),
             value: c.map_or("—".into(), |c| format!("{c:.1}°")),
             color,
-            blink: color == BAD,
+            blink: color == col::bad(),
         }
     }
 
@@ -226,17 +229,17 @@ impl Ring {
             fill: bpm.map(|b| ((b - 40.0) / 160.0).clamp(0.0, 1.0)),
             value: bpm.map_or("—".into(), |b| format!("{b:.0}")),
             color,
-            blink: color == BAD,
+            blink: color == col::bad(),
         }
     }
 
     /// Intoxication level 0..100: amber when above 0, red from 75.
     fn intoxication(level: Option<i32>) -> Self {
         let color = match level {
-            None => MUTED,
-            Some(l) if l >= 75 => BAD,
-            Some(l) if l > 0 => WARN,
-            Some(_) => OK,
+            None => col::muted(),
+            Some(l) if l >= 75 => col::bad(),
+            Some(l) if l > 0 => col::warn(),
+            Some(_) => col::ok(),
         };
         Ring {
             title: "INTOX",
@@ -244,7 +247,7 @@ impl Ring {
             fill: level.map(|l| (l as f32 / 100.0).clamp(0.0, 1.0)),
             value: level.map_or("—".into(), |l| l.to_string()),
             color,
-            blink: color == BAD,
+            blink: color == col::bad(),
         }
     }
 
@@ -257,7 +260,7 @@ impl Ring {
             fill: rate.map(|r| r.clamp(0.0, 1.0)),
             value: rate.map_or("—".into(), |r| format!("{r:.2}")),
             color,
-            blink: color == BAD,
+            blink: color == col::bad(),
         }
     }
 }
@@ -266,30 +269,30 @@ impl Ring {
 /// 40.
 fn temp_color(c: Option<f32>) -> Color32 {
     match c {
-        None => MUTED,
-        Some(c) if !(33.0..=40.0).contains(&c) => BAD,
-        Some(c) if !(35.0..=38.5).contains(&c) => WARN,
-        Some(_) => OK,
+        None => col::muted(),
+        Some(c) if !(33.0..=40.0).contains(&c) => col::bad(),
+        Some(c) if !(35.0..=38.5).contains(&c) => col::warn(),
+        Some(_) => col::ok(),
     }
 }
 
 /// A heart rate's colour (bpm): 50 to 120 nominal, amber outside, red below 40 or above 160.
 fn pulse_color(bpm: Option<f32>) -> Color32 {
     match bpm {
-        None => MUTED,
-        Some(b) if !(40.0..=160.0).contains(&b) => BAD,
-        Some(b) if !(50.0..=120.0).contains(&b) => WARN,
-        Some(_) => OK,
+        None => col::muted(),
+        Some(b) if !(40.0..=160.0).contains(&b) => col::bad(),
+        Some(b) if !(50.0..=120.0).contains(&b) => col::warn(),
+        Some(_) => col::ok(),
     }
 }
 
 /// A radiation rate's colour (R/s): amber from 0.05, red from 0.5.
 fn rad_color(rate: Option<f32>) -> Color32 {
     match rate {
-        None => MUTED,
-        Some(r) if r >= 0.5 => BAD,
-        Some(r) if r > 0.05 => WARN,
-        Some(_) => OK,
+        None => col::muted(),
+        Some(r) if r >= 0.5 => col::bad(),
+        Some(r) if r > 0.05 => col::warn(),
+        Some(_) => col::ok(),
     }
 }
 
@@ -305,7 +308,7 @@ fn ring_row(p: &Painter, cell: Rect, ring: &Ring, fs: f32, t: f64) {
     let sweep = PI * 1.5;
     p.add(egui::Shape::line(
         w::arc_points(c, rad, start, start + sweep),
-        Stroke::new(width, LINE_STRONG),
+        Stroke::new(width, col::line_strong()),
     ));
     let blink_off = ring.blink && (t * 2.0).fract() > 0.6;
     if let Some(v) = ring.fill.map(|v| v.clamp(0.0, 1.0))
@@ -329,7 +332,11 @@ fn ring_row(p: &Painter, cell: Rect, ring: &Ring, fs: f32, t: f64) {
         Align2::CENTER_CENTER,
         &ring.value,
         font(d * big),
-        if ring.fill.is_some() { TEXT } else { MUTED },
+        if ring.fill.is_some() {
+            col::text()
+        } else {
+            col::muted()
+        },
     );
     let at = c + vec2(0.0, rad * 0.5);
     if ring.glyph == icon::PLUS {
@@ -345,7 +352,7 @@ fn ring_row(p: &Painter, cell: Rect, ring: &Ring, fs: f32, t: f64) {
         Align2::CENTER_CENTER,
         ring.title,
         font((d * 0.085).clamp(fs * 0.7, fs)),
-        MUTED,
+        col::muted(),
     );
 }
 
@@ -355,23 +362,23 @@ mod tests {
 
     #[test]
     fn ring_colours() {
-        assert_eq!(Ring::level("", "", Some(0.1)).color, BAD);
+        assert_eq!(Ring::level("", "", Some(0.1)).color, col::bad());
         assert!(Ring::level("", "", Some(0.1)).blink);
-        assert_eq!(Ring::level("", "", Some(0.3)).color, WARN);
-        assert_eq!(Ring::level("", "", None).color, MUTED);
-        assert_eq!(temp_color(Some(37.0)), OK);
-        assert_eq!(temp_color(Some(34.0)), WARN);
-        assert_eq!(temp_color(Some(39.0)), WARN);
-        assert_eq!(temp_color(Some(41.0)), BAD);
-        assert_eq!(temp_color(Some(32.0)), BAD);
-        assert_eq!(rad_color(Some(0.01)), OK);
-        assert_eq!(rad_color(Some(0.2)), WARN);
+        assert_eq!(Ring::level("", "", Some(0.3)).color, col::warn());
+        assert_eq!(Ring::level("", "", None).color, col::muted());
+        assert_eq!(temp_color(Some(37.0)), col::ok());
+        assert_eq!(temp_color(Some(34.0)), col::warn());
+        assert_eq!(temp_color(Some(39.0)), col::warn());
+        assert_eq!(temp_color(Some(41.0)), col::bad());
+        assert_eq!(temp_color(Some(32.0)), col::bad());
+        assert_eq!(rad_color(Some(0.01)), col::ok());
+        assert_eq!(rad_color(Some(0.2)), col::warn());
         assert!(Ring::radiation(Some(0.8)).blink);
-        assert_eq!(pulse_color(Some(72.0)), OK);
-        assert_eq!(pulse_color(Some(130.0)), WARN);
-        assert_eq!(pulse_color(Some(170.0)), BAD);
-        assert_eq!(Ring::intoxication(Some(0)).color, OK);
-        assert_eq!(Ring::intoxication(Some(30)).color, WARN);
+        assert_eq!(pulse_color(Some(72.0)), col::ok());
+        assert_eq!(pulse_color(Some(130.0)), col::warn());
+        assert_eq!(pulse_color(Some(170.0)), col::bad());
+        assert_eq!(Ring::intoxication(Some(0)).color, col::ok());
+        assert_eq!(Ring::intoxication(Some(30)).color, col::warn());
         assert!(Ring::intoxication(Some(80)).blink);
     }
 }

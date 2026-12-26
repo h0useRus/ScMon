@@ -1,0 +1,22 @@
+# The tiles of the promo picture, in order: skin|class name|name|manufacturer|caption|event
+# event: missile, prox, thr (warnings), ground (a ground vehicle's display) or nothing.
+aegis|AEGS_Gladius|Aegis Gladius|Aegis Dynamics|Gladius|missile
+anvil|ANVL_Hornet_F7A|Anvil F7A Hornet|Anvil Aerospace|F7A Hornet|
+aopoa|XIAN_Scout|Aopoa Khartu-al|Aopoa|Khartu-al|
+argo|ARGO_MOLE|Argo MOLE|Argo Astronautics|MOLE|prox
+banu|BANU_Defender|Banu Defender|Banu|Defender|
+outland|CNOU_Nomad|C.O. Nomad|Consolidated Outland|Nomad|prox
+crusader|CRUS_Starlifter|Crusader C2 Hercules|Crusader Industries|C2 Hercules|
+drake|DRAK_Cutlass_Black|Drake Cutlass Black|Drake Interplanetary|Cutlass Black|thr
+esperia|ESPR_Talon|Esperia Talon|Esperia|Talon|missile
+gatac|GAMA_Railen|Gatac Railen|Gatac Manufacture|Railen|
+greycat|GRIN_ROC|Greycat ROC|Greycat Industrial|ROC|ground
+greys|GLSN_Shiv|Grey's Shiv|Grey's Market|Shiv|thr
+kruger|KRIG_L21_Wolf|Kruger L-21 Wolf|Kruger Intergalactic|L-21 Wolf|
+mirai|MRAI_Guardian|Mirai Guardian|Mirai|Guardian|missile
+misc|MISC_Freelancer|MISC Freelancer|MISC|Freelancer|
+origin|ORIG_400i|Origin 400i|Origin Jumpworks|400i|
+rsi|RSI_Constellation_Taurus|RSI Constellation Taurus|Roberts Space Industries|Constellation Taurus|prox
+tumbril|TMBL_Cyclone|Tumbril Cyclone|Tumbril Land Systems|Cyclone|ground
+vanduul|VNCL_Scythe|Vanduul Scythe|Vanduul|Scythe|missile
+default|AEGS_Avenger|Aegis Avenger|Aegis Dynamics|any other manufacturer|

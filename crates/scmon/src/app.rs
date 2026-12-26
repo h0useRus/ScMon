@@ -1,6 +1,8 @@
 //! The settings window (egui + gob-ui, the RSI launcher's colors). Closing it hides it in
 //! the tray; Quit is in the tray menu.
 
+mod access;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,6 +51,7 @@ enum Page {
     Status,
     Game,
     Api,
+    Access,
     Forwarding,
     Osc,
     General,
@@ -90,6 +93,12 @@ pub struct ScMonApp {
     updater: crate::update::Updater,
     /// The community logo of the About section, loaded on first show.
     community_logo: Option<egui::TextureHandle>,
+    /// The new token dialog, while open.
+    token_editor: Option<access::ScopeChoice>,
+    /// A token just made, shown once.
+    new_token: Option<String>,
+    /// The program's access request on screen.
+    consent: Option<access::Consent>,
 }
 
 impl ScMonApp {
@@ -139,6 +148,15 @@ impl ScMonApp {
             instance,
             Box::new(move || crate::tray::WindowControl::show(&shower)),
         );
+        // A program's access request brings the window up.
+        let shower = Shower {
+            window,
+            ctx: cc.egui_ctx.clone(),
+        };
+        let _ = hub
+            .access
+            .wake
+            .set(Box::new(move || crate::tray::WindowControl::show(&shower)));
 
         let mut app = Self {
             hub,
@@ -156,6 +174,9 @@ impl ScMonApp {
             trimmer: Default::default(),
             updater: Default::default(),
             community_logo: None,
+            token_editor: None,
+            new_token: None,
+            consent: None,
         };
         // A new version found on start installs right away (Windows: the setup's UAC prompt).
         if app.draft.general.check_updates && crate::update::enabled() {
@@ -227,12 +248,15 @@ impl ScMonApp {
 
     fn dirty(&self) -> bool {
         let saved = self.hub.settings();
+        // Access is saved as it changes, not with the draft.
+        let mut draft = self.draft.clone();
+        draft.access = saved.access.clone();
         let ports: Vec<u16> = self
             .ports_text
             .split([',', ' ', ';'])
             .filter_map(|p| p.trim().parse().ok())
             .collect();
-        self.draft != saved
+        draft != saved
             || ports != saved.game.ports
             || self.headers_text != saved.forwarding.headers.join("\n")
             || self.resources_text != saved.forwarding.resources.join(", ")
@@ -240,10 +264,11 @@ impl ScMonApp {
 
     // ---------------------------------------------------------------- pages
 
-    const PAGES: [(Page, &'static str, &'static str); 6] = [
+    const PAGES: [(Page, &'static str, &'static str); 7] = [
         (Page::Status, icon::PULSE, "nav-status"),
         (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
         (Page::Api, icon::PLUGS_CONNECTED, "nav-api"),
+        (Page::Access, icon::SHIELD_CHECK, "nav-access"),
         (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
         (Page::Osc, icon::BROADCAST, "nav-osc"),
         (Page::General, icon::GEAR_SIX, "nav-general"),
@@ -1126,12 +1151,15 @@ impl eframe::App for ScMonApp {
             ui.add_space(4.0);
         });
         self.first_passphrase_dialog(root.ctx());
+        self.consent_dialog(root.ctx());
+        self.token_dialogs(root.ctx());
         let frame = egui::Frame::central_panel(&root.ctx().global_style()).inner_margin(18);
         egui::CentralPanel::default().frame(frame).show(root, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                 Page::Status => self.status_page(ui),
                 Page::Game => self.game_page(ui),
                 Page::Api => self.api_page(ui),
+                Page::Access => self.access_page(ui),
                 Page::Forwarding => self.forwarding_page(ui),
                 Page::Osc => self.osc_page(ui),
                 Page::General => self.general_page(ui),

@@ -320,3 +320,91 @@ pub fn wait_for_process(pid: u32, timeout: std::time::Duration) {
         }
     }
 }
+
+// ------------------------------------------------------------------ who is calling
+
+/// The program at the other end of a TCP connection to ScMon on this computer: `client` is its
+/// address as ScMon saw it, `server_port` ScMon's port. IPv4 only (ScCoPilot uses 127.0.0.1).
+pub fn peer_exe(client: std::net::SocketAddr, server_port: u16) -> Option<std::path::PathBuf> {
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS,
+    };
+    use windows::Win32::Networking::WinSock::AF_INET;
+    let std::net::SocketAddr::V4(client) = client else {
+        return None;
+    };
+    // The table: a count, then the rows (u64 for alignment).
+    let mut size = 0u32;
+    let mut buf: Vec<u64> = Vec::new();
+    for _ in 0..3 {
+        buf = vec![0; (size as usize).div_ceil(8) + 1];
+        // SAFETY: the buffer holds `size` bytes; the call writes at most that and says how
+        // much it needs when it is too small.
+        let r = unsafe {
+            GetExtendedTcpTable(
+                Some(buf.as_mut_ptr().cast()),
+                &mut size,
+                false,
+                u32::from(AF_INET.0),
+                TCP_TABLE_OWNER_PID_CONNECTIONS,
+                0,
+            )
+        };
+        if r == 0 {
+            break;
+        }
+        if r != windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER.0 {
+            return None;
+        }
+    }
+    let bytes = buf.len() * 8;
+    if bytes < 4 {
+        return None;
+    }
+    // SAFETY: the table starts with its row count (u32), the rows follow at offset 4, aligned
+    // by the call; the count is checked against the buffer.
+    let rows = unsafe {
+        let count = *(buf.as_ptr().cast::<u32>()) as usize;
+        let first = buf
+            .as_ptr()
+            .cast::<u8>()
+            .add(4)
+            .cast::<MIB_TCPROW_OWNER_PID>();
+        if 4 + count * std::mem::size_of::<MIB_TCPROW_OWNER_PID>() > bytes {
+            return None;
+        }
+        std::slice::from_raw_parts(first, count)
+    };
+    // Ports are in network order in the low 16 bits; addresses in network order.
+    let port = |p: u32| u16::from_be(p as u16);
+    let pid = rows.iter().find_map(|r| {
+        let local = std::net::Ipv4Addr::from(r.dwLocalAddr.to_ne_bytes());
+        (local == *client.ip()
+            && port(r.dwLocalPort) == client.port()
+            && port(r.dwRemotePort) == server_port)
+            .then_some(r.dwOwningPid)
+    })?;
+    exe_of(pid)
+}
+
+fn exe_of(pid: u32) -> Option<std::path::PathBuf> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+    // SAFETY: the handle is closed below; the name buffer is as long as `len` says.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut name = [0u16; 1024];
+        let mut len = name.len() as u32;
+        let ok =
+            QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        ok.ok()?;
+        Some(std::path::PathBuf::from(String::from_utf16_lossy(
+            &name[..len as usize],
+        )))
+    }
+}

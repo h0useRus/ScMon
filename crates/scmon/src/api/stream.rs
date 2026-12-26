@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -20,6 +20,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use utoipa::OpenApi;
 
 use super::Ctx;
+use crate::access::Grant;
 use crate::commands;
 use crate::error::Fail;
 use crate::game;
@@ -65,7 +66,25 @@ fn rate(ctx: &Ctx, asked: Option<f32>) -> Duration {
 }
 
 /// `single`: data is the envelope itself; otherwise a [`ResourceUpdate`].
-fn sse(ctx: Ctx, resources: Vec<String>, q: StreamQuery, single: bool) -> SseResponse {
+/// The resources (and events) `grant` may not read, as a 403.
+fn check_reads(grant: &Grant, resources: &[String], events: bool) -> Result<(), Fail> {
+    if let Some(r) = resources.iter().find(|r| !grant.allows_read(r)) {
+        return Err(Fail::insufficient(scmon_model::read_scope(r)));
+    }
+    if events && !grant.allows("events.read") {
+        return Err(Fail::insufficient("events.read"));
+    }
+    Ok(())
+}
+
+/// Ends when the client goes, or its token is revoked or expires.
+fn sse(
+    ctx: Ctx,
+    grant: Grant,
+    resources: Vec<String>,
+    q: StreamQuery,
+    single: bool,
+) -> SseResponse {
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
     let period = rate(&ctx, q.rate_hz);
     tokio::spawn(async move {
@@ -76,6 +95,9 @@ fn sse(ctx: Ctx, resources: Vec<String>, q: StreamQuery, single: bool) -> SseRes
         loop {
             tokio::select! {
                 _ = tick.tick() => {
+                    if !ctx.hub.access.still_valid(&ctx.hub, &grant) {
+                        return;
+                    }
                     let view = View::new(&ctx.hub);
                     for r in &resources {
                         let Some(value) = view.get(r) else { continue };
@@ -125,6 +147,7 @@ fn sse(ctx: Ctx, resources: Vec<String>, q: StreamQuery, single: bool) -> SseRes
         content_type = "text/event-stream"), (status = 400, body = ApiError)))]
 pub async fn stream_many(
     State(c): State<Ctx>,
+    Extension(grant): Extension<Grant>,
     Query(q): Query<StreamQuery>,
 ) -> Result<SseResponse, Fail> {
     let list = match q.resources.as_deref() {
@@ -132,31 +155,37 @@ pub async fn stream_many(
             .map_err(|bad| Fail::bad_request(format!("unknown resources: {}", bad.join(", "))))?,
         None => vec!["system/status".to_string()],
     };
-    Ok(sse(c, list, q, false))
+    check_reads(&grant, &list, q.events)?;
+    Ok(sse(c, grant, list, q, false))
 }
 
 /// Game and derived events as they happen (`event: event`).
 #[utoipa::path(get, path = "/events/stream", tag = "Events",
     responses((status = 200, description = "text/event-stream of GameEvent", body = GameEvent,
         content_type = "text/event-stream")))]
-pub async fn stream_events(State(c): State<Ctx>) -> SseResponse {
+pub async fn stream_events(
+    State(c): State<Ctx>,
+    Extension(grant): Extension<Grant>,
+) -> SseResponse {
     let q = StreamQuery {
         resources: None,
         rate_hz: Some(0.2),
         changes_only: true,
         events: true,
     };
-    sse(c, Vec::new(), q, false)
+    sse(c, grant, Vec::new(), q, false)
 }
 
 /// `GET /<resource>/stream`: one resource, each update's data is its envelope.
 async fn stream_one(
     State(c): State<Ctx>,
+    Extension(grant): Extension<Grant>,
     Path(path): Path<String>,
     Query(q): Query<StreamQuery>,
 ) -> Response {
     match path.strip_suffix("/stream") {
-        Some(r) if is_resource(r) => sse(c, vec![r.to_string()], q, true),
+        // The guard checked the resource's scope.
+        Some(r) if is_resource(r) => sse(c, grant, vec![r.to_string()], q, true),
         _ => Fail::not_found(format!("no resource /{path}")).into_response(),
     }
 }
@@ -174,8 +203,12 @@ async fn stream_one(
 /// `{"type":"result","id":..,"ok":true,"body":..}` or `{"type":"result","id":..,"ok":false,"error":{..}}`.
 #[utoipa::path(get, path = "/ws", tag = "Streams",
     responses((status = 101, description = "WebSocket upgrade")))]
-pub async fn ws(State(c): State<Ctx>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| session(c, socket))
+pub async fn ws(
+    State(c): State<Ctx>,
+    Extension(grant): Extension<Grant>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    upgrade.on_upgrade(move |socket| session(c, grant, socket))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -186,7 +219,8 @@ struct Subscription {
     events: bool,
 }
 
-async fn session(ctx: Ctx, socket: WebSocket) {
+/// Closes when the client goes, or its token is revoked or expires.
+async fn session(ctx: Ctx, grant: Grant, socket: WebSocket) {
     let (mut sink, mut incoming) = socket.split();
     let (out, mut out_rx) = mpsc::channel::<Value>(128);
     let (sub_tx, sub_rx) = watch::channel(Subscription::default());
@@ -202,16 +236,22 @@ async fn session(ctx: Ctx, socket: WebSocket) {
             }
         }
     });
-    let pusher = tokio::spawn(push(ctx.clone(), sub_rx, out.clone()));
+    let mut pusher = tokio::spawn(push(ctx.clone(), grant.clone(), sub_rx, out.clone()));
 
-    while let Some(Ok(msg)) = incoming.next().await {
+    loop {
+        let msg = tokio::select! {
+            m = incoming.next() => m,
+            // Ends only when the token is no longer good, or the socket is gone.
+            _ = &mut pusher => break,
+        };
+        let Some(Ok(msg)) = msg else { break };
         let text = match msg {
             Message::Text(t) => t.to_string(),
             Message::Close(_) => break,
             _ => continue,
         };
         let reply = match serde_json::from_str::<Value>(&text) {
-            Ok(req) => handle(&ctx, &req, &sub_tx).await,
+            Ok(req) => handle(&ctx, &grant, &req, &sub_tx).await,
             Err(e) => Some(json!({"type": "error", "message": e.to_string()})),
         };
         if let Some(r) = reply
@@ -231,7 +271,12 @@ fn result(id: &Value, r: Result<Value, Fail>) -> Value {
     }
 }
 
-async fn handle(ctx: &Ctx, req: &Value, sub: &watch::Sender<Subscription>) -> Option<Value> {
+async fn handle(
+    ctx: &Ctx,
+    grant: &Grant,
+    req: &Value,
+    sub: &watch::Sender<Subscription>,
+) -> Option<Value> {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let s = |k: &str| req.get(k).and_then(|v| v.as_str()).map(str::to_string);
     match s("op").as_deref() {
@@ -257,6 +302,10 @@ async fn handle(ctx: &Ctx, req: &Value, sub: &watch::Sender<Subscription>) -> Op
                     ));
                 }
             };
+            let events = req.get("events").and_then(|v| v.as_bool()).unwrap_or(false);
+            if let Err(f) = check_reads(grant, &list, events) {
+                return Some(result(&id, Err(f)));
+            }
             let asked = req
                 .get("rate_hz")
                 .and_then(|v| v.as_f64())
@@ -268,7 +317,7 @@ async fn handle(ctx: &Ctx, req: &Value, sub: &watch::Sender<Subscription>) -> Op
                     .get("changes_only")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false),
-                events: req.get("events").and_then(|v| v.as_bool()).unwrap_or(false),
+                events,
             });
             Some(result(&id, Ok(json!({"resources": list}))))
         }
@@ -278,17 +327,24 @@ async fn handle(ctx: &Ctx, req: &Value, sub: &watch::Sender<Subscription>) -> Op
         }
         Some("get") => {
             let r = s("resource").unwrap_or_default();
-            let v = View::new(&ctx.hub)
-                .value(&r)
-                .ok_or_else(|| Fail::not_found(format!("no resource {r}")));
+            let v = super::read::allowed_path(grant, &r).and_then(|()| {
+                View::new(&ctx.hub)
+                    .value(&r)
+                    .ok_or_else(|| Fail::not_found(format!("no resource {r}")))
+            });
             Some(result(&id, v))
         }
         Some("patch") => {
             let r = s("resource").unwrap_or_default();
             let body = req.get("body").cloned().unwrap_or(Value::Null);
-            let out = commands::patch(&ctx.hub, &ctx.link, &r, body)
-                .await
-                .map(|x| serde_json::to_value(x).unwrap_or_default());
+            let scope = scmon_model::write_scope(&r).unwrap_or(scmon_model::CONFIG);
+            let out = if grant.allows(scope) {
+                commands::patch(&ctx.hub, &ctx.link, &r, body)
+                    .await
+                    .map(|x| serde_json::to_value(x).unwrap_or_default())
+            } else {
+                Err(Fail::insufficient(scope))
+            };
             Some(result(&id, out))
         }
         Some("invoke") => {
@@ -301,7 +357,9 @@ async fn handle(ctx: &Ctx, req: &Value, sub: &watch::Sender<Subscription>) -> Op
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let out = if let Some(cmd) = s("command") {
+                let scope = scmon_model::write_scope(&cmd).unwrap_or(scmon_model::CONFIG);
                 match commands::command(&cmd) {
+                    Some(_) if !grant.allows(scope) => Err(Fail::insufficient(scope)),
                     Some(step) => commands::run(
                         &ctx.hub,
                         &ctx.link,
@@ -315,12 +373,14 @@ async fn handle(ctx: &Ctx, req: &Value, sub: &watch::Sender<Subscription>) -> Op
                     None => Err(Fail::not_found(format!("no command {cmd}"))),
                 }
             } else if let Some(action) = s("action") {
-                if ctx.hub.writable() {
+                if !ctx.hub.writable() {
+                    Err(Fail::unsupported())
+                } else if let Err(f) = super::write::check_action(ctx, grant, &action).await {
+                    Err(f)
+                } else {
                     game::trigger(&ctx.hub, &ctx.link, &action, hold, confirm)
                         .await
                         .map(|x| serde_json::to_value(x).unwrap_or_default())
-                } else {
-                    Err(Fail::unsupported())
                 }
             } else {
                 Err(Fail::bad_request("invoke needs \"action\" or \"command\""))
@@ -331,15 +391,24 @@ async fn handle(ctx: &Ctx, req: &Value, sub: &watch::Sender<Subscription>) -> Op
     }
 }
 
-/// Sends the subscribed resources (and events) until the socket closes.
-async fn push(ctx: Ctx, mut sub: watch::Receiver<Subscription>, out: mpsc::Sender<Value>) {
+/// Sends the subscribed resources (and events) until the socket closes or the token is no
+/// longer good.
+async fn push(
+    ctx: Ctx,
+    grant: Grant,
+    mut sub: watch::Receiver<Subscription>,
+    out: mpsc::Sender<Value>,
+) {
     let mut events = ctx.hub.events.subscribe();
     let mut last: HashMap<String, String> = HashMap::new();
     loop {
         let current = sub.borrow_and_update().clone();
         let Some(period) = current.period else {
-            if sub.changed().await.is_err() {
-                return;
+            tokio::select! {
+                changed = sub.changed() => if changed.is_err() { return; },
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    if !ctx.hub.access.still_valid(&ctx.hub, &grant) { return; }
+                }
             }
             continue;
         };
@@ -353,6 +422,9 @@ async fn push(ctx: Ctx, mut sub: watch::Receiver<Subscription>, out: mpsc::Sende
                     break;
                 }
                 _ = tick.tick() => {
+                    if !ctx.hub.access.still_valid(&ctx.hub, &grant) {
+                        return;
+                    }
                     let view = View::new(&ctx.hub);
                     for r in &current.resources {
                         let Some(value) = view.get(r) else { continue };

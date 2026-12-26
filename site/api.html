@@ -120,7 +120,8 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
 <table>
   <tr><th>HTTP</th><th><code>error</code></th><th>When</th></tr>
   <tr><td>400</td><td><code>bad_request</code></td><td>Body or query does not parse</td></tr>
-  <tr><td>401</td><td><code>forbidden</code></td><td>From another computer without the token</td></tr>
+  <tr><td>401</td><td><code>unauthorized</code>, <code>invalid_token</code></td><td>No token where one is needed; a token that is revoked, expired or made with another game passphrase</td></tr>
+  <tr><td>403</td><td><code>insufficient_scope</code></td><td>The token (or this computer without one) lacks the scope named in the message</td></tr>
   <tr><td>404</td><td><code>not_found</code></td><td>No such resource or command</td></tr>
   <tr><td>405</td><td><code>read_only</code></td><td>The resource cannot be changed</td></tr>
   <tr><td>409</td><td><code>confirm_required</code></td><td>Dangerous action without <code>"confirm": true</code></td></tr>
@@ -130,7 +131,48 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
 <pre><code>{ "error": "actions_unsupported", "message": "the running game client does not accept actions …" }</code></pre>
 
 <h2 id="access">Access</h2>
-<p>Requests from this computer need nothing. With <b>Allow access from the local network</b> on, ScMon listens on every interface and other devices must send <code>Authorization: Bearer &lt;token&gt;</code> (or <code>?token=</code> for EventSource). Settings (<code>/system/config</code>) are only served to this computer. CORS is open, so local web pages can call the API.</p>
+<p>Every request is checked against <b>scopes</b>. A request with <code>Authorization: Bearer &lt;token&gt;</code> (or <code>?token=</code> for EventSource) gets its token's scopes; one from this computer without a token gets the level chosen on ScMon's <b>Access</b> page: <b>Everything</b> (the default), <b>Read only</b> or <b>Nothing</b>. Other computers always need a token, and only with <b>Allow access from the local network</b> on. CORS is open, but without a token changes, the WebSocket and the settings are refused to other web sites.</p>
+<p>Tokens are JWTs (HS256) signed with a key made from the game's telemetry passphrase and a random salt of the install (PBKDF2). The passphrase never leaves ScMon and is not in the token; a new passphrase voids every token. ScMon keeps only a record of each token: revoking one (Access page, or <code>POST /oauth/revoke</code>) closes its streams at once. Claims: <code>sub</code> (<code>sc:handle:&lt;in-game name&gt;</code>), <code>aud</code> (the program), <code>scp</code> (the scopes), <code>iat</code>, <code>exp</code>, <code>jti</code>.</p>
+<h3>Scopes</h3>
+<p>A scope is <code>&lt;group&gt;.&lt;area&gt;.&lt;read|write&gt;</code>; a group scope such as <code>vehicle.read</code> covers every area of its group, except <code>vehicle.emergency.write</code> and <code>system.config.write</code>, which are only granted by name. The levels: <b>Read</b> = every <code>.read</code> scope; <b>Control</b> = Read and every write except those two; <b>Full</b> = everything.</p>
+<table>
+  <tr><th>Scope</th><th>Covers</th></tr>
+  <tr><td><code>player.profile.read</code></td><td><code>player</code></td></tr>
+  <tr><td><code>player.vitals.read</code></td><td><code>player/vitals</code></td></tr>
+  <tr><td><code>player.environment.read</code></td><td><code>player/environment</code></td></tr>
+  <tr><td><code>player.location.read</code></td><td><code>player/location</code></td></tr>
+  <tr><td><code>wallet.read</code></td><td><code>wallet</code></td></tr>
+  <tr><td><code>contracts.read</code></td><td><code>contracts/tracked</code></td></tr>
+  <tr><td><code>player.actions.write</code></td><td>character actions and emotes, the flashlight</td></tr>
+  <tr><td><code>vehicle.status.read</code></td><td><code>vehicle</code>, <code>ship</code>, <code>vehicle/warnings</code></td></tr>
+  <tr><td><code>vehicle.flight.read / .write</code></td><td><code>vehicle/flight/*</code>; flight assists</td></tr>
+  <tr><td><code>vehicle.power.read / .write</code></td><td><code>vehicle/power</code></td></tr>
+  <tr><td><code>vehicle.shields.read</code></td><td><code>vehicle/shields</code></td></tr>
+  <tr><td><code>vehicle.systems.read / .write</code></td><td>lights, doors, landing gear, fuel, HUD; radar ping and other ship actions</td></tr>
+  <tr><td><code>vehicle.combat.read / .write</code></td><td>master mode, weapons, countermeasures, turret</td></tr>
+  <tr><td><code>vehicle.quantum.read / .write</code></td><td><code>vehicle/quantum</code>; engage</td></tr>
+  <tr><td><code>vehicle.haptics.read</code></td><td><code>vehicle/haptics</code></td></tr>
+  <tr><td><code>vehicle.emergency.write</code></td><td>eject, emergency exit, self-destruct, actions ScMon does not know</td></tr>
+  <tr><td><code>session.read</code></td><td><code>session/*</code></td></tr>
+  <tr><td><code>events.read</code></td><td><code>events</code>, event streams</td></tr>
+  <tr><td><code>navigation.read / .write</code></td><td><code>navigation/heading-marker</code></td></tr>
+  <tr><td><code>system.read</code></td><td><code>system/status</code>, <code>system/client</code>, <code>system/forwarding</code>, the action lists</td></tr>
+  <tr><td><code>telemetry.raw.read</code></td><td><code>telemetry/raw</code></td></tr>
+  <tr><td><code>system.config.write</code></td><td><code>system/config</code> (only from this computer)</td></tr>
+</table>
+<h3>Asking for a token (OAuth 2.0)</h3>
+<p>Programs ask with the authorization code flow and PKCE (S256); ScMon shows the request in its window, where the player approves it (and may turn scopes off) or denies it. Redirects go back to this computer only (<code>http://127.0.0.1:&lt;port&gt;/…</code>). Metadata: <code>/.well-known/oauth-authorization-server</code>.</p>
+<pre><code>GET  /oauth/authorize?response_type=code&amp;client_id=my-tool&amp;client_name=My%20Tool
+       &amp;redirect_uri=http://127.0.0.1:51234/cb&amp;scope=player.vitals.read%20vehicle.read
+       &amp;state=…&amp;code_challenge=…&amp;code_challenge_method=S256
+     → a page that waits for the player, then redirects with ?code=…&amp;state=…
+       (with Accept: application/json: {"request": "…", "poll": "/oauth/authorize/…"};
+        poll it for {"status": "pending|approved|denied|expired", "redirect": …})
+POST /oauth/token   grant_type=authorization_code&amp;code=…&amp;redirect_uri=…&amp;client_id=my-tool&amp;code_verifier=…
+     → {"access_token": "…", "token_type": "Bearer", "expires_in": 7776000, "scope": "…"}
+POST /oauth/revoke  token=…</code></pre>
+<p>ScCoPilot from ScMon's own folder is the one exception: it takes its token without asking (grant <code>urn:scmon:params:oauth:grant-type:companion</code>, which ScMon gives only to the program at the other end of the connection when that is ScCoPilot from its folder), and renews it before it expires. Revoking that token, or the switch on the Access page, stops this; ScCoPilot then asks like any program.</p>
+<p>A token can also be made by hand on the Access page and pasted into a tool. The fixed token of the <b>Local API</b> page still works and has every right.</p>
 
 </main>
 <footer>

@@ -7,6 +7,8 @@ mod actions;
 mod app;
 mod bio;
 mod character;
+#[cfg(debug_assertions)]
+mod film;
 mod flight;
 mod gpws;
 mod interaction;
@@ -14,11 +16,14 @@ mod layout;
 mod pfd;
 mod platform;
 mod playerview;
+#[cfg(debug_assertions)]
+mod preview;
 mod qtd;
 mod screens;
 mod settings;
 mod ship;
 mod shipview;
+mod skin;
 mod telemetry;
 mod weaponsview;
 mod widgets;

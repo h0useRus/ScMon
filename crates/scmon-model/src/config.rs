@@ -11,6 +11,8 @@ pub struct Settings {
     pub forwarding: ForwardingSettings,
     pub osc: OscSettings,
     pub general: GeneralSettings,
+    /// Access tokens and what programs on this computer get without one.
+    pub access: crate::AccessSettings,
 }
 
 /// Which game client ScMon follows.
@@ -75,9 +77,11 @@ impl Default for GameSettings {
 #[serde(default)]
 pub struct ApiSettings {
     pub port: u16,
-    /// Listen on every network interface (tablets, phones); requires `token`.
+    /// Listen on every network interface (tablets, phones); their requests need an access
+    /// token (or `token`).
     pub allow_lan: bool,
-    /// Bearer token for requests that do not come from this computer.
+    /// A fixed Bearer token with every right, for requests that do not come from this
+    /// computer (before access tokens; still accepted).
     pub token: String,
     /// Upper limit for `rate_hz` of streams.
     pub max_rate_hz: f32,
@@ -276,6 +280,16 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"api":{"port":9000}}"#).unwrap();
         assert_eq!(s.api.port, 9000);
         assert_eq!(s.game.ports, vec![2942, 29420]);
+    }
+
+    /// A settings file from before access tokens: programs on this computer keep every right.
+    #[test]
+    fn settings_from_before_tokens() {
+        let old = r#"{"game":{"passphrase":"x"},"api":{"port":8740,"allow_lan":true,"token":"t"}}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.access.local, crate::LocalAccess::Full);
+        assert!(s.access.tokens.is_empty() && !s.access.companion_off);
+        assert_eq!(s.api.token, "t");
     }
 
     #[test]

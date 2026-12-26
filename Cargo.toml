@@ -39,6 +39,12 @@ ureq = { version = "3", default-features = false, features = ["native-tls", "jso
 semver = "1"
 sha2 = "0.11"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Access tokens (scmon) and the OAuth client (scmon-client): HS256 signatures, the key made
+# from the game passphrase, PKCE, random ids.
+hmac = "0.13"
+pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
+base64 = "0.22"
+getrandom = "0.3"
 
 # Gateway networking (scmon only): gRPC to the game, the local REST API, forwarding, OSC.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
@@ -59,6 +65,10 @@ sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 rosc = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
 regex = "1"
+
+# The token key (PBKDF2) is slow unoptimised; debug builds start as fast as release ones.
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 lto = true

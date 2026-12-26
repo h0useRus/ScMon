@@ -55,6 +55,9 @@ lights, landing gear, power, IFCS assists, quantum drive.
 - **Tray icon with four states**: gray — game not running, blue — no telemetry, green — connected, red — error.
 - **Finds the game by itself**: the running client, its version and build, the telemetry port from `Game.log`, and
   tells you how to switch telemetry on (one click sets it up).
+- **Access tokens with scopes**: choose what programs on this computer get without a token (everything, read
+  only, nothing); tools ask for a token by OAuth and you approve them in ScMon, with levels (Read / Control / Full)
+  and per-scope switches. Tokens are signed with a key made from your game passphrase, which never leaves ScMon.
 - **Forward to a website**: JSON batches by HTTP POST or a WebSocket stream to your own server, with a token,
   extra headers and a resource filter.
 - **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
