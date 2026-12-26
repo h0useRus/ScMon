@@ -34,6 +34,7 @@ const MAKERS: &[(&str, &str)] = &[
     ("DRAK", "Drake Interplanetary"),
     ("ESPR", "Esperia"),
     ("GAMA", "Gatac Manufacture"),
+    ("GLSN", "Grey's Market"),
     ("GRIN", "Greycat Industrial"),
     ("KRIG", "Kruger Intergalactic"),
     ("MISC", "MISC"),
@@ -56,6 +57,11 @@ fn split_class(class: &str) -> (String, Option<&'static str>) {
             None => (None, class),
         },
         None => (None, class),
+    };
+    // Mirai's first ships still carry the code of its parent company.
+    let maker = match rest.split('_').next() {
+        Some("Fury" | "Razor") if maker == Some("MISC") => Some("Mirai"),
+        _ => maker,
     };
     // AI and mission variants: `MISC_Freelancer_PU_AI_CRIM`.
     let rest = rest.split_once("_PU_").map_or(rest, |(head, _)| head);
@@ -628,6 +634,9 @@ mod tests {
         );
         assert_eq!(split_class("ANVL_F7C_Mk2").0, "F7C Mk2");
         assert_eq!(split_class("MISC_Freelancer_PU_AI_CRIM").0, "Freelancer");
+        assert_eq!(split_class("MISC_Fury_LX").1, Some("Mirai"));
+        assert_eq!(split_class("MISC_Freelancer").1, Some("MISC"));
+        assert_eq!(split_class("GLSN_Shiv").1, Some("Grey's Market"));
         assert_eq!(split_class("Mock Rover"), ("Mock Rover".to_string(), None));
         assert_eq!(
             seat_name("DRAK_Corsair_Seat_Pilot_932094968980").as_deref(),

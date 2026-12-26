@@ -106,6 +106,9 @@ struct Mock {
     from: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
     vehicle: pb::VehicleType,
+    /// `--maker CODES`: the ship is one of these manufacturers (`DRAK`, or `DRAK,ORIG` in turn,
+    /// 10 s each), known only by its class name.
+    makers: Vec<String>,
     started: Instant,
     ship: Arc<Mutex<ShipState>>,
     /// `--passphrase`: required on every call (5.0).
@@ -523,21 +526,26 @@ impl Mock {
 
         if seated {
             let shield_face = |p: f32| if s.shields { wave(p, 0.55, 1.0) } else { 0.0 };
+            let maker = (!self.makers.is_empty())
+                .then(|| self.makers[t as usize / 10 % self.makers.len()].as_str());
             frame.vehicle = Some(pb::VehicleFrame {
                 state: Some(pb::VehicleState {
-                    name: if ground {
+                    name: if maker.is_some() {
+                        ""
+                    } else if ground {
                         "Mock Rover"
                     } else {
                         "Cutlass Black"
                     }
                     .into(),
-                    class_name: if ground {
-                        "MOCK_Rover"
-                    } else {
-                        "DRAK_Cutlass_Black"
-                    }
-                    .into(),
-                    manufacturer: if ground {
+                    class_name: match maker {
+                        Some(code) => sample_ship(code),
+                        None if ground => "MOCK_Rover".into(),
+                        None => "DRAK_Cutlass_Black".into(),
+                    },
+                    manufacturer: if maker.is_some() {
+                        ""
+                    } else if ground {
                         "ScMon"
                     } else {
                         "Drake Interplanetary"
@@ -1430,6 +1438,9 @@ async fn main() {
             Some("boat") => pb::VehicleType::Boat,
             _ => pb::VehicleType::Spaceship,
         },
+        makers: arg(&args, "--maker")
+            .map(|m| m.split(',').map(|c| c.trim().to_uppercase()).collect())
+            .unwrap_or_default(),
         started: Instant::now(),
         ship: Arc::new(Mutex::new(ShipState {
             gear_down: quantum_loop.is_none(),
@@ -1458,4 +1469,31 @@ async fn main() {
 fn wallet(t: f32) -> i64 {
     let s = t.max(0.0) as i64;
     1_284_560 + s / 10 * 25 + s / 40 * 12_500 - (s + 20) / 40 * 3_240
+}
+
+/// A vehicle's class name for a manufacturer's code (`--maker`).
+fn sample_ship(code: &str) -> String {
+    let ship = match code {
+        "AEGS" => "Gladius",
+        "ANVL" => "Carrack",
+        "ARGO" => "MOLE",
+        "BANU" => "Defender",
+        "CNOU" => "Nomad",
+        "CRUS" => "Star_Runner",
+        "DRAK" => "Corsair",
+        "ESPR" => "Prowler",
+        "GAMA" => "Railen",
+        "GLSN" => "Shiv",
+        "GRIN" => "ROC",
+        "KRIG" => "P52_Merlin",
+        "MISC" => "Freelancer",
+        "MRAI" => "Guardian",
+        "ORIG" => "300i",
+        "RSI" => "Zeus",
+        "TMBL" => "Cyclone",
+        "VNCL" => "Glaive",
+        "XIAN" => "Scout",
+        _ => "Prototype",
+    };
+    format!("{code}_{ship}")
 }
