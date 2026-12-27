@@ -26,6 +26,18 @@
 <h1>ScCoPilot</h1>
 <p class="lead">A dashboard in the game's colors for a second screen. It reads everything from ScMon and sends your clicks back (5.x).</p>
 <p>Three panels, each in the iPad's 4:3 so a tablet or a small second screen shows it whole: <b>MFD</b>, <b>INTERACTION</b> and <b>TELEMETRY</b> (the tabs in the top bar). Only what the game really reports is shown.</p>
+<h2 id="android">On an Android phone or tablet</h2>
+<img src="img/copilot-phone.png" alt="ScCoPilot on a phone: two MFDs with the warning lamps and the main actions between them" loading="lazy">
+<p>The same dashboard, laid out for touch, beside your keyboard. It reads ScMon on your gaming PC over your own Wi-Fi.</p>
+<p><a class="btn btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest/download/ScCoPilot.apk"><i class="ph ph-android-logo" aria-hidden="true"></i> Download the app (APK)</a></p>
+<ol>
+  <li>On the PC, open ScMon's <b>Local API</b> page, switch on <b>access from the local network</b> and save. If Windows asks, allow ScMon on private networks.</li>
+  <li>Open this page on the phone or tablet and tap the button above. Open the downloaded file and allow your browser to install apps when Android asks. Android may warn about the app because it is not from Google Play.</li>
+  <li>Start ScCoPilot on the same Wi-Fi and tap your PC in the list. Not there? Type the address the Local API page shows.</li>
+  <li>ScMon asks on the PC whether to let the device in: approve it. You can take the access back on the Access page.</li>
+</ol>
+<div class="note">Needs Android 8 or later on a 64-bit ARM device (nearly every phone and tablet of the last years) and ScMon of the same release on the PC. The app does not update itself: install a newer APK over it, your settings stay.</div>
+<div class="note">The connection on your network is not encrypted. Use it at home, not on a public Wi-Fi.</div>
 <h2>MFD</h2>
 <img src="img/copilot-mfd.png" alt="MFD panel in atmospheric flight" loading="lazy">
 <p>Two multi-function displays with the warning lamps between them (missile, hit, proximity, power, thrusters, shields, weapons, coolers, radar, quantum drive, fuel, boost) and the main actions below: flight ready, power, engines, shields, weapons, landing gear, request landing and request docking. Each MFD has its own page, turned with the arrows of the bar under it or a right click: NAVIGATION, STATUS or WEAPONS.</p>

@@ -1,8 +1,9 @@
 # main: release v<version>, dev: pre-release v<version>-alpha.<run number>. The version comes
 # from the Conventional Commits since the last release (.github/scripts/next-version.sh).
-# Builds ScMon and ScCoPilot: the Windows installer and portable zip and the Linux AppImage, after
+# Builds ScMon and ScCoPilot: the Windows installer and portable zip, the Linux AppImage and
+# ScCoPilot's Android APK, after
 # the same checks as CI. Same pipeline as Joystick Gobloon: the Linux and Windows builds run side
-# by side; `publish` waits for both, then announces the release on Discord.
+# by side; `publish` waits for all, then announces the release on Discord.
 name: Release
 
 on:
@@ -226,9 +227,67 @@ jobs:
             target/ScMon-${{ steps.version.outputs.version }}-portable.zip
           if-no-files-found: error
 
+  # Android: ScCoPilot for phones and tablets, installed from the website or the release page.
+  # Always signed with the same key (Android updates an app only then): without the secrets the
+  # release fails rather than ship an APK nobody could update.
+  android:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Signing key
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::The ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets are not set."
+            exit 1
+          fi
+          (umask 077 && base64 -d <<< "$KEYSTORE_BASE64" > "$RUNNER_TEMP/sccopilot.keystore")
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/sccopilot.keystore" >> "$GITHUB_ENV"
+      # Installs the Rust version pinned in rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup toolchain install && rustup target add aarch64-linux-android && rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target/android/cargo"
+      # The NDK and build tools come with the runner; the platform may not.
+      - name: Android platform
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] || (yes || true) | "$sdkmanager" "platforms;android-34" > /dev/null
+
+      # Same version as the other jobs: same script, commit and run number.
+      - name: Version
+        id: version
+        run: |
+          base=$(bash .github/scripts/next-version.sh)
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            version="$base"
+          else
+            version="$base-alpha.${{ github.run_number }}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The run number only grows, on dev and main alike: every build updates the ones before it.
+      # The file name has no version: the website links to the latest release's.
+      - name: APK
+        shell: pwsh
+        run: |
+          tools/android/build.ps1 -Version "${{ steps.version.outputs.version }}" -VersionCode ${{ github.run_number }}
+          Copy-Item "target/android/ScCoPilot-${{ steps.version.outputs.version }}.apk" target/android/ScCoPilot.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: target/android/ScCoPilot.apk
+          if-no-files-found: error
+
   # The release with every file, once the build is done.
   publish:
-    needs: [appimage, windows]
+    needs: [appimage, windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -245,6 +304,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: windows
+          path: target/release-files
+      - uses: actions/download-artifact@v8
+        with:
+          name: android
           path: target/release-files
 
       # A final release's notes are the text of its release request (the pull request into
@@ -283,6 +346,7 @@ jobs:
             target/release-files/installer/ScMon-${{ env.VERSION }}-setup.exe
             target/release-files/ScMon-${{ env.VERSION }}-portable.zip
             target/release-files/ScMon-${{ env.VERSION }}-x86_64.AppImage
+            target/release-files/ScCoPilot.apk
 
       # Discord: final releases to DISCORD_WEBHOOK, alpha builds to DISCORD_WEBHOOK_ALPHA
       # (repository secrets; without the matching one nothing is posted).
