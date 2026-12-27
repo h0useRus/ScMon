@@ -1,0 +1,111 @@
+//! ScCoPilot: a Star Citizen telemetry dashboard in the game's colors. It reads everything
+//! from ScMon's API (one SSE stream) and sends changes back through it.
+//! The desktop app (`main.rs`) starts it with [`run`], Android with `android_main` (android.rs).
+
+mod actions;
+#[cfg(target_os = "android")]
+mod android;
+mod app;
+mod bio;
+mod character;
+mod connect;
+#[cfg(debug_assertions)]
+mod film;
+mod flight;
+mod gpws;
+mod interaction;
+mod layout;
+mod mobile;
+mod pfd;
+mod platform;
+mod playerview;
+#[cfg(debug_assertions)]
+mod preview;
+mod qtd;
+mod screens;
+mod settings;
+mod ship;
+mod shipview;
+mod skin;
+mod telemetry;
+mod weaponsview;
+mod widgets;
+
+pub const APP_NAME: &str = "ScCoPilot";
+/// A phone or tablet: one window that fills the screen, touch, ScMon on another computer.
+pub const MOBILE: bool = cfg!(target_os = "android");
+pub const VERSION: &str = env!("SCMON_VERSION");
+pub const DONATE_URL: &str = "https://www.paypal.com/paypalme/h0userus";
+
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("en", include_str!("../../../lang/sccopilot/en.ftl")),
+    ("ru", include_str!("../../../lang/sccopilot/ru.ftl")),
+];
+
+/// The window icon (built once).
+pub(crate) fn window_icon() -> std::sync::Arc<egui::IconData> {
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| std::sync::Arc::new(make_window_icon()))
+        .clone()
+}
+
+fn make_window_icon() -> egui::IconData {
+    let emblem = image::load_from_memory(include_bytes!("../../../assets/icon/emblem.png"))
+        .expect("embedded emblem")
+        .to_rgba8();
+    egui::IconData {
+        rgba: compose(&emblem, 256, [0x39, 0xa7, 0xff]),
+        width: 256,
+        height: 256,
+    }
+}
+
+include!("../../scmon/src/icon_art.rs");
+
+/// The desktop app; returns when its window closes.
+#[cfg(not(target_os = "android"))]
+pub fn run() -> eframe::Result {
+    if !platform::claim_instance() {
+        return Ok(());
+    }
+    let settings = settings::load();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(APP_NAME)
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([960.0, 600.0])
+        .with_icon(window_icon());
+    if let Some([x, y, w, h]) = settings.window {
+        viewport = viewport.with_position([x, y]).with_inner_size([w, h]);
+    }
+    if settings.always_on_top {
+        viewport = viewport.with_always_on_top();
+    }
+    eframe::run_native(
+        APP_NAME,
+        eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        },
+        Box::new(move |cc| Ok(Box::new(app::CoPilot::new(cc, settings)))),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_language_has_every_english_key() {
+        assert_eq!(gob_i18n::check_complete(super::LANGUAGES), Ok(()));
+    }
+
+    #[test]
+    fn grouping_and_distances() {
+        assert_eq!(super::character::group(10_916_625, "en"), "10,916,625");
+        assert_eq!(
+            super::character::group(-1_284_560, "ru"),
+            "-1\u{a0}284\u{a0}560"
+        );
+        assert_eq!(super::character::group(999, "en"), "999");
+        assert_eq!(super::flight::fmt_dist(12_400.0), "12.4 km");
+        assert_eq!(super::flight::fmt_dist(850.0), "850 m");
+    }
+}

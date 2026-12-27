@@ -55,6 +55,7 @@ passphrase = "test words"
 [api]
 port = 8753
 [general]
+developer = true
 check_updates = false
 passphrase_asked = true
 [access]

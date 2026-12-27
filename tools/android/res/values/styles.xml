@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark from the first moment: the launcher's navy until the dashboard draws. -->
+    <style name="Dashboard" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">#0b1824</item>
+    </style>
+</resources>

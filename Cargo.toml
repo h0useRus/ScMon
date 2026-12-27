@@ -17,7 +17,8 @@ gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.9.
 gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.9.0" }
 # The OpenGL renderer: wgpu reserves hundreds of MB, the window stays small with glow.
 egui = { version = "0.37", default-features = false }
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
+# Its desktop features (accesskit, wayland, x11) are turned on by the apps: Android has none of them.
+eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "links"] }
 egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 tray-icon = "0.26"
 windows = "0.62"
@@ -27,14 +28,17 @@ raw-window-handle = "0.6"
 # libwayland loaded at run time so X11-only systems start.
 gtk = "0.18"
 libc = "0.2"
-winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
+winit = { version = "0.30", default-features = false }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
 log = "0.4"
 # Blocking HTTP for ScCoPilot (threads, like the Gobloon apps).
-ureq = { version = "3", default-features = false, features = ["native-tls", "json"] }
+# (native-tls on the desktop only: ScMon speaks plain HTTP, and Android has no OpenSSL.)
+ureq = { version = "3", default-features = false, features = ["json"] }
+# Android (ScCoPilot): the window flags and the device's name; the version android-activity uses.
+jni = "0.22"
 # Updates from GitHub releases (scmon), as in the Gobloon apps.
 semver = "1"
 sha2 = "0.11"

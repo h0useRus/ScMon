@@ -20,9 +20,10 @@ pub const BLOCKS: &[(&str, &str)] = &[
 const RETIRED: [&str; 4] = ["character", "flight", "ship", "session"];
 
 /// The width : height a screen keeps, if any: the built-in panels are shaped like an iPad in
-/// landscape (4:3), for a tablet beside the joystick.
+/// landscape (4:3), for a tablet beside the joystick. A phone or tablet itself
+/// is filled.
 pub fn screen_aspect(id: &str) -> Option<f32> {
-    matches!(id, "mfds" | "telemetry" | "interaction").then_some(4.0 / 3.0)
+    (matches!(id, "mfds" | "telemetry" | "interaction") && !crate::MOBILE).then_some(4.0 / 3.0)
 }
 
 /// A block's share of its row's width against the others' (1.0): the warning lamps between

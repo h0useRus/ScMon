@@ -4356,6 +4356,7 @@ dependencies = [
  "egui 0.37.0",
  "gob-i18n",
  "image",
+ "jni",
  "libc",
  "sc-ui",
  "scmon-client",
@@ -4430,6 +4431,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "libc",
  "scmon-model",
  "serde",
  "serde_json",

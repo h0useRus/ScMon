@@ -61,7 +61,7 @@ game-passphrase-help = Скопируйте его в игре: Options > Comms,
 game-ports = Порты для попыток
 game-ports-help = Если в Game.log порта нет. Известные: 2942, 29420.
 game-assume = Считать, что игра запущена
-game-assume-help = Для разработки со scmon-mock: подключаться без процесса StarCitizen.exe.
+game-assume-help = Для разработки со scmon-mock: подключаться без процесса StarCitizen.exe. Настоящая игра, пока это включено, не учитывается.
 game-enable = Включить телеметрию
 game-enable-help = Включается в игре: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry (для команд — ещё Game Telemetry Actions). Или добавьте строки в user.cfg запущенного канала.
 
@@ -69,6 +69,7 @@ api-title = Локальный API
 api-port = Порт
 api-lan = Разрешить доступ из локальной сети
 api-lan-help = Подключаться смогут планшеты и телефоны. Запросам с других компьютеров нужен токен доступа (страница «Доступ») или постоянный токен ниже, у которого есть все права.
+api-lan-address = Адрес для ScCoPilot на телефоне или планшете:
 api-token = Постоянный токен (все права)
 api-generate = Сгенерировать токен
 api-rate = Предел частоты потоков
