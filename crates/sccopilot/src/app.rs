@@ -354,12 +354,20 @@ impl CoPilot {
     pub fn settings_replaced(&mut self, ctx: &egui::Context) {
         self.draft = self.settings.clone();
         settings::save(&self.settings);
+        self.drop_requests();
+        self.reconnect(ctx);
+    }
+
+    /// Another ScMon: the last one's answer to a request for a token is not for it.
+    fn drop_requests(&mut self) {
         self.auth_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.auth = None;
         self.auth_asked = false;
+        self.own = None;
+        self.own_at = None;
+        self.own_off = false;
         self.refused = false;
-        self.reconnect(ctx);
     }
 
     /// Asks ScMon for an access token: ScMon shows the request in its window.
@@ -1071,6 +1079,9 @@ impl CoPilot {
             let reconnect =
                 self.draft.url != self.settings.url || self.draft.token != self.settings.token;
             let lang_changed = self.draft.language != self.settings.language;
+            if self.draft.url != self.settings.url {
+                self.drop_requests();
+            }
             // A token typed in has no key.
             if self.draft.token != self.settings.token {
                 self.draft.identity_key.clear();

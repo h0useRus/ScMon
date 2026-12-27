@@ -25,24 +25,51 @@ fn proves(key: &str, nonce: &str, address: &str, proof: &str) -> bool {
     mac.verify_slice(&proof).is_ok()
 }
 
-/// The addresses `base` stands for (one, unless it has a name).
-fn addresses(base: &str) -> Vec<SocketAddr> {
-    let (rest, port) = match base.strip_prefix("https://") {
-        Some(rest) => (rest, 443),
-        None => (base.strip_prefix("http://").unwrap_or(base), 80),
+/// Where to ask and then send the token. A name is looked up here once and for all: looked up
+/// again for the next request, it could lead to another computer than the one that proved itself.
+/// With HTTPS the certificate vouches for the name.
+fn targets(base: &str) -> Vec<String> {
+    let Some(rest) = base.strip_prefix("http://") else {
+        return vec![base.to_string()];
     };
     let host = rest.split(['/', '?']).next().unwrap_or("");
+    let path = &rest[host.len()..];
     let found = host
         .to_socket_addrs()
-        .or_else(|_| format!("{host}:{port}").to_socket_addrs());
-    let mut found: Vec<_> = found.map(Iterator::collect).unwrap_or_default();
+        .or_else(|_| format!("{host}:80").to_socket_addrs());
+    let mut found: Vec<SocketAddr> = found.map(Iterator::collect).unwrap_or_default();
+    // ScMon listens on IPv4.
+    found.sort_by_key(SocketAddr::is_ipv6);
+    found.iter().map(|a| format!("http://{a}{path}")).collect()
+}
+
+/// Whether ScMon, reached at `target`, may name `address` as its own.
+fn reached(target: &str, address: &str) -> bool {
+    let Some(rest) = target.strip_prefix("http://") else {
+        // Behind a proxy with a certificate: ScMon sees the proxy's side.
+        return true;
+    };
+    let host = rest.split('/').next().unwrap_or("");
     // Debug builds in the Android emulator: this address is the computer's 127.0.0.1.
-    if cfg!(debug_assertions) {
-        let here = |a: &SocketAddr| a.ip().to_string() == "10.0.2.2";
-        let host = found.iter().find(|a| here(a)).map(|a| a.port());
-        found.extend(host.map(|p| SocketAddr::from(([127, 0, 0, 1], p))));
+    let emulator = cfg!(debug_assertions)
+        && host
+            .strip_prefix("10.0.2.2:")
+            .is_some_and(|port| address == format!("127.0.0.1:{port}"));
+    host == address || emulator
+}
+
+/// The address of the ScMon at `base` that gave `token` and its identity key `key`, to be used
+/// for the request with the token. [`Error::Unproven`]: it is another one, or no longer knows
+/// the token.
+pub fn prove(agent: &ureq::Agent, base: &str, token: &str, key: &str) -> Result<String, Error> {
+    let mut last = Error::Unreachable("no such computer".into());
+    for target in targets(base) {
+        match check(agent, &target, token, key) {
+            Ok(()) => return Ok(target),
+            Err(e) => last = e,
+        }
     }
-    found
+    Err(last)
 }
 
 /// The id (`jti`) of a token from ScMon.
@@ -52,9 +79,7 @@ fn token_id(token: &str) -> Option<String> {
     claims["jti"].as_str().map(str::to_string)
 }
 
-/// `Ok`: the ScMon at `base` is the one that gave `token` and its identity key `key`.
-/// [`Error::Unproven`]: it is not, or no longer knows the token.
-pub fn check(agent: &ureq::Agent, base: &str, token: &str, key: &str) -> Result<(), Error> {
+fn check(agent: &ureq::Agent, base: &str, token: &str, key: &str) -> Result<(), Error> {
     let id = token_id(token).ok_or(Error::Unproven)?;
     let nonce = crate::oauth::random(24)?;
     let mut r = agent
@@ -78,10 +103,7 @@ pub fn check(agent: &ureq::Agent, base: &str, token: &str, key: &str) -> Result<
         v["address"].as_str().unwrap_or(""),
         v["proof"].as_str().unwrap_or(""),
     );
-    let reached = address
-        .parse()
-        .is_ok_and(|a: SocketAddr| addresses(base).contains(&a));
-    if reached && proves(key, &nonce, address, proof) {
+    if reached(base, address) && proves(key, &nonce, address, proof) {
         Ok(())
     } else {
         Err(Error::Unproven)
@@ -112,14 +134,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn addresses_of_urls() {
-        let one = |s: &str| vec![s.parse::<SocketAddr>().unwrap()];
+    fn names_are_looked_up_once() {
+        let one = |s: &str| vec![s.to_string()];
         assert_eq!(
-            addresses("http://192.168.1.20:8740"),
-            one("192.168.1.20:8740")
+            targets("http://192.168.1.20:8740"),
+            one("http://192.168.1.20:8740")
         );
-        assert_eq!(addresses("http://192.168.1.20"), one("192.168.1.20:80"));
-        assert_eq!(addresses("http://[::1]:9"), one("[::1]:9"));
+        assert_eq!(
+            targets("http://192.168.1.20/x"),
+            one("http://192.168.1.20:80/x")
+        );
+        assert_eq!(
+            targets("https://scmon.example/x"),
+            one("https://scmon.example/x")
+        );
+        assert!(targets("http://localhost:9").contains(&"http://127.0.0.1:9".to_string()));
+        assert!(reached("http://192.168.1.20:8740", "192.168.1.20:8740"));
+        assert!(!reached("http://192.168.1.66:8740", "192.168.1.20:8740"));
+        assert!(reached("https://scmon.example", "127.0.0.1:8740"));
     }
 
     /// A server that answers one request with `answer(nonce, its own address)` and says what
@@ -149,12 +181,15 @@ pub(crate) mod tests {
     fn ask(answer: impl FnOnce(&str, &str) -> (u16, String) + Send + 'static) -> Result<(), Error> {
         let token = format!("h.{}.secret", B64.encode(br#"{"jti":"abc"}"#));
         let (base, t) = serve(answer);
-        let r = check(&ureq::Agent::new_with_defaults(), &base, &token, "key");
+        let r = prove(&ureq::Agent::new_with_defaults(), &base, &token, "key");
+        if let Ok(target) = &r {
+            assert_eq!(target, &base);
+        }
         let sent = t.join().unwrap();
         assert!(sent.contains("token_id=abc"));
         // Not the token, nor a header with it.
         assert!(!sent.contains("secret") && !sent.to_lowercase().contains("authorization"));
-        r
+        r.map(|_| ())
     }
 
     fn json(address: &str, proof: &str) -> (u16, String) {

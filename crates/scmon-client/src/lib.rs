@@ -80,22 +80,20 @@ impl Client {
         &self.base
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}/api/v1/{}", self.base, path.trim_start_matches('/'))
-    }
-
-    /// The header with the token, once ScMon has proved itself. On this computer nobody else
-    /// has its address.
-    fn auth(&self) -> Result<Option<String>, Error> {
-        let Some(token) = &self.token else {
-            return Ok(None);
-        };
-        if let Some(key) = &self.identity_key
-            && !is_local(&self.base)
+    /// The address for `path`, and the header with the token once ScMon has proved itself. On
+    /// this computer nobody else has its address.
+    fn request(&self, path: &str) -> Result<(String, Option<String>), Error> {
+        let mut base = self.base.clone();
+        if let (Some(token), Some(key)) = (&self.token, &self.identity_key)
+            && !is_local(&base)
         {
-            identity::check(&self.agent, &self.base, token, key)?;
+            base = identity::prove(&self.agent, &base, token, key)?;
         }
-        Ok(Some(format!("Bearer {token}")))
+        let auth = self.token.as_ref().map(|t| format!("Bearer {t}"));
+        Ok((
+            format!("{base}/api/v1/{}", path.trim_start_matches('/')),
+            auth,
+        ))
     }
 
     fn finish<T: DeserializeOwned>(
@@ -118,8 +116,9 @@ impl Client {
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
-        let mut req = self.agent.get(self.url(path));
-        if let Some(a) = self.auth()? {
+        let (url, auth) = self.request(path)?;
+        let mut req = self.agent.get(url);
+        if let Some(a) = auth {
             req = req.header("Authorization", a);
         }
         Self::finish(req.call())
@@ -130,13 +129,13 @@ impl Client {
     }
 
     fn send(&self, method: &str, path: &str, body: &Value) -> Result<Value, Error> {
-        let url = self.url(path);
+        let (url, auth) = self.request(path)?;
         let req = match method {
             "PATCH" => self.agent.patch(url),
             "PUT" => self.agent.put(url),
             _ => self.agent.post(url),
         };
-        let req = match self.auth()? {
+        let req = match auth {
             Some(a) => req.header("Authorization", a),
             None => req,
         };
@@ -252,16 +251,15 @@ impl Live {
     ) -> Self {
         let inbox = Arc::new(Inbox::default());
         let stop = Arc::new(AtomicBool::new(false));
-        let url = format!(
-            "{}/api/v1/stream?resources={}&rate_hz={rate_hz}&changes_only=true&events=true",
-            client.base,
+        let path = format!(
+            "stream?resources={}&rate_hz={rate_hz}&changes_only=true&events=true",
             resources.join(",")
         );
         let client = client.clone();
         let (inbox2, stop2) = (inbox.clone(), stop.clone());
         let _ = std::thread::Builder::new()
             .name("scmon-stream".into())
-            .spawn(move || follow(url, client, &inbox2, &stop2, wake));
+            .spawn(move || follow(path, client, &inbox2, &stop2, wake));
         Self {
             inbox,
             stop,
@@ -354,7 +352,7 @@ impl Drop for Live {
 }
 
 /// Reads the SSE stream, reconnecting with a growing pause.
-fn follow(url: String, client: Client, inbox: &Inbox, stop: &AtomicBool, wake: impl Fn()) {
+fn follow(path: String, client: Client, inbox: &Inbox, stop: &AtomicBool, wake: impl Fn()) {
     // No overall timeout: the stream is meant to last. A silent one is dead, though.
     let config = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(3)))
@@ -363,8 +361,8 @@ fn follow(url: String, client: Client, inbox: &Inbox, stop: &AtomicBool, wake: i
     let mut pause = Duration::from_millis(500);
     while !stop.load(Ordering::Relaxed) {
         // Checked on every connection: the network may be another one now.
-        let auth = match client.auth() {
-            Ok(a) => a,
+        let (url, auth) = match client.request(&path) {
+            Ok(r) => r,
             Err(e) => {
                 inbox.push(match e {
                     Error::Unproven => Msg::Unproven,
