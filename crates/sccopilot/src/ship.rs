@@ -61,15 +61,21 @@ fn ship_status(
     })
 }
 
+/// The hydrogen fuel, if the game says: with the engines off it sends 0, whatever is in the tank.
+fn hydrogen(fuel: Option<&Fuel>, power: Option<&Power>) -> Option<f32> {
+    let f = fuel?.hydrogen_ratio;
+    (f > 0.0 || power.is_none_or(|p| p.engines)).then_some(f)
+}
+
 /// The caution / warning lamps (ANNUNCIATORS, WARNINGS): caption, second line, lamp and
 /// flashing.
 fn caution_lamps(
     warn: Option<&Warnings>,
-    fuel: Option<&Fuel>,
+    hydrogen: Option<f32>,
     boost: Option<&Boost>,
 ) -> [(&'static str, &'static str, (Lamp, bool)); 12] {
     let wl = |f: fn(&Warnings) -> WarningLevel| warn.map_or((Lamp::Off, false), |w| lamp_of(f(w)));
-    let low_fuel = fuel.is_some_and(|f| f.hydrogen_ratio < 0.15);
+    let low_fuel = hydrogen.is_some_and(|f| f < 0.15);
     let crit = boost.is_some_and(|b| b.critical);
     [
         ("MISL", "", wl(|w| w.misl)),
@@ -255,11 +261,9 @@ impl CoPilot {
         // Linked: ScMon answers, it has the game's telemetry, and the frames carry the player
         // with a name (in the menus and while the game loads they come without one).
         let actor = self.live.get::<Player>("player");
-        let linked = self.live.connected
-            && self
-                .live
-                .data::<SystemStatus>("system/status")
-                .is_some_and(|s| s.telemetry_connected)
+        let telemetry = self.telemetry();
+        let loading = telemetry && self.game_loading();
+        let linked = telemetry
             && !actor.meta.stale
             && actor
                 .data
@@ -332,12 +336,14 @@ impl CoPilot {
             let display = rect;
             let inner = display.shrink(6.0 * k);
             // No telemetry (ScMon unreachable, not linked to the game, no named player yet):
-            // every page gives way to NO CONNECTION.
+            // every page gives way to NO CONNECTION, or LOADING while the game loads.
             let t = ui.input(|i| i.time);
-            if !linked {
+            if !linked && loading {
+                waiting_screen(&p, display, "LOADING", t);
+            } else if !linked {
                 no_connection(&p, display, k);
             } else if connecting {
-                connecting_screen(&p, display, t);
+                waiting_screen(&p, display, "CONNECTING", t);
             }
             match page {
                 _ if !linked || connecting => {}
@@ -410,7 +416,7 @@ impl CoPilot {
             kind: veh.as_ref().map_or(VehicleKind::Unknown, |v| v.kind),
             quantum: quantum.as_ref(),
             quantum_fuel: fuel.as_ref().and_then(|f| f.quantum_ratio),
-            hydrogen_fuel: fuel.map(|f| f.hydrogen_ratio),
+            hydrogen_fuel: hydrogen(fuel.as_ref(), power.as_ref()),
             qt_mode,
             marker: marker.as_ref(),
             gpws: self.gpws.active(),
@@ -538,9 +544,11 @@ impl CoPilot {
     pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
         let warn = self.live.data::<Warnings>("vehicle/warnings");
         let fuel = self.live.data::<Fuel>("vehicle/fuel");
+        let power = self.live.data::<Power>("vehicle/power");
+        let hydrogen = hydrogen(fuel.as_ref(), power.as_ref());
         let boost = self.live.data::<Boost>("vehicle/flight/boost");
         let t = ui.input(|i| i.time);
-        let tiles = caution_lamps(warn.as_ref(), fuel.as_ref(), boost.as_ref())
+        let tiles = caution_lamps(warn.as_ref(), hydrogen, boost.as_ref())
             .into_iter()
             .map(|(a, b, (lamp, fl))| (a, b, lamp, fl, None))
             .collect();
@@ -600,6 +608,27 @@ impl CoPilot {
         crate::skin::seat(&self.live) == crate::skin::Seat::OnFoot
     }
 
+    /// ScMon answers and has the game's telemetry.
+    fn telemetry(&self) -> bool {
+        self.live.connected
+            && self
+                .live
+                .data::<SystemStatus>("system/status")
+                .is_some_and(|s| s.telemetry_connected)
+    }
+
+    /// The game loads: its actions are listed already, but there is no player to act yet.
+    fn game_loading(&self) -> bool {
+        self.live
+            .data::<Session>("session")
+            .is_some_and(|s| s.state == GameState::Loading)
+    }
+
+    /// In a vehicle, as far as the game says: not on foot, and not while it loads.
+    fn aboard(&self) -> bool {
+        !self.on_foot() && !self.game_loading()
+    }
+
     /// The main actions; the last two are the requests.
     fn main_tiles(&self) -> Vec<Tile> {
         let power = self.live.data::<Power>("vehicle/power");
@@ -644,8 +673,8 @@ impl CoPilot {
         let weapons = power.map(|p| p.weapons);
         let ready = power.map(|p| p.powerplants && p.engines);
         let gear_out = gear.and_then(|g| g.gear).and_then(|d| d.is_out());
-        let on_foot = self.on_foot();
-        let request = |label, name| post(label, name).filter(|_| !on_foot);
+        let aboard = self.aboard();
+        let request = |label, name| post(label, name).filter(|_| aboard);
         vec![
             (
                 "FLIGHT",
@@ -761,7 +790,9 @@ impl CoPilot {
 
     /// All doors: lit while open; a tap turns them the other way.
     fn doors_tile(&self) -> Tile {
-        let post = |label, name, confirm| self.post_action(label, name, confirm);
+        let loading = self.game_loading();
+        let post =
+            |label, name, confirm| self.post_action(label, name, confirm).filter(|_| !loading);
         let lit = |on: bool| if on { Lamp::Advisory } else { Lamp::Off };
         let doors = self.live.data::<Doors>("vehicle/doors").unwrap_or_default();
         (
@@ -786,8 +817,8 @@ impl CoPilot {
     /// sent only by a second tap). Each works only when the game lists its action.
     fn more_actions(&self, ctx: &egui::Context) -> Vec<Tile> {
         let post = |label, name, confirm| self.post_action(label, name, confirm);
-        let on_foot = self.on_foot();
-        let aboard = |label, name, confirm| post(label, name, confirm).filter(|_| !on_foot);
+        let in_vehicle = self.aboard();
+        let aboard = |label, name, confirm| post(label, name, confirm).filter(|_| in_vehicle);
         let lit = |on: bool| if on { Lamp::Advisory } else { Lamp::Off };
         let lights = self.live.data::<Lights>("vehicle/lights").map(|l| l.on);
         let doors = self.live.data::<Doors>("vehicle/doors").unwrap_or_default();
@@ -945,14 +976,14 @@ fn page_bar(ui: &egui::Ui, bar: Rect, mfd: &'static str, label: &str, k: f32, to
     }
 }
 
-/// The display while it connects: CONNECTING in green, pulsing.
-fn connecting_screen(p: &egui::Painter, display: Rect, t: f64) {
+/// The display while it waits for data: CONNECTING or LOADING in green, pulsing.
+fn waiting_screen(p: &egui::Painter, display: Rect, text: &str, t: f64) {
     p.skin_fill(display, 4.0, col::deep());
     let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (t * std::f64::consts::TAU * 1.2).cos() as f32);
     p.text(
         display.center(),
         Align2::CENTER_CENTER,
-        "CONNECTING",
+        text,
         FontId::proportional((display.width() / 11.0).max(12.0)),
         col::ok().gamma_multiply(pulse),
     );
@@ -1020,6 +1051,25 @@ mod tests {
         assert_eq!(ms(150), Danger::Settling);
         assert_eq!(ms(900), Danger::Armed);
         assert_eq!(ms(4000), Danger::Safe);
+    }
+
+    #[test]
+    fn no_fuel_alarm_with_the_engines_off() {
+        let fuel = |f| Fuel {
+            hydrogen_ratio: f,
+            quantum_ratio: None,
+        };
+        let engines = |on| Power {
+            engines: on,
+            ..Power::default()
+        };
+        let lit = |f, on| {
+            let h = hydrogen(Some(&fuel(f)), Some(&engines(on)));
+            caution_lamps(None, h, None)[10].2.0 == Lamp::Caution
+        };
+        assert!(!lit(0.0, false));
+        assert!(lit(0.0, true) && lit(0.1, true) && lit(0.1, false));
+        assert!(!lit(0.9, true));
     }
 
     #[test]
