@@ -1175,9 +1175,10 @@ impl CoPilot {
         }
         egui::Area::new(egui::Id::unique("toast"))
             .anchor(Align2::CENTER_TOP, vec2(0.0, 10.0))
-            .default_width(ctx.content_rect().width() * 0.7)
             .interactable(false)
             .show(ctx, |ui| {
+                // Else the area keeps the width of the message before and breaks a longer one.
+                ui.set_max_width(ctx.content_rect().width() * 0.7);
                 egui::Frame::new()
                     .fill(col::deep())
                     .stroke(Stroke::new(1.0, col::line()))
@@ -1269,6 +1270,14 @@ impl eframe::App for CoPilot {
         }
         if crate::MOBILE {
             fit_screen(ctx, self.settings.zoom);
+            // Android's Back closes what is open over the dashboard.
+            if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
+                if self.show_settings {
+                    self.show_settings = false;
+                } else {
+                    self.finder.back();
+                }
+            }
         }
         if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
             let w = [r.min.x, r.min.y, r.width(), r.height()];

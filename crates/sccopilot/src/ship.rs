@@ -537,7 +537,9 @@ impl CoPilot {
         let t = ui.input(|i| i.time);
         let tip = self.readonly_tip();
         if self.bare {
-            return tile_strip(ui, tiles, writable, &tip, t, todo);
+            // Always two to a row, on a tablet's tall column too.
+            let cells = (2, tiles.len().div_ceil(2));
+            return tile_grid(ui, tiles, cells, writable, &tip, t, todo);
         }
         cell_card(ui, "ACTIONS", col::accent(), |ui| {
             tile_strip(ui, tiles, writable, &tip, t, todo);
@@ -563,6 +565,12 @@ impl CoPilot {
             let cells = (tiles.len(), 1);
             tile_grid(ui, tiles, cells, self.writable(), &tip, t, todo);
         }
+    }
+
+    /// On foot or in EVA. The game lists the requests, the quantum drive and the emergency
+    /// actions there too, but they are only for someone in a vehicle.
+    fn on_foot(&self) -> bool {
+        crate::skin::seat(&self.live) == crate::skin::Seat::OnFoot
     }
 
     /// The main actions; the last two are the requests.
@@ -609,6 +617,8 @@ impl CoPilot {
         let weapons = power.map(|p| p.weapons);
         let ready = power.map(|p| p.powerplants && p.engines);
         let gear_out = gear.and_then(|g| g.gear).and_then(|d| d.is_out());
+        let on_foot = self.on_foot();
+        let request = |label, name| post(label, name).filter(|_| !on_foot);
         vec![
             (
                 "FLIGHT",
@@ -669,14 +679,14 @@ impl CoPilot {
                 "LANDING",
                 Lamp::Off,
                 false,
-                post("REQUEST LANDING", action("v_atc_request", "atc_request")),
+                request("REQUEST LANDING", action("v_atc_request", "atc_request")),
             ),
             (
                 "REQUEST",
                 "DOCKING",
                 Lamp::Off,
                 false,
-                post(
+                request(
                     "REQUEST DOCKING",
                     action("v_toggle_docking_request", "docking_request"),
                 ),
@@ -749,6 +759,8 @@ impl CoPilot {
     /// sent only by a second tap). Each works only when the game lists its action.
     fn more_actions(&self, ctx: &egui::Context) -> Vec<Tile> {
         let post = |label, name, confirm| self.post_action(label, name, confirm);
+        let on_foot = self.on_foot();
+        let aboard = |label, name, confirm| post(label, name, confirm).filter(|_| !on_foot);
         let lit = |on: bool| if on { Lamp::Advisory } else { Lamp::Off };
         let lights = self.live.data::<Lights>("vehicle/lights").map(|l| l.on);
         let doors = self.live.data::<Doors>("vehicle/doors").unwrap_or_default();
@@ -769,14 +781,14 @@ impl CoPilot {
                 "ENGAGE",
                 Lamp::Off,
                 false,
-                post("QUANTUM", "v_toggle_qdrive_engagement", false),
+                aboard("QUANTUM", "v_toggle_qdrive_engagement", false),
             ),
             (
                 "REQUEST",
                 "LOADING",
                 Lamp::Off,
                 false,
-                post("REQUEST LOADING", "v_atc_loading_area_request", false),
+                aboard("REQUEST LOADING", "v_atc_loading_area_request", false),
             ),
             self.doors_tile(),
             (
@@ -804,7 +816,7 @@ impl CoPilot {
                 .armed
                 .filter(|(l, _)| *l == label)
                 .map(|(_, at)| at.elapsed());
-            tiles.push(match (post(label, name, true), danger(since)) {
+            tiles.push(match (aboard(label, name, true), danger(since)) {
                 (None, _) => (a, b, Lamp::Off, false, None),
                 (Some(_), Danger::Safe) => (a, b, Lamp::Danger, false, Some(Do::Arm(label))),
                 (send, state) => {

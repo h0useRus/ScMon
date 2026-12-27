@@ -28,6 +28,13 @@ pub struct Finder {
 }
 
 impl Finder {
+    /// One step back: from the keypad to the list, from the list to the dashboard.
+    pub fn back(&mut self) {
+        if self.typed.take().is_none() {
+            self.open = false;
+        }
+    }
+
     /// Searches again and again while the page is shown.
     fn step(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.rx {

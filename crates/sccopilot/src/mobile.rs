@@ -2,7 +2,7 @@
 //! phone: the two MFDs with the whole height of the display at its left and right edge, and
 //! everything else between them: the controls (the screens' tabs, link, clock, settings, the
 //! client channel), the warning lamps and the actions. On a tablet the actions are two rows
-//! under the MFDs. The other screens have the controls in a column at the right.
+//! under the MFDs. The other screens have the same column (controls, lamps, actions) at the right.
 //! The layout is not the user's here: there is no layout editor.
 
 use egui::{Rect, Sense, UiBuilder, pos2, vec2};
@@ -14,6 +14,8 @@ use crate::ship::{Do, MFD_BAR};
 const GAP: f32 = 6.0;
 /// The middle is never narrower: on a short, wide-ish phone the MFDs give way.
 const MIDDLE: f32 = 156.0;
+/// From the edge of the framed column of the other screens to what is in it.
+const EDGE: i8 = 9;
 
 /// Where everything on the MFD screen goes.
 #[derive(Debug, PartialEq)]
@@ -60,6 +62,19 @@ fn places(all: Rect, phone: bool) -> Places {
     }
 }
 
+/// A place of its own in `r`.
+fn part(ui: &mut egui::Ui, id: &str, r: Rect) -> egui::Ui {
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .id_salt(("mobile", id))
+            .max_rect(r)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    child.set_clip_rect(r.expand(1.0));
+    child.spacing_mut().item_spacing = vec2(GAP, GAP);
+    child
+}
+
 impl CoPilot {
     /// The chosen screen.
     pub fn mobile_screen(&mut self, ui: &mut egui::Ui) {
@@ -70,7 +85,7 @@ impl CoPilot {
             return self.mobile_mfds(ui);
         }
         let all = ui.available_rect_before_wrap();
-        let cut = all.right() - MIDDLE;
+        let cut = all.right() - MIDDLE - 2.0 * f32::from(EDGE);
         let mut side = ui.new_child(
             UiBuilder::new()
                 .id_salt("mobile-side")
@@ -80,7 +95,28 @@ impl CoPilot {
         let panel = Rect::from_min_max(all.min, pos2(cut - GAP, all.bottom()));
         let mut main = ui.new_child(UiBuilder::new().id_salt("mobile-panel").max_rect(panel));
         self.screen_ui(&mut main, si, &mut Vec::new());
-        self.controls(&mut side);
+        let mut todo: Vec<Do> = Vec::new();
+        self.bare = true;
+        // One panel of the console, framed as the ones beside it.
+        let inner = side.available_size() - egui::Vec2::splat(2.0 * f32::from(EDGE));
+        sc_ui::boxed(&mut side, 4, egui::Margin::same(EDGE - 1), |ui| {
+            ui.set_min_size(inner);
+            ui.set_max_size(inner);
+            self.controls(ui);
+            self.lamps_and_actions(ui, &mut todo);
+        });
+        self.bare = false;
+        self.apply(todo);
+    }
+
+    /// What is left of the column under the controls: the lamps (six rows) and the actions (four).
+    fn lamps_and_actions(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+        let rest = ui.available_rect_before_wrap();
+        let cut = rest.top() + (rest.height() - 2.0 * GAP) * 0.46;
+        let lamps = Rect::from_min_max(rest.min, pos2(rest.right(), cut));
+        let actions = Rect::from_min_max(pos2(rest.left(), cut + 2.0 * GAP), rest.max);
+        self.warning_lamps(&mut part(ui, "lamps", lamps));
+        self.main_actions(&mut part(ui, "actions", actions), todo);
     }
 
     fn mobile_mfds(&mut self, ui: &mut egui::Ui) {
@@ -88,36 +124,20 @@ impl CoPilot {
         ui.allocate_rect(all, Sense::hover());
         let at = places(all, crate::platform::phone());
         let mut todo: Vec<Do> = Vec::new();
-        let part = |ui: &mut egui::Ui, id: &str, r: Rect| {
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .id_salt(("mobile", id))
-                    .max_rect(r)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            child.set_clip_rect(r.expand(1.0));
-            child.spacing_mut().item_spacing = vec2(GAP, GAP);
-            child
-        };
         // Bare: without the cards around them.
         self.bare = true;
         self.mfd(&mut part(ui, "mfd-1", at.left), &mut todo, "mfd-1");
         self.mfd(&mut part(ui, "mfd-2", at.right), &mut todo, "mfd-2");
         let mut mid = part(ui, "middle", at.middle);
         self.controls(&mut mid);
-        let rest = mid.available_rect_before_wrap();
         if let Some((first, second)) = at.actions {
+            let rest = mid.available_rect_before_wrap();
             self.warning_lamps(&mut part(ui, "lamps", rest));
             let mut first = part(ui, "actions-1", first);
             let mut second = part(ui, "actions-2", second);
             self.tablet_actions(&mut first, &mut second, &mut todo);
         } else {
-            // The lamps (six rows) and the actions (four) share what is left.
-            let cut = rest.top() + (rest.height() - 2.0 * GAP) * 0.46;
-            let lamps = Rect::from_min_max(rest.min, pos2(rest.right(), cut));
-            let actions = Rect::from_min_max(pos2(rest.left(), cut + 2.0 * GAP), rest.max);
-            self.warning_lamps(&mut part(ui, "lamps", lamps));
-            self.main_actions(&mut part(ui, "actions", actions), &mut todo);
+            self.lamps_and_actions(&mut mid, &mut todo);
         }
         self.bare = false;
         self.apply(todo);
