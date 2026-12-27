@@ -90,7 +90,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   without the layout editor: MFDs at the sides, controls and lamps between them; the actions between them too (phone) or
   in two rows under them (tablet; the red ones need a second tap, `Do::Arm`, and only the tablet asks ScMon for the
   emergency scope). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
-  address that gave it (`Settings::use_scmon`; a computer's name can be claimed by anyone), earlier ones are kept.
+  address that gave it (`Settings::use_scmon`; a computer's name can be claimed by anyone), earlier ones are kept, and only after ScMon proved itself:
+  `/oauth/identity`, an HMAC with the token's `identity_key` over a nonce and the address reached; client identity.rs).
 - LAN discovery: UDP on the API port (scmon-model discovery.rs the datagram, scmon discovery.rs answers only with
   `api.allow_lan` on and only private addresses, scmon-client discover.rs asks). Debug builds with `SCMON_LAN_LOOPBACK`
   stay on 127.0.0.1 (no firewall prompt in tests).

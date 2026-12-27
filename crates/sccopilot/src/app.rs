@@ -178,7 +178,7 @@ pub struct CoPilot {
     actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
     toast: Option<(String, Color32, Instant)>,
     /// The access request to ScMon in flight (the player approves it in ScMon's window).
-    auth: Option<Receiver<Result<String, scmon_client::Error>>>,
+    auth: Option<Receiver<Result<scmon_client::Granted, scmon_client::Error>>>,
     auth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Access was asked for by itself once this run (again only by the button).
     auth_asked: bool,
@@ -240,6 +240,10 @@ fn program(device: Option<String>, own: &str) -> (String, String) {
     )
 }
 
+fn client_of(s: &Settings) -> Client {
+    Client::new(&s.url, Some(&s.token), Some(&s.identity_key))
+}
+
 impl CoPilot {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings) -> Self {
         sc_ui::install(&cc.egui_ctx);
@@ -253,7 +257,11 @@ impl CoPilot {
             settings.language.clone()
         };
         i18n.set_language(&lang);
-        let client = Client::new(&settings.url, Some(&settings.token));
+        let mut settings = settings;
+        if crate::MOBILE {
+            settings.drop_unprovable();
+        }
+        let client = client_of(&settings);
         let ctx = cc.egui_ctx.clone();
         let live = Live::start(&client, RESOURCES, STREAM_HZ, move || ctx.request_repaint());
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
@@ -263,7 +271,6 @@ impl CoPilot {
             settings.sound,
             cc.egui_ctx.clone(),
         );
-        let mut settings = settings;
         settings.layout.normalize();
         let screen = settings
             .layout
@@ -327,7 +334,7 @@ impl CoPilot {
     }
 
     fn reconnect(&mut self, ctx: &egui::Context) {
-        self.client = Client::new(&self.settings.url, Some(&self.settings.token));
+        self.client = client_of(&self.settings);
         let c = ctx.clone();
         self.live = Live::start(&self.client, RESOURCES, STREAM_HZ, move || {
             c.request_repaint()
@@ -347,12 +354,20 @@ impl CoPilot {
     pub fn settings_replaced(&mut self, ctx: &egui::Context) {
         self.draft = self.settings.clone();
         settings::save(&self.settings);
+        self.drop_requests();
+        self.reconnect(ctx);
+    }
+
+    /// Another ScMon: the last one's answer to a request for a token is not for it.
+    fn drop_requests(&mut self) {
         self.auth_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.auth = None;
         self.auth_asked = false;
+        self.own = None;
+        self.own_at = None;
+        self.own_off = false;
         self.refused = false;
-        self.reconnect(ctx);
     }
 
     /// Asks ScMon for an access token: ScMon shows the request in its window.
@@ -408,8 +423,8 @@ impl CoPilot {
                     // pause between failed tries.
                     self.own_at = Instant::now().checked_sub(OWN_RETRY - OWN_AGAIN);
                     if token != self.settings.token {
-                        self.settings.token = token.clone();
-                        self.draft.token = token;
+                        // On this computer: no proof needed.
+                        self.keep_token(token, String::new());
                         settings::save(&self.settings);
                         self.reconnect(ctx);
                     }
@@ -454,6 +469,13 @@ impl CoPilot {
         self.own = Some(rx);
     }
 
+    fn keep_token(&mut self, token: String, identity_key: String) {
+        for s in [&mut self.settings, &mut self.draft] {
+            s.token = token.clone();
+            s.identity_key = identity_key.clone();
+        }
+    }
+
     /// The access request's answer: the token is kept and used from now on.
     fn poll_access(&mut self, ctx: &egui::Context) {
         self.poll_own(ctx);
@@ -466,11 +488,14 @@ impl CoPilot {
             return;
         };
         match rx.try_recv() {
-            Ok(Ok(token)) => {
+            Ok(Ok(g)) if crate::MOBILE && g.identity_key.is_none() => {
+                self.auth = None;
+                self.toast = Some((self.tr("access-old-scmon"), col::bad(), Instant::now()));
+            }
+            Ok(Ok(g)) => {
                 self.auth = None;
                 self.refused = false;
-                self.settings.token = token.clone();
-                self.draft.token = token;
+                self.keep_token(g.token, g.identity_key.unwrap_or_default());
                 settings::save(&self.settings);
                 self.reconnect(ctx);
                 self.toast = Some((self.tr("access-granted"), col::ok(), Instant::now()));
@@ -520,6 +545,10 @@ impl CoPilot {
                         sc_ui::col::warn(),
                     )
                 }
+                Err(scmon_client::Error::Unproven) => (
+                    format!("{label}: {}", self.tr("connect-unproven")),
+                    col::bad(),
+                ),
                 Err(e) => (format!("{label}: {e}"), col::bad()),
             };
             self.toast = Some((text, color, Instant::now()));
@@ -1050,6 +1079,13 @@ impl CoPilot {
             let reconnect =
                 self.draft.url != self.settings.url || self.draft.token != self.settings.token;
             let lang_changed = self.draft.language != self.settings.language;
+            if self.draft.url != self.settings.url {
+                self.drop_requests();
+            }
+            // A token typed in has no key.
+            if self.draft.token != self.settings.token {
+                self.draft.identity_key.clear();
+            }
             // Another address, the token left as it was: that one is not for the new ScMon.
             if self.draft.url != self.settings.url && self.draft.token == self.settings.token {
                 let url = std::mem::replace(&mut self.draft.url, self.settings.url.clone());
@@ -1190,7 +1226,17 @@ impl CoPilot {
                 .color(col::muted()),
             );
             ui.add_space(12.0);
-            if let Some(exe) = crate::platform::scmon_exe() {
+            if self.live.unproven {
+                ui.label(RichText::new(self.tr("connect-unproven")).color(sc_ui::col::warn()));
+                ui.add_space(12.0);
+                let text = format!("{}  {}", icon::KEY, self.tr("access-ask"));
+                if ui
+                    .add_enabled(self.auth.is_none(), egui::Button::new(text))
+                    .clicked()
+                {
+                    self.ask_access();
+                }
+            } else if let Some(exe) = crate::platform::scmon_exe() {
                 if ui
                     .button(format!("{}  {}", icon::PLAY, self.tr("start-scmon")))
                     .clicked()

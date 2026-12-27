@@ -16,7 +16,7 @@ use crate::Error;
 /// How long the player has to decide.
 const WAIT: Duration = Duration::from_secs(300);
 
-fn random(n: usize) -> Result<String, Error> {
+pub(crate) fn random(n: usize) -> Result<String, Error> {
     let mut buf = vec![0u8; n];
     getrandom::fill(&mut buf).map_err(|e| Error::Invalid(e.to_string()))?;
     Ok(B64.encode(buf))
@@ -96,6 +96,14 @@ fn json(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(u16
     Ok((status, v))
 }
 
+/// What ScMon gave: the token, and the key it proves itself with before the token is sent
+/// (`None`: a ScMon from before that).
+#[derive(Clone, PartialEq)]
+pub struct Granted {
+    pub token: String,
+    pub identity_key: Option<String>,
+}
+
 /// Asks the ScMon at `base` for a token with `scopes` for the program `client_id` (shown to
 /// the player as `client_name`). Blocks until the player decides (up to five minutes) or
 /// `cancel` is set; the access token.
@@ -105,7 +113,7 @@ pub fn authorize(
     client_name: &str,
     scopes: &[&str],
     cancel: &AtomicBool,
-) -> Result<String, Error> {
+) -> Result<Granted, Error> {
     let base = base.trim_end_matches('/');
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
@@ -193,10 +201,11 @@ pub fn authorize(
     if status >= 400 {
         return Err(denied(v["error"].as_str().unwrap_or("token refused")));
     }
-    v["access_token"]
-        .as_str()
-        .map(str::to_string)
-        .ok_or_else(|| Error::Invalid("no access_token".into()))
+    let text = |k: &str| v[k].as_str().map(str::to_string);
+    Ok(Granted {
+        token: text("access_token").ok_or_else(|| Error::Invalid("no access_token".into()))?,
+        identity_key: text("identity_key"),
+    })
 }
 
 /// ScCoPilot's own grant at ScMon (`/oauth/token`).

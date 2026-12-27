@@ -200,3 +200,5 @@ connect-type = Type the address
 connect-address = Address shown in ScMon on its Local API page
 connect-go = Connect
 connect-other = Choose another computer
+connect-unproven = This is not the ScMon that let this device in, or it no longer knows it. If it is your computer, choose it to ask for access again.
+access-old-scmon = ScMon on the computer is too old for this app: update it
