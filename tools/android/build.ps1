@@ -10,7 +10,9 @@ param(
     [ValidateSet("arm64-v8a", "x86_64")][string[]]$Abi = @("arm64-v8a"),
     [string]$Version = "",
     [int]$VersionCode = 1,
-    [switch]$Dev
+    [switch]$Dev,
+    # Leaves the APK unsigned (the release signs it apart from the build).
+    [switch]$NoSign
 )
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -80,6 +82,8 @@ try {
 } finally { $zip.Dispose() }
 $apk = Join-Path $out "ScCoPilot-$Version.apk"
 Invoke-Checked (Join-Path $tools "zipalign$exe") @("-f", "-P", "16", "4", "$stage/base.apk", $apk)
+
+if ($NoSign) { Write-Host "$apk (unsigned)"; return }
 
 $store = $env:ANDROID_KEYSTORE; $alias = "sccopilot"
 if ($store) {

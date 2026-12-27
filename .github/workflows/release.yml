@@ -232,21 +232,18 @@ jobs:
   # release fails rather than ship an APK nobody could update.
   android:
     runs-on: ubuntu-latest
-    env:
-      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Signing key
+      - name: Signing key set
+        env:
+          SET: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+          if [ "$SET" != "true" ]; then
             echo "::error::The ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets are not set."
             exit 1
           fi
-          (umask 077 && base64 -d <<< "$KEYSTORE_BASE64" > "$RUNNER_TEMP/sccopilot.keystore")
-          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/sccopilot.keystore" >> "$GITHUB_ENV"
       # Installs the Rust version pinned in rust-toolchain.toml.
       - name: Rust toolchain
         run: rustup toolchain install && rustup target add aarch64-linux-android && rustup show
@@ -275,9 +272,21 @@ jobs:
       # The file name has no version: the website links to the latest release's.
       - name: APK
         shell: pwsh
+        run: tools/android/build.ps1 -NoSign -Version "${{ steps.version.outputs.version }}" -VersionCode ${{ github.run_number }}
+
+      # Only this step sees the key: the build before it runs code of every dependency.
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          tools/android/build.ps1 -Version "${{ steps.version.outputs.version }}" -VersionCode ${{ github.run_number }}
-          Copy-Item "target/android/ScCoPilot-${{ steps.version.outputs.version }}.apk" target/android/ScCoPilot.apk
+          key="$RUNNER_TEMP/sccopilot.keystore"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && base64 -d <<< "$KEYSTORE_BASE64" > "$key")
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | grep -E '/[0-9.]+/$' | sort -V | tail -n1)
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias sccopilot --ks-pass env:KEYSTORE_PASSWORD \
+            --out target/android/ScCoPilot.apk "target/android/ScCoPilot-${{ steps.version.outputs.version }}.apk"
+          "$tools/apksigner" verify --print-certs target/android/ScCoPilot.apk
 
       - uses: actions/upload-artifact@v7
         with:
