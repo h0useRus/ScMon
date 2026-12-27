@@ -625,7 +625,7 @@ impl CoPilot {
         match self.settings.layout.screens[si].id.as_str() {
             "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
             "telemetry" => icon::CHART_LINE,
-            "interaction" => icon::HAND_TAP,
+            "interaction" => icon::SMILEY,
             _ => icon::SQUARES_FOUR,
         }
     }
