@@ -116,7 +116,13 @@ impl CoPilot {
             "connect-choose"
         };
         ui.label(RichText::new(self.tr(title)).size(24.0).color(col::text()));
-        if self.settings.connected_once() {
+        if self.live.unproven {
+            ui.scope(|ui| {
+                ui.set_max_width(620.0);
+                let text = format!("{} · {}", self.settings.url, self.tr("connect-unproven"));
+                ui.label(RichText::new(text).size(15.0).color(sc_ui::col::warn()));
+            });
+        } else if self.settings.connected_once() {
             let text = format!("{} · {}", self.settings.url, self.tr("no-scmon"));
             ui.label(RichText::new(text).size(14.0).color(col::muted()));
         }
@@ -218,6 +224,12 @@ impl CoPilot {
 
     /// Connects to this ScMon and keeps it, with the token it gave before, if any.
     fn use_scmon(&mut self, ctx: &egui::Context, url: String, host: Option<String>) {
+        // Chosen although it is not the ScMon that gave the token (or that one forgot it): ask
+        // for access anew.
+        if self.live.unproven && url == self.settings.url {
+            self.settings.token.clear();
+            self.settings.identity_key.clear();
+        }
         self.settings.use_scmon(url, host);
         self.finder.typed = None;
         self.finder.open = false;

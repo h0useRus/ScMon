@@ -8,10 +8,13 @@
 //! 3. The browser page (or the program polling `/oauth/authorize/{request}`) goes on to the
 //!    redirect with `code` and `state`, or `error=access_denied`.
 //! 4. The program posts the code and its verifier to `/oauth/token` and gets the token.
+//!
+//! Over the network the program first asks `/oauth/identity` whether this is the ScMon that gave
+//! its token: another computer may have its address (another network, a new DHCP lease).
 
 use std::net::SocketAddr;
 
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -27,6 +30,7 @@ pub fn routes() -> Router<Ctx> {
         .route("/oauth/authorize/{id}", get(request_state))
         .route("/oauth/token", post(token))
         .route("/oauth/revoke", post(revoke))
+        .route("/oauth/identity", get(identity))
         .route("/.well-known/oauth-authorization-server", get(metadata))
 }
 
@@ -302,6 +306,41 @@ async fn revoke(State(c): State<Ctx>, Form(f): Form<RevokeForm>) -> StatusCode {
         c.hub.access.revoke_token(&c.hub, t);
     }
     StatusCode::OK
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct IdentityQuery {
+    /// The token's id (`jti`), never the token.
+    token_id: Option<String>,
+    /// Random, made for this question.
+    nonce: Option<String>,
+}
+
+/// `{address, proof}`: proof = HMAC-SHA256(identity_key, "scmon identity\n" nonce "\n" address).
+async fn identity(
+    State(c): State<Ctx>,
+    Extension(super::LocalAddr(address)): Extension<super::LocalAddr>,
+    Query(q): Query<IdentityQuery>,
+) -> Response {
+    let (Some(id), Some(nonce)) = (q.token_id.as_deref(), q.nonce.as_deref()) else {
+        return bad("token_id and nonce are required");
+    };
+    if !(16..=64).contains(&nonce.len()) || !valid_client(nonce) {
+        return bad("nonce: 16 to 64 letters, digits, '.', '_' or '-'");
+    }
+    let address = address.to_string();
+    let (status, body) = match c.hub.access.prove(&c.hub, id, nonce, &address) {
+        Ok(proof) => (StatusCode::OK, json!({"address": address, "proof": proof})),
+        Err(e @ crate::access::Refused::NoKey) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "temporarily_unavailable", "error_description": e.message()}),
+        ),
+        Err(e) => (
+            StatusCode::NOT_FOUND,
+            json!({"error": "not_found", "error_description": e.message()}),
+        ),
+    };
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
 
 async fn metadata(State(c): State<Ctx>, headers: HeaderMap) -> Json<serde_json::Value> {

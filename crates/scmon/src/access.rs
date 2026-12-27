@@ -179,6 +179,9 @@ pub struct Issued {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in: Option<u64>,
     pub scope: String,
+    /// With it the program checks that it talks to this ScMon before it sends the token
+    /// (`/oauth/identity`).
+    pub identity_key: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,6 +253,20 @@ fn encode(key: &Key, claims: &Claims) -> String {
     let data = format!("{header}.{body}");
     let sig = sign(key, &data);
     format!("{data}.{sig}")
+}
+
+/// The key with which ScMon proves itself to the holder of token `id`.
+fn identity_key(key: &Key, id: &str) -> String {
+    sign(key, &format!("scmon identity key\n{id}"))
+}
+
+/// The proof for a program's question `nonce`, tied to the address it reached ScMon at: passed
+/// on by another computer, it names the wrong one. The same in scmon-client (identity.rs).
+fn identity_proof(identity_key: &str, nonce: &str, address: &str) -> String {
+    let mut mac =
+        <HmacSha256 as KeyInit>::new_from_slice(identity_key.as_bytes()).expect("any key length");
+    mac.update(format!("scmon identity\n{nonce}\n{address}").as_bytes());
+    B64.encode(mac.finalize().into_bytes())
 }
 
 /// The claims of a token signed with `key`.
@@ -366,6 +383,27 @@ impl Access {
         })
     }
 
+    /// Proves to the holder of token `id` that this is the ScMon that gave it, before it sends
+    /// the token. `Revoked`: no such token (any more).
+    pub fn prove(
+        &self,
+        hub: &Hub,
+        id: &str,
+        nonce: &str,
+        address: &str,
+    ) -> Result<String, Refused> {
+        let key = self.current_key(hub).ok_or(Refused::NoKey)?;
+        let access = hub.settings().access;
+        if !access
+            .tokens
+            .iter()
+            .any(|r| r.id == id && r.key_id == key.id)
+        {
+            return Err(Refused::Revoked);
+        }
+        Ok(identity_proof(&identity_key(&key, id), nonce, address))
+    }
+
     /// Whether a token checked before is still good (streams ask this as they run).
     pub fn still_valid(&self, hub: &Hub, grant: &Grant) -> bool {
         let Some(id) = &grant.token else {
@@ -441,6 +479,7 @@ impl Access {
                 token_type: "Bearer",
                 expires_in: expires.map(|e| (e - now).max(0) as u64),
                 scope: record.scopes.join(" "),
+                identity_key: identity_key(&key, &record.id),
             },
             record,
         ))
@@ -692,6 +731,18 @@ mod tests {
         // No algorithm swap.
         parts[0] = B64.encode(br#"{"alg":"none"}"#);
         assert!(decode(&key, &format!("{}.{}.", parts[0], parts[1])).is_none());
+    }
+
+    /// The same numbers as in scmon-client's identity.rs.
+    #[test]
+    fn identity_proofs() {
+        assert_eq!(
+            identity_proof("key", "0123456789abcdef", "192.168.1.20:8740"),
+            "j-EUA5O0uYHPICkZepY1BbNFEEqifRsaDlPkaYiHwH4"
+        );
+        let (a, b) = (make_key("words", "salt", 2), make_key("others", "salt", 2));
+        assert_ne!(identity_key(&a, "x"), identity_key(&a, "y"));
+        assert_ne!(identity_key(&a, "x"), identity_key(&b, "x"));
     }
 
     #[test]

@@ -169,8 +169,12 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
        (with Accept: application/json: {"request": "…", "poll": "/oauth/authorize/…"};
         poll it for {"status": "pending|approved|denied|expired", "redirect": …})
 POST /oauth/token   grant_type=authorization_code&amp;code=…&amp;redirect_uri=…&amp;client_id=my-tool&amp;code_verifier=…
-     → {"access_token": "…", "token_type": "Bearer", "expires_in": 7776000, "scope": "…"}
+     → {"access_token": "…", "token_type": "Bearer", "expires_in": 7776000, "scope": "…", "identity_key": "…"}
 POST /oauth/revoke  token=…</code></pre>
+<p>Over the network, check that ScMon is the one that gave the token before you send it: on another network its address may be another computer's. Ask with the token's id (<code>jti</code>) and 16 to 64 random characters of your own:</p>
+<pre><code>GET  /oauth/identity?token_id=…&amp;nonce=…
+     → {"address": "192.168.1.20:8740", "proof": "…"}</code></pre>
+<p><code>proof</code> is <code>HMAC-SHA256(identity_key, "scmon identity\n" + nonce + "\n" + address)</code>, base64url without padding (the key is the text as received). Go on only when it matches and <code>address</code> is the one you connected to. 404: ScMon does not know the token; 503: it does not know the game's passphrase yet, try later.</p>
 <p>ScCoPilot from ScMon's own folder is the one exception: it takes its token without asking (grant <code>urn:scmon:params:oauth:grant-type:companion</code>, which ScMon gives only to the program at the other end of the connection when that is ScCoPilot from its folder), and renews it before it expires. Revoking that token, or the switch on the Access page, stops this; ScCoPilot then asks like any program.</p>
 <p>A token can also be made by hand on the Access page and pasted into a tool. The fixed token of the <b>Local API</b> page still works and has every right.</p>
 

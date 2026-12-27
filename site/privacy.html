@@ -30,7 +30,7 @@
   <li>The game's telemetry stays on your PC: ScMon serves it on <code>127.0.0.1</code> only, unless you turn on local network access (then only with a token you approved). Access tokens are signed with a key made from your game passphrase; the passphrase itself never leaves ScMon.</li>
   <li>Data leaves your PC only if you set up <b>Forwarding</b> to a site of your choice, or the OSC bridge to an address of your choice.</li>
   <li>Settings and the log are files on your PC (<code>%APPDATA%\ScMon</code>).</li>
-  <li>ScCoPilot for Android talks only to ScMon on your own network: it searches the Wi-Fi for it and connects to the PC you pick. It keeps that PC's address and its access token in the app's private storage, removed with the app. It needs no permission but network access, and the token goes only to the address that gave it.</li>
+  <li>ScCoPilot for Android talks only to ScMon on your own network: it searches the Wi-Fi for it and connects to the PC you pick. It keeps that PC's address and its access token in the app's private storage, removed with the app. It needs no permission but network access, and sends the token only to a ScMon that has proved to be the one that gave it.</li>
   <li>This website has no cookies and no analytics. It loads icons from unpkg.com.</li>
 </ul>
 

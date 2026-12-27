@@ -15,6 +15,8 @@ pub struct Known {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     pub token: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub identity_key: String,
 }
 
 /// How many of them are kept.
@@ -30,6 +32,9 @@ pub struct Settings {
     pub host: Option<String>,
     /// Bearer token, for a ScMon on another computer.
     pub token: String,
+    /// Given with the token: ScMon proves with it that it is the one, before the token is sent.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub identity_key: String,
     /// UI language code; empty: the system's.
     pub language: String,
     pub always_on_top: bool,
@@ -60,6 +65,7 @@ impl Default for Settings {
             url: scmon_client::DEFAULT_URL.into(),
             host: None,
             token: String::new(),
+            identity_key: String::new(),
             language: String::new(),
             always_on_top: false,
             terrain_warning: true,
@@ -90,6 +96,7 @@ impl Settings {
             url: std::mem::take(&mut self.url),
             host: self.host.take(),
             token: std::mem::take(&mut self.token),
+            identity_key: std::mem::take(&mut self.identity_key),
         };
         self.known.retain(|k| k.url != left.url);
         if !left.token.is_empty() {
@@ -105,6 +112,16 @@ impl Settings {
         self.url = url;
         self.host = host.or(back.host);
         self.token = back.token;
+        self.identity_key = back.identity_key;
+    }
+
+    /// A phone or tablet moves between networks: a token whose ScMon cannot prove itself (from
+    /// before identity keys) is dropped, and asked for again.
+    pub fn drop_unprovable(&mut self) {
+        if self.identity_key.is_empty() {
+            self.token.clear();
+        }
+        self.known.retain(|k| !k.identity_key.is_empty());
     }
 }
 
@@ -186,6 +203,7 @@ mod tests {
             url: "http://192.168.1.21:8740".into(),
             host: Some("GAMING-PC".into()),
             token: "secret".into(),
+            identity_key: "key".into(),
             ..Default::default()
         }
     }
@@ -221,6 +239,20 @@ mod tests {
         let mut s: Settings = toml::from_str(&text).unwrap();
         s.use_scmon("http://192.168.1.21:8740".into(), None);
         assert_eq!(s, paired());
+    }
+
+    #[test]
+    fn tokens_without_a_key_are_dropped() {
+        let mut s = paired();
+        s.drop_unprovable();
+        assert_eq!(s, paired());
+        s.identity_key.clear();
+        s.known.push(Known {
+            token: "old".into(),
+            ..Default::default()
+        });
+        s.drop_unprovable();
+        assert_eq!((s.token.as_str(), s.known.len()), ("", 0));
     }
 
     #[test]

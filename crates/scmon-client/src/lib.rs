@@ -3,11 +3,12 @@
 //! the OAuth request for an access token ([`authorize`]).
 
 mod discover;
+mod identity;
 mod oauth;
 mod quiet;
 
 pub use discover::{Found, discover};
-pub use oauth::{authorize, companion_token, is_local, random_id, token_expiry};
+pub use oauth::{Granted, authorize, companion_token, is_local, random_id, token_expiry};
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
@@ -30,6 +31,9 @@ pub enum Error {
     Api { status: u16, error: ApiError },
     /// The answer did not parse.
     Invalid(String),
+    /// Another computer answers at ScMon's address, or ScMon no longer knows the token, which
+    /// was not sent.
+    Unproven,
 }
 
 impl std::fmt::Display for Error {
@@ -40,6 +44,7 @@ impl std::fmt::Display for Error {
                 write!(f, "{status} {}: {}", error.error, error.message)
             }
             Error::Invalid(e) => write!(f, "invalid answer: {e}"),
+            Error::Unproven => write!(f, "not the ScMon that gave access"),
         }
     }
 }
@@ -49,11 +54,15 @@ impl std::fmt::Display for Error {
 pub struct Client {
     base: String,
     token: Option<String>,
+    identity_key: Option<String>,
     agent: ureq::Agent,
 }
 
 impl Client {
-    pub fn new(base: &str, token: Option<&str>) -> Self {
+    /// With `identity_key` (given with the token) the ScMon at `base` must prove itself before
+    /// each request; without, the token is simply sent.
+    pub fn new(base: &str, token: Option<&str>, identity_key: Option<&str>) -> Self {
+        let given = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(str::to_string);
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(4)))
             .http_status_as_error(false)
@@ -61,7 +70,8 @@ impl Client {
             .into();
         Self {
             base: base.trim_end_matches('/').to_string(),
-            token: token.filter(|t| !t.is_empty()).map(str::to_string),
+            token: given(token),
+            identity_key: given(identity_key),
             agent,
         }
     }
@@ -74,8 +84,18 @@ impl Client {
         format!("{}/api/v1/{}", self.base, path.trim_start_matches('/'))
     }
 
-    fn auth(&self) -> Option<String> {
-        self.token.as_ref().map(|t| format!("Bearer {t}"))
+    /// The header with the token, once ScMon has proved itself. On this computer nobody else
+    /// has its address.
+    fn auth(&self) -> Result<Option<String>, Error> {
+        let Some(token) = &self.token else {
+            return Ok(None);
+        };
+        if let Some(key) = &self.identity_key
+            && !is_local(&self.base)
+        {
+            identity::check(&self.agent, &self.base, token, key)?;
+        }
+        Ok(Some(format!("Bearer {token}")))
     }
 
     fn finish<T: DeserializeOwned>(
@@ -99,7 +119,7 @@ impl Client {
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         let mut req = self.agent.get(self.url(path));
-        if let Some(a) = self.auth() {
+        if let Some(a) = self.auth()? {
             req = req.header("Authorization", a);
         }
         Self::finish(req.call())
@@ -116,7 +136,7 @@ impl Client {
             "PUT" => self.agent.put(url),
             _ => self.agent.post(url),
         };
-        let req = match self.auth() {
+        let req = match self.auth()? {
             Some(a) => req.header("Authorization", a),
             None => req,
         };
@@ -153,6 +173,8 @@ pub enum Msg {
     /// ScMon refused the stream: 401 (a token is wanted, or this one is no good) or 403 (the
     /// token lacks a scope).
     Denied(u16),
+    /// Not the ScMon that gave the token ([`Error::Unproven`]).
+    Unproven,
     Update(ResourceUpdate),
     Event(GameEvent),
 }
@@ -185,7 +207,9 @@ impl Inbox {
                 }
             }
             // The values before it are void.
-            Msg::Disconnected(_) | Msg::Denied(_) => q.retain(|m| matches!(m, Msg::Event(_))),
+            Msg::Disconnected(_) | Msg::Denied(_) | Msg::Unproven => {
+                q.retain(|m| matches!(m, Msg::Event(_)))
+            }
             Msg::Connected => {}
         }
         q.push_back(msg);
@@ -207,6 +231,8 @@ pub struct Live {
     pub last_update: Option<Instant>,
     /// ScMon refused the stream (401 or 403) on the last try.
     pub denied: Option<u16>,
+    /// The last try found another computer than the ScMon that gave the token.
+    pub unproven: bool,
 }
 
 /// Events kept for the journal.
@@ -231,11 +257,11 @@ impl Live {
             client.base,
             resources.join(",")
         );
-        let auth = client.auth();
+        let client = client.clone();
         let (inbox2, stop2) = (inbox.clone(), stop.clone());
         let _ = std::thread::Builder::new()
             .name("scmon-stream".into())
-            .spawn(move || follow(url, auth, &inbox2, &stop2, wake));
+            .spawn(move || follow(url, client, &inbox2, &stop2, wake));
         Self {
             inbox,
             stop,
@@ -245,12 +271,16 @@ impl Live {
             last_error: None,
             last_update: None,
             denied: None,
+            unproven: false,
         }
     }
 
     /// Takes in everything the thread sent since the last call.
     pub fn drain(&mut self) {
         for msg in self.inbox.take() {
+            if !matches!(msg, Msg::Update(_) | Msg::Event(_)) {
+                self.unproven = matches!(msg, Msg::Unproven);
+            }
             match msg {
                 Msg::Connected => {
                     self.connected = true;
@@ -261,6 +291,12 @@ impl Live {
                     self.connected = false;
                     self.denied = Some(status);
                     self.last_error = Some(format!("HTTP {status}"));
+                    self.values.clear();
+                }
+                Msg::Unproven => {
+                    self.connected = false;
+                    self.denied = None;
+                    self.last_error = Some(Error::Unproven.to_string());
                     self.values.clear();
                 }
                 Msg::Disconnected(e) => {
@@ -318,7 +354,7 @@ impl Drop for Live {
 }
 
 /// Reads the SSE stream, reconnecting with a growing pause.
-fn follow(url: String, auth: Option<String>, inbox: &Inbox, stop: &AtomicBool, wake: impl Fn()) {
+fn follow(url: String, client: Client, inbox: &Inbox, stop: &AtomicBool, wake: impl Fn()) {
     // No overall timeout: the stream is meant to last. A silent one is dead, though.
     let config = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(3)))
@@ -326,8 +362,22 @@ fn follow(url: String, auth: Option<String>, inbox: &Inbox, stop: &AtomicBool, w
     let agent = quiet::agent(config, QUIET);
     let mut pause = Duration::from_millis(500);
     while !stop.load(Ordering::Relaxed) {
+        // Checked on every connection: the network may be another one now.
+        let auth = match client.auth() {
+            Ok(a) => a,
+            Err(e) => {
+                inbox.push(match e {
+                    Error::Unproven => Msg::Unproven,
+                    e => Msg::Disconnected(e.to_string()),
+                });
+                wake();
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_secs(5));
+                continue;
+            }
+        };
         let mut req = agent.get(&url).header("Accept", "text/event-stream");
-        if let Some(a) = &auth {
+        if let Some(a) = auth {
             req = req.header("Authorization", a);
         }
         match req.call() {
@@ -428,10 +478,14 @@ mod tests {
             last_error: None,
             last_update: None,
             denied: None,
+            unproven: false,
         };
+        live.inbox.push(Msg::Unproven);
+        live.drain();
+        assert!(live.unproven);
         live.inbox.push(Msg::Denied(401));
         live.drain();
-        assert_eq!(live.denied, Some(401));
+        assert_eq!((live.denied, live.unproven), (Some(401), false));
         live.inbox.push(Msg::Connected);
         live.inbox.push(Msg::Disconnected("lost".into()));
         live.drain();
