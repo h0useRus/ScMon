@@ -61,7 +61,7 @@ game-passphrase-help = Copy it in the game from Options > Comms, FOIP, VR & Head
 game-ports = Ports to try
 game-ports-help = Used when Game.log names no port. Known: 2942, 29420.
 game-assume = Assume the game is running
-game-assume-help = For development with scmon-mock: connect without a StarCitizen.exe process.
+game-assume-help = For development with scmon-mock: connect without a StarCitizen.exe process. A real game is ignored while this is on.
 game-enable = Enable telemetry
 game-enable-help = Turn it on in the game: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry (and Game Telemetry Actions for commands). Or add the lines to user.cfg of the running channel.
 

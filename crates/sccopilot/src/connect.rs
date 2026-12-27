@@ -216,17 +216,9 @@ impl CoPilot {
         });
     }
 
-    /// Connects to this ScMon and keeps it. The token goes only to the ScMon that gave it: the
-    /// same address, or the same computer at a new one.
+    /// Connects to this ScMon and keeps it, with the token it gave before, if any.
     fn use_scmon(&mut self, ctx: &egui::Context, url: String, host: Option<String>) {
-        let same = url == self.settings.url || (host.is_some() && host == self.settings.host);
-        if !same {
-            self.settings.token.clear();
-        }
-        if host.is_some() || !same {
-            self.settings.host = host;
-        }
-        self.settings.url = url;
+        self.settings.use_scmon(url, host);
         self.finder.typed = None;
         self.finder.open = false;
         self.settings_replaced(ctx);

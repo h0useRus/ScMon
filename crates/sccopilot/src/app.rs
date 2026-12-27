@@ -217,8 +217,9 @@ pub(crate) fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
 }
 
 /// The id and name ScCoPilot asks ScMon for access with: a phone or tablet under its own, so
-/// the player tells the devices apart and one's request does not replace another's.
-fn program(device: Option<String>) -> (String, String) {
+/// the player tells the devices apart and one's request does not replace another's. `own`: this
+/// device's random id, for two of the same model.
+fn program(device: Option<String>, own: &str) -> (String, String) {
     let Some(device) = device else {
         return (COPILOT.into(), "ScCoPilot".into());
     };
@@ -233,7 +234,10 @@ fn program(device: Option<String>) -> (String, String) {
         })
         .take(40)
         .collect();
-    (format!("{COPILOT}-{id}"), format!("ScCoPilot · {device}"))
+    (
+        format!("{COPILOT}-{id}-{own}"),
+        format!("ScCoPilot · {device} ({own})"),
+    )
 }
 
 impl CoPilot {
@@ -358,6 +362,12 @@ impl CoPilot {
         }
         self.auth_asked = true;
         self.auth_cancel = Default::default();
+        if crate::MOBILE && self.settings.device_id.is_empty() {
+            self.settings.device_id = scmon_client::random_id();
+            self.draft.device_id = self.settings.device_id.clone();
+            settings::save(&self.settings);
+        }
+        let own = self.settings.device_id.clone();
         let (tx, rx) = mpsc::channel();
         let (base, cancel, ctx) = (
             self.settings.url.clone(),
@@ -372,7 +382,7 @@ impl CoPilot {
             if crate::MOBILE && !crate::platform::phone() {
                 scopes.push(EMERGENCY);
             }
-            let (id, name) = program(crate::platform::device());
+            let (id, name) = program(crate::platform::device(), &own);
             let r = scmon_client::authorize(&base, &id, &name, &scopes, &cancel);
             let _ = tx.send(r);
             ctx.request_repaint();
@@ -892,111 +902,136 @@ impl CoPilot {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                egui::Grid::new("set")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
+                // A high zoom leaves little height: the rows scroll, Save is always in reach.
+                let room = (ui.ctx().content_rect().height() - 130.0).max(80.0);
+                egui::ScrollArea::vertical()
+                    .max_height(room)
                     .show(ui, |ui| {
-                        // A phone chooses from the network (connect.rs) and asks by itself.
-                        if crate::MOBILE {
-                            ui.label(self.i18n.tr("set-url"));
-                            let text =
-                                format!("{}  {}", icon::DESKTOP, self.i18n.tr("connect-other"));
-                            if ui.button(text).clicked() {
-                                self.finder.open = true;
-                                self.show_settings = false;
-                            }
-                            ui.end_row();
-                        } else {
-                            ui.label(self.i18n.tr("set-url"));
-                            ui.add(sc_ui::text_field(&mut self.draft.url).desired_width(260.0));
-                            ui.end_row();
-                            ui.label(self.i18n.tr("set-token"));
-                            ui.horizontal(|ui| {
+                        egui::Grid::new("set")
+                            .num_columns(2)
+                            .spacing([12.0, 8.0])
+                            .show(ui, |ui| {
+                                // A phone chooses from the network (connect.rs) and asks by itself.
+                                if crate::MOBILE {
+                                    ui.label(self.i18n.tr("set-url"));
+                                    let text = format!(
+                                        "{}  {}",
+                                        icon::DESKTOP,
+                                        self.i18n.tr("connect-other")
+                                    );
+                                    if ui.button(text).clicked() {
+                                        self.finder.open = true;
+                                        self.show_settings = false;
+                                    }
+                                    ui.end_row();
+                                } else {
+                                    ui.label(self.i18n.tr("set-url"));
+                                    ui.add(
+                                        sc_ui::text_field(&mut self.draft.url).desired_width(260.0),
+                                    );
+                                    ui.end_row();
+                                    ui.label(self.i18n.tr("set-token"));
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            sc_ui::text_field(&mut self.draft.token)
+                                                .desired_width(230.0)
+                                                .password(true),
+                                        );
+                                        let tip = self.i18n.tr("access-ask");
+                                        if sc_ui::icon_button(
+                                            ui,
+                                            self.auth.is_none(),
+                                            icon::KEY,
+                                            &tip,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.ask_access();
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+                                ui.label(self.i18n.tr("set-language"));
+                                let mut options =
+                                    vec![(String::new(), self.i18n.tr("language-system"))];
+                                options.extend(self.i18n.languages());
+                                let current = options
+                                    .iter()
+                                    .find(|(c, _)| *c == self.draft.language)
+                                    .map(|(_, n)| n.clone())
+                                    .unwrap_or_default();
+                                egui::ComboBox::from_id_salt("lang")
+                                    .selected_text(current)
+                                    .show_ui(ui, |ui| {
+                                        for (code, name) in options {
+                                            ui.selectable_value(
+                                                &mut self.draft.language,
+                                                code,
+                                                name,
+                                            );
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label(self.i18n.tr("set-skin"));
+                                let label = |id: &str| match sc_ui::skin::by_id(id) {
+                                    Some(s) if !s.name.is_empty() => s.name.to_string(),
+                                    Some(_) => self.i18n.tr("skin-default"),
+                                    None => self.i18n.tr("skin-auto"),
+                                };
+                                let current = label(&self.draft.skin);
+                                let ids = std::iter::once(crate::skin::AUTO)
+                                    .chain(sc_ui::skin::SKINS.iter().map(|s| s.id));
+                                let options: Vec<_> = ids.map(|id| (id, label(id))).collect();
+                                egui::ComboBox::from_id_salt("skin")
+                                    .selected_text(current)
+                                    .show_ui(ui, |ui| {
+                                        for (id, name) in options {
+                                            ui.selectable_value(
+                                                &mut self.draft.skin,
+                                                id.into(),
+                                                name,
+                                            );
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text(self.i18n.tr("set-skin-hint"));
+                                ui.end_row();
+                                ui.label(self.i18n.tr("set-zoom"));
                                 ui.add(
-                                    sc_ui::text_field(&mut self.draft.token)
-                                        .desired_width(230.0)
-                                        .password(true),
+                                    sc_ui::Spin::new(&mut self.draft.zoom)
+                                        .range(0.6..=2.0)
+                                        .step(0.1)
+                                        .decimals(1)
+                                        .width(70.0),
                                 );
-                                let tip = self.i18n.tr("access-ask");
-                                if sc_ui::icon_button(ui, self.auth.is_none(), icon::KEY, &tip)
-                                    .clicked()
-                                {
-                                    self.ask_access();
-                                }
+                                ui.end_row();
                             });
-                            ui.end_row();
+                        // Android: always the whole screen, and no voice yet.
+                        if !crate::MOBILE {
+                            let label = self.i18n.tr("set-on-top");
+                            ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
+                            let label = self.i18n.tr("set-sound");
+                            ui.add(sc_ui::switch(&mut self.draft.sound, label))
+                                .on_hover_text(self.i18n.tr("set-sound-hint"));
                         }
-                        ui.label(self.i18n.tr("set-language"));
-                        let mut options = vec![(String::new(), self.i18n.tr("language-system"))];
-                        options.extend(self.i18n.languages());
-                        let current = options
-                            .iter()
-                            .find(|(c, _)| *c == self.draft.language)
-                            .map(|(_, n)| n.clone())
-                            .unwrap_or_default();
-                        egui::ComboBox::from_id_salt("lang")
-                            .selected_text(current)
-                            .show_ui(ui, |ui| {
-                                for (code, name) in options {
-                                    ui.selectable_value(&mut self.draft.language, code, name);
-                                }
-                            });
-                        ui.end_row();
-                        ui.label(self.i18n.tr("set-skin"));
-                        let label = |id: &str| match sc_ui::skin::by_id(id) {
-                            Some(s) if !s.name.is_empty() => s.name.to_string(),
-                            Some(_) => self.i18n.tr("skin-default"),
-                            None => self.i18n.tr("skin-auto"),
-                        };
-                        let current = label(&self.draft.skin);
-                        let ids = std::iter::once(crate::skin::AUTO)
-                            .chain(sc_ui::skin::SKINS.iter().map(|s| s.id));
-                        let options: Vec<_> = ids.map(|id| (id, label(id))).collect();
-                        egui::ComboBox::from_id_salt("skin")
-                            .selected_text(current)
-                            .show_ui(ui, |ui| {
-                                for (id, name) in options {
-                                    ui.selectable_value(&mut self.draft.skin, id.into(), name);
-                                }
-                            })
-                            .response
-                            .on_hover_text(self.i18n.tr("set-skin-hint"));
-                        ui.end_row();
-                        ui.label(self.i18n.tr("set-zoom"));
-                        ui.add(
-                            sc_ui::Spin::new(&mut self.draft.zoom)
-                                .range(0.6..=2.0)
-                                .step(0.1)
-                                .decimals(1)
-                                .width(70.0),
-                        );
-                        ui.end_row();
+                        let label = self.i18n.tr("set-terrain-warning");
+                        ui.add(sc_ui::switch(&mut self.draft.terrain_warning, label))
+                            .on_hover_text(self.i18n.tr("set-terrain-warning-hint"));
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button(format!("{}  {}", icon::HEART, self.i18n.tr("support")))
+                                .clicked()
+                            {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(crate::DONATE_URL));
+                            }
+                            ui.label(
+                                RichText::new(format!("ScCoPilot {}", crate::VERSION))
+                                    .small()
+                                    .color(col::muted()),
+                            );
+                        });
                     });
-                // Android: always the whole screen, and no voice yet.
-                if !crate::MOBILE {
-                    let label = self.i18n.tr("set-on-top");
-                    ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
-                    let label = self.i18n.tr("set-sound");
-                    ui.add(sc_ui::switch(&mut self.draft.sound, label))
-                        .on_hover_text(self.i18n.tr("set-sound-hint"));
-                }
-                let label = self.i18n.tr("set-terrain-warning");
-                ui.add(sc_ui::switch(&mut self.draft.terrain_warning, label))
-                    .on_hover_text(self.i18n.tr("set-terrain-warning-hint"));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(format!("{}  {}", icon::HEART, self.i18n.tr("support")))
-                        .clicked()
-                    {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(crate::DONATE_URL));
-                    }
-                    ui.label(
-                        RichText::new(format!("ScCoPilot {}", crate::VERSION))
-                            .small()
-                            .color(col::muted()),
-                    );
-                });
                 ui.add_space(8.0);
                 let buttons = [
                     sc_ui::DialogButton::primary(self.i18n.tr("save")),

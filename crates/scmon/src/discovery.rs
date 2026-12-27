@@ -2,8 +2,8 @@
 //! "allow access from the local network" is on.
 
 use std::net::{IpAddr, Ipv4Addr, UdpSocket as StdSocket};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use scmon_model::{DISCOVERY_ASK, DISCOVERY_PORT, Hello};
 use tokio::net::UdpSocket;
@@ -75,18 +75,50 @@ pub async fn run(hub: Arc<Hub>) {
     }
 }
 
-/// This computer's address on the local network, for typing it in on a phone. Nothing is sent:
-/// connecting a UDP socket only picks the network it would use.
-pub fn lan_address() -> Option<IpAddr> {
+/// This computer's addresses on its local networks, for typing one in on a phone: its network
+/// cards', not the default route's, which is the tunnel's while a VPN is on. Looked up again
+/// every few seconds (the settings window asks on each frame).
+pub fn lan_addresses() -> Vec<Ipv4Addr> {
+    static LAST: Mutex<Option<(Instant, Vec<Ipv4Addr>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((at, ips)) = &*last
+        && at.elapsed() < Duration::from_secs(5)
+    {
+        return ips.clone();
+    }
+    let mut ips = crate::platform::lan_addresses();
+    ips.retain(Ipv4Addr::is_private);
+    if ips.is_empty() {
+        ips.extend(route_address());
+    }
+    *last = Some((Instant::now(), ips.clone()));
+    ips
+}
+
+/// The address of the default route. Nothing is sent: connecting a UDP socket only picks the
+/// network it would use.
+fn route_address() -> Option<Ipv4Addr> {
     let s = StdSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    let ip = s.local_addr().ok()?.ip();
-    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+    match s.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_addresses_are_on_a_network() {
+        let ips = lan_addresses();
+        println!("{ips:?}");
+        assert!(
+            ips.iter()
+                .all(|ip| !ip.is_loopback() && !ip.is_unspecified())
+        );
+    }
 
     #[test]
     fn answers_only_the_own_network() {

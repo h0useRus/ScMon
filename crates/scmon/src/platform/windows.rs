@@ -387,6 +387,73 @@ pub fn peer_exe(client: std::net::SocketAddr, server_port: u16) -> Option<std::p
     exe_of(pid)
 }
 
+/// The addresses of this computer's network cards (Ethernet, Wi-Fi) that lead somewhere: with a
+/// gateway, so not the virtual switches of Hyper-V or WSL; VPN tunnels are no such cards.
+pub fn lan_addresses() -> Vec<std::net::Ipv4Addr> {
+    use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211,
+        IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+    let flags = GAA_FLAG_INCLUDE_GATEWAYS
+        | GAA_FLAG_SKIP_ANYCAST
+        | GAA_FLAG_SKIP_MULTICAST
+        | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut out = Vec::new();
+    let mut size = 16 * 1024u32;
+    let mut buf: Vec<u64> = Vec::new();
+    let mut done = false;
+    for _ in 0..3 {
+        buf = vec![0; (size as usize).div_ceil(8)];
+        // SAFETY: the buffer holds `size` bytes; the call writes at most that and says how much
+        // it needs when it is too small.
+        let r = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_INET.0),
+                flags,
+                None,
+                Some(buf.as_mut_ptr().cast()),
+                &mut size,
+            )
+        };
+        done = r == NO_ERROR.0;
+        if r != ERROR_BUFFER_OVERFLOW.0 {
+            break;
+        }
+    }
+    if !done {
+        return out;
+    }
+    // SAFETY: the call filled the buffer with linked lists that point into it; only IPv4 was
+    // asked for, whose addresses are SOCKADDR_IN.
+    unsafe {
+        let mut next: *const IP_ADAPTER_ADDRESSES_LH = buf.as_ptr().cast();
+        while let Some(card) = next.as_ref() {
+            next = card.Next;
+            let real = matches!(card.IfType, IF_TYPE_ETHERNET_CSMACD | IF_TYPE_IEEE80211);
+            if !real || card.OperStatus != IfOperStatusUp || card.FirstGatewayAddress.is_null() {
+                continue;
+            }
+            let mut address = card.FirstUnicastAddress.cast_const();
+            while let Some(a) = address.as_ref() {
+                address = a.Next;
+                if let Some(s) = a.Address.lpSockaddr.as_ref()
+                    && s.sa_family == AF_INET
+                {
+                    let v4 = a.Address.lpSockaddr.cast::<SOCKADDR_IN>().read_unaligned();
+                    out.push(std::net::Ipv4Addr::from(
+                        v4.sin_addr.S_un.S_addr.to_ne_bytes(),
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 fn exe_of(pid: u32) -> Option<std::path::PathBuf> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{

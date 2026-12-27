@@ -1,18 +1,49 @@
 //! The Android app: `android_main` (started by the system's NativeActivity, no Java of ours)
 //! and the few things only Android can tell or do.
 
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use jni::objects::{JObject, JString};
 use jni::{jni_sig, jni_str};
-use winit::platform::android::activity::{AndroidApp, WindowManagerFlags};
+use winit::platform::android::activity::{AndroidApp, WindowManagerFlags, ndk_sys};
 
 static APP: OnceLock<AndroidApp> = OnceLock::new();
 
+unsafe extern "C" {
+    /// android-activity's entry point.
+    fn ANativeActivity_onCreate(
+        activity: *mut ndk_sys::ANativeActivity,
+        saved: *const c_void,
+        saved_size: usize,
+    );
+}
+
+/// The entry point the manifest names: android-activity's, but a destroyed activity ends the
+/// process. winit never leaves its loop then, and Android would wait for it on the main thread
+/// ("ScCoPilot isn't responding"); nor can a second loop start in the same process. Nothing is
+/// lost: settings are saved when they change.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn sccopilot_on_create(
+    activity: *mut ndk_sys::ANativeActivity,
+    saved: *const c_void,
+    saved_size: usize,
+) {
+    unsafe extern "C" fn on_destroy(_: *mut ndk_sys::ANativeActivity) {
+        // SAFETY: ends the process at once, without exit handlers racing the other threads.
+        unsafe { libc::_exit(0) }
+    }
+    // SAFETY: called by NativeActivity on the main thread with a valid activity, whose
+    // callbacks are only read by that thread.
+    unsafe {
+        ANativeActivity_onCreate(activity, saved, saved_size);
+        (*(*activity).callbacks).onDestroy = Some(on_destroy);
+    }
+}
+
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
-    // The activity may be made again in the same process: the first one's paths stay right.
     let _ = APP.set(app.clone());
     // A dashboard beside the game: the screen stays on.
     app.set_window_flags(

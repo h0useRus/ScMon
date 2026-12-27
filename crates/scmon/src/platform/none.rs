@@ -37,6 +37,10 @@ pub fn set_autostart(_enabled: bool, _arg: &str) -> Result<(), String> {
 
 pub fn open(_target: &str) {}
 
+pub fn lan_addresses() -> Vec<std::net::Ipv4Addr> {
+    Vec::new()
+}
+
 pub fn system_language() -> &'static str {
     match std::env::var("LANG") {
         Ok(l) if l.starts_with("ru") => "ru",

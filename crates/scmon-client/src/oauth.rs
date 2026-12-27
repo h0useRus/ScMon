@@ -22,6 +22,14 @@ fn random(n: usize) -> Result<String, Error> {
     Ok(B64.encode(buf))
 }
 
+/// A short random id (six hex digits), to tell apart devices of the same model.
+pub fn random_id() -> String {
+    let mut buf = [0u8; 3];
+    // Without randomness the devices only stay alike.
+    let _ = getrandom::fill(&mut buf);
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn percent(text: &str) -> String {
     text.bytes()
         .map(|b| match b {

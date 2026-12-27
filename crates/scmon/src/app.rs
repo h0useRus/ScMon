@@ -594,15 +594,16 @@ impl ScMonApp {
         let label = self.tr("api-lan");
         ui.add(sc_ui::switch(&mut self.draft.api.allow_lan, label));
         ui.label(RichText::new(self.tr("api-lan-help")).small().color(MUTED));
-        if self.draft.api.allow_lan
-            && let Some(ip) = crate::discovery::lan_address()
-        {
-            let text = format!(
-                "{} {ip}:{}",
-                self.tr("api-lan-address"),
-                self.draft.api.port
-            );
-            ui.label(RichText::new(text).color(OK));
+        if self.draft.api.allow_lan {
+            let port = self.draft.api.port;
+            let all: Vec<_> = crate::discovery::lan_addresses()
+                .iter()
+                .map(|ip| format!("{ip}:{port}"))
+                .collect();
+            if !all.is_empty() {
+                let text = format!("{} {}", self.tr("api-lan-address"), all.join(" · "));
+                ui.label(RichText::new(text).color(OK));
+            }
         }
         ui.horizontal(|ui| {
             ui.label(self.tr("api-token"));

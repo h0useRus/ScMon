@@ -4,15 +4,15 @@
 
 mod discover;
 mod oauth;
+mod quiet;
 
 pub use discover::{Found, discover};
-pub use oauth::{authorize, companion_token, is_local, token_expiry};
+pub use oauth::{authorize, companion_token, is_local, random_id, token_expiry};
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use scmon_model::{ApiError, CommandResult, Envelope, GameAction, GameEvent, ResourceUpdate};
@@ -157,9 +157,48 @@ pub enum Msg {
     Event(GameEvent),
 }
 
+/// What the stream thread sent and the app has not taken in yet. Bounded: an app in the
+/// background (Android) may not look for hours.
+#[derive(Default)]
+struct Inbox(Mutex<VecDeque<Msg>>);
+
+impl Inbox {
+    fn push(&self, msg: Msg) {
+        let mut q = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &msg {
+            // Only the latest value of a resource counts.
+            Msg::Update(u) => {
+                let old = q
+                    .iter_mut()
+                    .find(|m| matches!(m, Msg::Update(o) if o.resource == u.resource));
+                if let Some(old) = old {
+                    *old = msg;
+                    return;
+                }
+            }
+            Msg::Event(_) => {
+                let is_event = |m: &Msg| matches!(m, Msg::Event(_));
+                if q.iter().filter(|m| is_event(m)).count() >= EVENTS
+                    && let Some(oldest) = q.iter().position(is_event)
+                {
+                    q.remove(oldest);
+                }
+            }
+            // The values before it are void.
+            Msg::Disconnected(_) | Msg::Denied(_) => q.retain(|m| matches!(m, Msg::Event(_))),
+            Msg::Connected => {}
+        }
+        q.push_back(msg);
+    }
+
+    fn take(&self) -> VecDeque<Msg> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// The latest value of every subscribed resource, fed by [`Live::drain`].
 pub struct Live {
-    rx: Receiver<Msg>,
+    inbox: Arc<Inbox>,
     stop: Arc<AtomicBool>,
     pub values: HashMap<String, Value>,
     pub events: VecDeque<GameEvent>,
@@ -173,6 +212,10 @@ pub struct Live {
 /// Events kept for the journal.
 const EVENTS: usize = 100;
 
+/// ScMon sends a keep-alive after 15 s without news. Nothing for longer: the computer is gone
+/// without a goodbye (asleep, no power, Wi-Fi lost), and what is shown is no longer live.
+const QUIET: Duration = Duration::from_secs(20);
+
 impl Live {
     /// Starts the stream thread; `wake` is called after each message (request a repaint).
     pub fn start(
@@ -181,7 +224,7 @@ impl Live {
         rate_hz: f32,
         wake: impl Fn() + Send + 'static,
     ) -> Self {
-        let (tx, rx) = mpsc::channel();
+        let inbox = Arc::new(Inbox::default());
         let stop = Arc::new(AtomicBool::new(false));
         let url = format!(
             "{}/api/v1/stream?resources={}&rate_hz={rate_hz}&changes_only=true&events=true",
@@ -189,12 +232,12 @@ impl Live {
             resources.join(",")
         );
         let auth = client.auth();
-        let stop2 = stop.clone();
+        let (inbox2, stop2) = (inbox.clone(), stop.clone());
         let _ = std::thread::Builder::new()
             .name("scmon-stream".into())
-            .spawn(move || follow(url, auth, tx, stop2, wake));
+            .spawn(move || follow(url, auth, &inbox2, &stop2, wake));
         Self {
-            rx,
+            inbox,
             stop,
             values: HashMap::new(),
             events: VecDeque::new(),
@@ -207,7 +250,7 @@ impl Live {
 
     /// Takes in everything the thread sent since the last call.
     pub fn drain(&mut self) {
-        while let Ok(msg) = self.rx.try_recv() {
+        for msg in self.inbox.take() {
             match msg {
                 Msg::Connected => {
                     self.connected = true;
@@ -274,18 +317,12 @@ impl Drop for Live {
 }
 
 /// Reads the SSE stream, reconnecting with a growing pause.
-fn follow(
-    url: String,
-    auth: Option<String>,
-    tx: Sender<Msg>,
-    stop: Arc<AtomicBool>,
-    wake: impl Fn(),
-) {
-    // No overall timeout: the stream is meant to last.
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn follow(url: String, auth: Option<String>, inbox: &Inbox, stop: &AtomicBool, wake: impl Fn()) {
+    // No overall timeout: the stream is meant to last. A silent one is dead, though.
+    let config = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(3)))
-        .build()
-        .into();
+        .build();
+    let agent = quiet::agent(config, QUIET);
     let mut pause = Duration::from_millis(500);
     while !stop.load(Ordering::Relaxed) {
         let mut req = agent.get(&url).header("Accept", "text/event-stream");
@@ -295,24 +332,18 @@ fn follow(
         match req.call() {
             Ok(resp) => {
                 pause = Duration::from_millis(500);
-                let _ = tx.send(Msg::Connected);
+                inbox.push(Msg::Connected);
                 wake();
-                let reason = read_events(resp.into_body().into_reader(), &tx, &stop, &wake);
-                if tx.send(Msg::Disconnected(reason)).is_err() {
-                    return;
-                }
+                let reason = read_events(resp.into_body().into_reader(), inbox, stop, &wake);
+                inbox.push(Msg::Disconnected(reason));
                 wake();
             }
             Err(ureq::Error::StatusCode(status @ (401 | 403))) => {
-                if tx.send(Msg::Denied(status)).is_err() {
-                    return;
-                }
+                inbox.push(Msg::Denied(status));
                 wake();
             }
             Err(e) => {
-                if tx.send(Msg::Disconnected(e.to_string())).is_err() {
-                    return;
-                }
+                inbox.push(Msg::Disconnected(e.to_string()));
                 wake();
             }
         }
@@ -323,7 +354,7 @@ fn follow(
 
 fn read_events(
     reader: impl std::io::Read,
-    tx: &Sender<Msg>,
+    inbox: &Inbox,
     stop: &AtomicBool,
     wake: &impl Fn(),
 ) -> String {
@@ -338,10 +369,8 @@ fn read_events(
             Err(e) => return e.to_string(),
         };
         if line.is_empty() {
-            if let Some(msg) = parse(&event, &data)
-                && tx.send(msg).is_err()
-            {
-                return "closed".into();
+            if let Some(msg) = parse(&event, &data) {
+                inbox.push(msg);
             }
             wake();
             event.clear();
@@ -372,11 +401,11 @@ mod tests {
 
     #[test]
     fn parses_sse_messages() {
-        let tx_rx = mpsc::channel();
+        let inbox = Inbox::default();
         let text = "event: update\ndata: {\"resource\":\"wallet\",\"value\":{\"data\":{\"balance_auec\":5},\"meta\":{\"available\":true,\"stale\":false,\"age_ms\":1,\"updated_at_ms\":1,\"writable\":false}}}\n\n: keep-alive\n\n";
         let stop = AtomicBool::new(false);
-        read_events(text.as_bytes(), &tx_rx.0, &stop, &|| {});
-        match tx_rx.1.try_recv().unwrap() {
+        read_events(text.as_bytes(), &inbox, &stop, &|| {});
+        match inbox.take().pop_front().unwrap() {
             Msg::Update(u) => {
                 assert_eq!(u.resource, "wallet");
                 let env: Envelope<scmon_model::Wallet> = serde_json::from_value(u.value).unwrap();
@@ -384,5 +413,58 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    fn update(resource: &str, n: i64) -> Msg {
+        let data = serde_json::json!({ "resource": resource, "value": n }).to_string();
+        parse("update", &data).unwrap()
+    }
+
+    #[test]
+    fn unread_messages_do_not_pile_up() {
+        let inbox = Inbox::default();
+        inbox.push(Msg::Connected);
+        for n in 0..1000 {
+            inbox.push(update("flight", n));
+            inbox.push(update("wallet", n));
+        }
+        let got = inbox.take();
+        assert_eq!(got.len(), 3);
+        assert!(matches!(&got[1], Msg::Update(u) if u.value == 999));
+
+        // Values from before a lost link are not taken for live ones.
+        for n in 0..100 {
+            inbox.push(Msg::Connected);
+            inbox.push(update("flight", n));
+            inbox.push(Msg::Disconnected("lost".into()));
+        }
+        let got = inbox.take();
+        assert_eq!(got.len(), 1);
+        assert!(matches!(&got[0], Msg::Disconnected(_)));
+    }
+
+    /// A computer that goes silent without closing the connection.
+    #[test]
+    fn a_silent_stream_ends() {
+        use std::io::Write;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let held = std::thread::spawn(move || {
+            let (mut s, _) = server.accept().unwrap();
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+            s.write_all(format!("{head}: hello\n\n").as_bytes())
+                .unwrap();
+            let _ = wait.recv();
+        });
+        let config = ureq::Agent::config_builder().build();
+        let agent = quiet::agent(config, Duration::from_millis(200));
+        let resp = agent.get(&url).call().unwrap();
+        let started = Instant::now();
+        let (inbox, stop) = (Inbox::default(), AtomicBool::new(false));
+        read_events(resp.into_body().into_reader(), &inbox, &stop, &|| {});
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(done);
+        held.join().unwrap();
     }
 }

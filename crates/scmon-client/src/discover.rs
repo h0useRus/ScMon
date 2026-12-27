@@ -1,6 +1,6 @@
 //! Finds the ScMon computers on the local network (scmon_model::discovery).
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use scmon_model::{DISCOVERY_ASK, DISCOVERY_PORT, Hello};
@@ -15,15 +15,54 @@ pub struct Found {
     pub version: String,
 }
 
-/// This device's address on the local network. Nothing is sent: connecting a UDP socket only
-/// picks the network it would use.
-fn own_address() -> Option<Ipv4Addr> {
-    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    match s.local_addr().ok()?.ip() {
-        IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() => Some(ip),
-        _ => None,
+/// This device's addresses on its local networks. Not the one of the default route: with a VPN
+/// on, that is the tunnel's. Tunnels and mobile data cannot broadcast, Wi-Fi and Ethernet can.
+#[cfg(target_os = "android")]
+fn own_addresses() -> Vec<Ipv4Addr> {
+    let mut out = Vec::new();
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs makes the list, read only until freeifaddrs; an address of family
+    // AF_INET is a sockaddr_in.
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return out;
+        }
+        let mut next = list;
+        while let Some(i) = next.as_ref() {
+            next = i.ifa_next;
+            let flags = i.ifa_flags as libc::c_int;
+            let usable = flags & libc::IFF_UP != 0
+                && flags & libc::IFF_BROADCAST != 0
+                && flags & (libc::IFF_LOOPBACK | libc::IFF_POINTOPOINT) == 0;
+            if !usable || i.ifa_addr.is_null() {
+                continue;
+            }
+            if libc::c_int::from((*i.ifa_addr).sa_family) == libc::AF_INET {
+                let a = i.ifa_addr.cast::<libc::sockaddr_in>().read_unaligned();
+                let ip = Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
+                if (ip.is_private() || ip.is_link_local()) && !out.contains(&ip) {
+                    out.push(ip);
+                }
+            }
+        }
+        libc::freeifaddrs(list);
     }
+    out
+}
+
+/// Only phones and tablets search; elsewhere the default route's address does. Nothing is
+/// sent: connecting a UDP socket only picks the network it would use.
+#[cfg(not(target_os = "android"))]
+fn own_addresses() -> Vec<Ipv4Addr> {
+    let route = || {
+        let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+        s.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+        match s.local_addr().ok()?.ip() {
+            std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() => Some(ip),
+            _ => None,
+        }
+    };
+    route().into_iter().collect()
 }
 
 /// Asks everyone for `wait`. By broadcast, and each address of the own /24 on its own: many
@@ -32,12 +71,11 @@ pub fn discover(wait: Duration) -> std::io::Result<Vec<Found>> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(Duration::from_millis(100)))?;
-    let own = own_address();
     let ask = |ip: Ipv4Addr| {
         let _ = socket.send_to(DISCOVERY_ASK, (ip, DISCOVERY_PORT));
     };
     ask(Ipv4Addr::BROADCAST);
-    if let Some(own) = own {
+    for own in own_addresses() {
         let [a, b, c, _] = own.octets();
         for d in 1..=255 {
             ask(Ipv4Addr::new(a, b, c, d));

@@ -268,10 +268,12 @@ pub async fn run(hub: Arc<Hub>) {
         let game = hub.settings().game;
         let choice = game.channel;
         // The simulation (scmon-mock) leaves a game that really runs alone: no wrong passphrase
-        // for it, no second reader.
+        // for it, no second reader. Only while its switch can be seen: one left on must not hide
+        // the game from a player.
+        let simulation = game.assume_running && hub.settings().general.developer;
         let found = sys
             .processes_by_exact_name(EXE.as_ref())
-            .filter(|_| !game.assume_running)
+            .filter(|_| !simulation)
             .filter_map(|p| {
                 let exe = game_exe(p)?;
                 let ch = channel_of(&exe);
