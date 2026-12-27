@@ -130,8 +130,15 @@ fn tile_grid(
     let tallest = if crate::MOBILE { 170.0 } else { 64.0 };
     let th =
         ((ui.available_height() - gap * (rows as f32 - 1.0)) / rows as f32).clamp(24.0, tallest);
+    // Wide tiles have both texts side by side.
+    let two_lines: Vec<bool> = tiles
+        .chunks(per_row)
+        .map(|row| tw < 110.0 && row.iter().any(|(_, sub, ..)| !sub.is_empty()))
+        .collect();
     let mut tiles = tiles.into_iter();
-    for _ in 0..rows {
+    // Rows exactly as high as their tiles: the theme's minimum is higher than the lowest ones.
+    let min_row = std::mem::replace(&mut ui.spacing_mut().interact_size.y, 0.0);
+    for th in row_heights(th, &two_lines) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for (a, b, lamp, flashing, act) in tiles.by_ref().take(per_row) {
@@ -149,6 +156,26 @@ fn tile_grid(
             }
         });
     }
+    ui.spacing_mut().interact_size.y = min_row;
+}
+
+/// The heights of rows that are `even` high on average: when that is too low for two lines of
+/// text, the rows with two get more from the others.
+fn row_heights(even: f32, two_lines: &[bool]) -> Vec<f32> {
+    const TWO: f32 = 34.0;
+    const ONE: f32 = 24.0;
+    let tall = two_lines.iter().filter(|t| **t).count() as f32;
+    let low = two_lines.len() as f32 - tall;
+    if even >= TWO || tall == 0.0 || low == 0.0 {
+        return vec![even; two_lines.len()];
+    }
+    let spare = (even - ONE).max(0.0) * low;
+    let more = (TWO - even).min(spare / tall);
+    let less = more * tall / low;
+    two_lines
+        .iter()
+        .map(|t| if *t { even + more } else { even - less })
+        .collect()
 }
 
 /// Columns and rows for `n` tiles in `size`: the largest tiles, a tile counted by the smaller
@@ -1001,6 +1028,19 @@ mod tests {
         assert_eq!(mode_label(OperatorMode::Combat), Some("GUN"));
         assert_eq!(mode_label(OperatorMode::Missile), Some("MSL"));
         assert_eq!(mode_label(OperatorMode::Inactive), None);
+    }
+
+    #[test]
+    fn rows_with_two_lines_get_the_room() {
+        // A phone's lamps: five rows of one line, FUEL and BOOST with two.
+        let lamps = [false, false, false, false, false, true];
+        let h = row_heights(27.0, &lamps);
+        assert!((h[5] - 34.0).abs() < 0.01 && h[0] >= 24.0, "{h:?}");
+        assert!((h.iter().sum::<f32>() - 27.0 * 6.0).abs() < 0.01);
+        // Never under the lowest row; nothing to share when all are alike or high enough.
+        assert!(row_heights(24.5, &lamps)[..5].iter().all(|h| *h >= 24.0));
+        assert_eq!(row_heights(27.0, &[true; 4]), [27.0; 4]);
+        assert_eq!(row_heights(40.0, &lamps), [40.0; 6]);
     }
 
     #[test]
