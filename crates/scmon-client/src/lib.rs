@@ -265,6 +265,7 @@ impl Live {
                 }
                 Msg::Disconnected(e) => {
                     self.connected = false;
+                    self.denied = None;
                     self.last_error = Some(e);
                     self.values.clear();
                 }
@@ -413,6 +414,28 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Refused, then gone: no longer a matter of access.
+    #[test]
+    fn an_offline_scmon_does_not_refuse() {
+        let mut live = Live {
+            inbox: Arc::default(),
+            stop: Arc::default(),
+            values: HashMap::new(),
+            events: VecDeque::new(),
+            connected: false,
+            last_error: None,
+            last_update: None,
+            denied: None,
+        };
+        live.inbox.push(Msg::Denied(401));
+        live.drain();
+        assert_eq!(live.denied, Some(401));
+        live.inbox.push(Msg::Connected);
+        live.inbox.push(Msg::Disconnected("lost".into()));
+        live.drain();
+        assert_eq!((live.denied, live.connected), (None, false));
     }
 
     fn update(resource: &str, n: i64) -> Msg {

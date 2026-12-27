@@ -1050,6 +1050,11 @@ impl CoPilot {
             let reconnect =
                 self.draft.url != self.settings.url || self.draft.token != self.settings.token;
             let lang_changed = self.draft.language != self.settings.language;
+            // Another address, the token left as it was: that one is not for the new ScMon.
+            if self.draft.url != self.settings.url && self.draft.token == self.settings.token {
+                let url = std::mem::replace(&mut self.draft.url, self.settings.url.clone());
+                self.draft.use_scmon(url, None);
+            }
             self.draft.layout = self.settings.layout.clone();
             self.draft.page = self.settings.page.clone();
             self.settings = self.draft.clone();
