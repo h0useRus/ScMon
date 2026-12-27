@@ -53,7 +53,7 @@ reads! {
     player: "/player", "Player", Player, player,
         "Name, locomotion (on_foot / eva / seated), crew role, seat, operator mode, CrimeStat.";
     player_vitals: "/player/vitals", "Player", Vitals, player_vitals,
-        "Health, oxygen, hunger, thirst, body temperature (`{current, max, ratio}`), heart rate, gravity, pressure, intoxication.";
+        "Health, oxygen, hunger, thirst, body temperature (`{current, max, ratio}`), heart rate, gravity (g), pressure (atm), intoxication.";
     player_environment: "/player/environment", "Player", Environment, player_environment,
         "Outside temperature, radiation, breathable atmosphere.";
     player_location: "/player/location", "Player", Location, player_location,

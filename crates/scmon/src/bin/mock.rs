@@ -3,7 +3,7 @@
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
-//!            [--from SECONDS]
+//!            [--from SECONDS] [--loading SECONDS]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -14,7 +14,7 @@
 //! then a ride in a ground vehicle to the warehouse and a walk; `--from N` starts it N seconds in.
 //! `--scenario onfoot` stays on foot in Area 18 with the vitals rising and falling (health,
 //! hydration, nutrition, body temperature, oxygen, radiation and intoxication each through low and critical), for the biometrics
-//! display.
+//! display. `--loading N` is the loading screen for the first N seconds: no player yet, no vehicle.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -104,6 +104,8 @@ struct Mock {
     scenario: Option<Scenario>,
     /// `--from`: seconds into the scenario at the start.
     from: f32,
+    /// `--loading`: seconds of the loading screen at the start.
+    loading: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
     vehicle: pb::VehicleType,
     /// `--maker CODES`: the ship is one of these manufacturers (`DRAK`, or `DRAK,ORIG` in turn,
@@ -411,7 +413,7 @@ impl Mock {
                 body_temperature: gauge(wave(30.0, 36.4, 37.4), 42.0),
                 heart_rate: wave(7.0, 68.0, 96.0),
                 gravity: if seated && flying { 0.0 } else { 1.0 },
-                pressure: 1013.0,
+                pressure: 1.0,
                 intoxication_level: 0,
             }),
             state: Some(pb::ActorState {
@@ -610,8 +612,13 @@ impl Mock {
                         }),
                         instruments: Some(pb::VehicleFlightInstruments {
                             speed,
-                            hydrogen_fuel: wave(300.0, 0.4, 0.9),
-                            quantum_fuel: Some(0.73),
+                            // Like 5.0: no fuel levels while the engines are off.
+                            hydrogen_fuel: if s.power && s.engines {
+                                wave(300.0, 0.4, 0.9)
+                            } else {
+                                0.0
+                            },
+                            quantum_fuel: (s.power && s.engines).then_some(0.73),
                             g_meter: Some(pb::Gauge {
                                 current: wave(4.0, 0.8, 2.4),
                                 max: 9.0,
@@ -754,6 +761,17 @@ impl Mock {
             Some(Scenario::Area18) => fly_area18(&mut frame, (t + self.from) % AREA18_LOOP_S),
             Some(Scenario::OnFoot) => walk_area18(&mut frame, t + self.from),
             None => {}
+        }
+        if t < self.loading {
+            if let Some(g) = frame.game.as_mut() {
+                g.state = pb::GameState::Loading as i32;
+            }
+            frame.actor = Some(pb::ActorFrame {
+                state: Some(pb::ActorState::default()),
+                ..Default::default()
+            });
+            frame.vehicle = None;
+            frame.weapons = None;
         }
         frame
     }
@@ -1432,6 +1450,9 @@ async fn main() {
             _ => None,
         },
         from: arg(&args, "--from")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0.0),
+        loading: arg(&args, "--loading")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),
         vehicle: match arg(&args, "--vehicle").as_deref() {
