@@ -9,4 +9,4 @@ the synthetic tone of the alien ships, the alert tones) is computed by the scrip
     python make.py --model kokoro-v1.0.onnx --voices voices-v1.0.bin --out ../../crates/sccopilot/assets/voice
 
 The two model files are in the kokoro-onnx release `model-files-v1.0`. A new line goes into `LINES` here and into
-`Line` in `crates/sccopilot/src/voice.rs`.
+`Message` in `crates/sccopilot/src/messages.rs`. `--only pull_up terrain` makes just those lines again.

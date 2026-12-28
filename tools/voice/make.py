@@ -15,17 +15,23 @@ from scipy import signal
 
 RATE = 24000
 
+# Phonemes, not text: from the text the first syllable gets lost ("too low to rain").
+TERRAIN = "/tˌɛɹˈeɪn!"
+
 # line id -> (text, speed, tones before it). The ids are the files' names (messages.rs `id`).
+# A list: said one by one with pauses (seconds) between; a text with `|` is said as one and cut
+# there; one that starts with `/` is phonemes. The speed by voice where one
+# does not suit both: slow, the female PULL UP sounds soft, not like a warning.
 LINES = {
-    "too_low_terrain": ("Too low. Terrain.", 1.0, None),
-    "terrain": ("Terrain. Terrain.", 1.0, None),
-    "pull_up": ("Pull up! Pull up!", 1.1, None),
+    "too_low_terrain": (["Too low.", 0.22, TERRAIN], 0.92, None),
+    "terrain": ([TERRAIN, 0.18, TERRAIN], 0.92, None),
+    "pull_up": (["Pull!| Up!", 0.25], {"female": 1.15, "male": 0.85}, None),
     "hull_low": ("Caution. Hull integrity low.", 1.0, "caution"),
     "hull_critical": ("Warning. Hull integrity critical.", 1.05, "warning"),
     "shields_low": ("Caution. Shields low.", 1.0, "caution"),
     "shields_critical": ("Warning. Shields critical.", 1.05, "warning"),
-    "missile": ("Warning. Missile alert.", 1.1, "warning"),
-    "proximity": ("Warning. Proximity alert.", 1.05, "warning"),
+    "missile": ("Missile detected!", 1.0, "warning"),
+    "proximity": ("Proximity alert!", 1.0, "warning"),
 }
 
 # The app's voices: Kokoro voice, pitch of the synthetic tone in Hz.
@@ -50,6 +56,43 @@ def trim(x):
     x[:n] *= np.linspace(0, 1, n)
     x[-n:] *= np.linspace(1, 0, n)
     return x
+
+
+def cut(x):
+    """Two words said as one phrase, apart: at the quietest point between them."""
+    x = trim(x)
+    env = np.sqrt(np.convolve(x**2, np.ones(360) / 360, "same"))
+    a, b = int(0.3 * len(x)), int(0.75 * len(x))
+    at = a + int(np.argmin(env[a:b]))
+    return trim(x[:at]), trim(x[at:])
+
+
+def speak(tts, voice, text, speed):
+    """The bare speech of a line's text (see LINES)."""
+
+    def say(t):
+        raw, rate = tts.create(
+            t.lstrip("/").replace("|", ""), voice=voice, speed=speed, lang="en-us", is_phonemes=t[0] == "/"
+        )
+        assert rate == RATE
+        return np.asarray(raw, float)
+
+    if isinstance(text, str):
+        return say(text)
+    even = lambda x: x / rms(x) * 0.1
+    out = []
+    for i, part in enumerate(text):
+        if not isinstance(part, str):
+            continue
+        # The pause after this part (for a cut one, inside it).
+        pause = text[i + 1] if i + 1 < len(text) else 0.0
+        gap = np.zeros(int(pause * RATE))
+        if "|" in part:
+            a, b = cut(say(part))
+            out += [even(a), gap, even(b)]
+        else:
+            out += [even(trim(say(part))), gap]
+    return np.concatenate(out)
 
 
 def compress(x, ratio=3.0, threshold=0.12):
@@ -149,18 +192,20 @@ def main():
     ap.add_argument("--model", required=True)
     ap.add_argument("--voices", required=True)
     ap.add_argument("--out", required=True, type=pathlib.Path)
+    ap.add_argument("--only", nargs="*", choices=LINES, help="these lines, not all")
     o = ap.parse_args()
     from kokoro_onnx import Kokoro
 
     tts = Kokoro(o.model, o.voices)
     for name, (voice, pitch) in VOICES.items():
         for line, (text, speed, kind) in LINES.items():
-            raw, rate = tts.create(text, voice=voice, speed=speed, lang="en-us")
-            assert rate == RATE
+            if o.only and line not in o.only:
+                continue
+            raw = speak(tts, voice, text, speed[name] if isinstance(speed, dict) else speed)
             for style in STYLES:
                 to = o.out / name / style
                 to.mkdir(parents=True, exist_ok=True)
-                pcm = finish(treat(np.asarray(raw, float), style, pitch), kind)
+                pcm = finish(treat(raw, style, pitch), kind)
                 with wave.open(str(to / f"{line}.wav"), "wb") as w:
                     w.setnchannels(1)
                     w.setsampwidth(2)
