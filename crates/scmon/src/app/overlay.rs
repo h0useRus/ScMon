@@ -257,11 +257,11 @@ fn number(v: u32) -> String {
     }
 }
 
-/// What a scan signature can be, each as `3 × Lindinium`.
+/// What a scan signature can be, each as `Lindinium x3`.
 fn names(r: &Reading, tr: impl Fn(&str) -> String) -> Vec<String> {
     r.found
         .iter()
-        .map(|(count, d)| format!("{count} × {}", tr(&format!("scan-{}", d.id()))))
+        .map(|(count, d)| format!("{} x{count}", tr(&format!("scan-{}", d.id()))))
         .collect()
 }
 
@@ -303,15 +303,15 @@ fn sample(e: Element, tr: impl Fn(&str) -> String) -> Content {
         ),
         Element::Scan => Content::Scan {
             value: "10,200".into(),
-            found: vec!["3 × Lindinium".into()],
+            found: vec!["Lindinium x3".into()],
         },
         Element::Panel => Content::Panel {
             tabs: vec![tr("overlay-tab-scans")],
             open: 0,
             rows: vec![
-                ("3 × Lindinium".into(), "10,200".into()),
-                ("2 × Gold".into(), "7,170".into()),
-                ("4 × Quartz".into(), "16,840".into()),
+                ("Lindinium x3".into(), "10,200".into()),
+                ("Gold x2".into(), "7,170".into()),
+                ("Quartz x4".into(), "16,840".into()),
             ],
         },
     }
@@ -359,7 +359,7 @@ mod tests {
             value: 12_000,
             found: vec![(6, Salvage), (3, Ore("gold"))],
         };
-        let words = ["6 × scan-salvage", "3 × scan-gold"];
+        let words = ["scan-salvage x6", "scan-gold x3"];
         assert_eq!(names(&found, tr), words);
         assert!(results(&[], tr).is_none());
         let Some(Content::Panel { rows, .. }) = results(&[found], tr) else {
