@@ -19,14 +19,14 @@ use crate::hub::Hub;
 use crate::platform::{self, Screen};
 use crate::resources::View;
 
-/// Where the scanner's number is on the screen: from the left, from the top, width, height.
+/// Where the scanner's number is in the game's picture: from the left, from the top, width, height.
 const REGION: [f64; 4] = [0.38, 0.28, 0.24, 0.17];
 const EVERY: Duration = Duration::from_millis(250);
 /// A new number is looked at again this soon: long enough for the game to draw a new picture.
 const AGAIN: Duration = Duration::from_millis(60);
 /// It stays this long after it was last seen.
 const HOLD: Duration = Duration::from_millis(1500);
-/// The window says which screen to read many times a second; not for this long: it is stuck.
+/// The window says where to read a few times a second; not for this long: it is stuck.
 const TARGET: Duration = Duration::from_secs(3);
 /// How many results are kept.
 const RECENT: usize = 8;
@@ -40,7 +40,7 @@ pub struct Reading {
 
 #[derive(Default)]
 struct Inner {
-    /// The screen to read, while it may be.
+    /// Where the game's picture is, while it may be read.
     target: Option<(Screen, Instant)>,
     now: Option<Reading>,
     recent: VecDeque<Reading>,
@@ -55,9 +55,10 @@ impl State {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The screen with the game while the overlay is to show what is scanned there.
-    pub fn look_at(&self, screen: Option<Screen>) {
-        self.lock().target = screen.map(|s| (s, Instant::now()));
+    /// Where the game's picture is on the desktop, while the overlay is to show what is scanned
+    /// there.
+    pub fn look_at(&self, picture: Option<Screen>) {
+        self.lock().target = picture.map(|s| (s, Instant::now()));
     }
 
     pub fn now(&self) -> Option<Reading> {

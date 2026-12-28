@@ -100,6 +100,8 @@ pub struct ScMonApp {
     /// The program's access request on screen.
     consent: Option<access::Consent>,
     overlay: crate::overlay::Overlay,
+    /// Which skin the overlay wears.
+    overlay_look: sc_ui::switcher::Switcher,
     /// The overlay's new key combination is being pressed.
     overlay_key_wait: bool,
 }
@@ -186,6 +188,7 @@ impl ScMonApp {
             new_token: None,
             consent: None,
             overlay: Default::default(),
+            overlay_look: Default::default(),
             overlay_key_wait: false,
         };
         // A new version found on start installs right away (Windows: the setup's UAC prompt).

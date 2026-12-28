@@ -1059,28 +1059,13 @@ impl CoPilot {
                                     });
                                 ui.end_row();
                                 ui.label(self.i18n.tr("set-skin"));
-                                let label = |id: &str| match sc_ui::skin::by_id(id) {
-                                    Some(s) if !s.name.is_empty() => s.name.to_string(),
-                                    Some(_) => self.i18n.tr("skin-default"),
-                                    None => self.i18n.tr("skin-auto"),
-                                };
-                                let current = label(&self.draft.skin);
-                                let ids = std::iter::once(crate::skin::AUTO)
-                                    .chain(sc_ui::skin::SKINS.iter().map(|s| s.id));
-                                let options: Vec<_> = ids.map(|id| (id, label(id))).collect();
-                                egui::ComboBox::from_id_salt("skin")
-                                    .selected_text(current)
-                                    .show_ui(ui, |ui| {
-                                        for (id, name) in options {
-                                            ui.selectable_value(
-                                                &mut self.draft.skin,
-                                                id.into(),
-                                                name,
-                                            );
-                                        }
-                                    })
-                                    .response
-                                    .on_hover_text(self.i18n.tr("set-skin-hint"));
+                                sc_ui::switcher::choice(
+                                    ui,
+                                    &mut self.draft.skin,
+                                    &self.i18n.tr("skin-auto"),
+                                    &self.i18n.tr("skin-default"),
+                                )
+                                .on_hover_text(self.i18n.tr("set-skin-hint"));
                                 ui.end_row();
                                 ui.label(self.i18n.tr("set-zoom"));
                                 ui.add(

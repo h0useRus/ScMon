@@ -15,6 +15,8 @@ pub struct OverlaySettings {
     pub enabled: bool,
     /// Shows and hides it in the game, `Ctrl+Alt+O`; empty: none.
     pub hotkey: String,
+    /// Its look: `auto` (by the vehicle's manufacturer) or a skin's id (`default`, `drake`...).
+    pub skin: String,
     /// The flight warnings.
     pub warnings: OverlayElement,
     /// What a scan signature stands for.
@@ -28,6 +30,7 @@ impl Default for OverlaySettings {
         Self {
             enabled: false,
             hotkey: "Ctrl+Alt+O".into(),
+            skin: "auto".into(),
             warnings: OverlayElement::at(0.5, 0.2),
             scan: OverlayElement::at(0.5, 0.65),
             panel: OverlayElement::at(0.99, 0.4),

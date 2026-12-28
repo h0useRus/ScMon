@@ -77,7 +77,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
   weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS) turned by the
   arrows of the bar under it or a right click.
-  skin.rs picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
+  skin.rs (the switching is sc-ui's switcher.rs) picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
   or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
   preview.rs (debug builds) with `SCCOPILOT_PREVIEW=folder` saves a picture of the MFDs in every skin and closes.
   film.rs (debug builds) records the MFD panel in every skin for `tools\promo\make.ps1`, which draws the animated promo
@@ -120,7 +120,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps. skin.rs the skins:
   the default and one per vehicle manufacturer (colors, corners, title mark, backdrop; our own approximations). ScCoPilot
   draws only with `col::*()` and `Skinned` (`skin_fill`, `skin_frame`), never with the constants, which are the default
-  palette (ScMon always wears it). The manufacturers' are nearly
+  palette (ScMon's window always wears it; its overlay draws in the vehicle's, `skin::with`). switcher.rs which skin when
+  (`Switcher`, `choice` the setting), for ScCoPilot and the overlay (`overlay.skin`). The manufacturers' are nearly
   monochrome (`cockpit`: dark housing, lit screens, no green, the horizon's sky and ground by brightness; Drake's and Anvil's
   hues are from game screenshots). Its tests keep text readable and caution and warning apart
   from a skin's own colors.

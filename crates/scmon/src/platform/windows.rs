@@ -188,8 +188,25 @@ fn screen_of(hwnd: HWND) -> Option<super::Screen> {
     })
 }
 
-/// The program whose window has the focus, and the screen that window is on.
-pub fn front_window() -> Option<(u32, super::Screen)> {
+fn inside_of(hwnd: HWND) -> Option<super::Screen> {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let (mut r, mut at) = (RECT::default(), POINT::default());
+    // SAFETY: plain queries into the two structures; a window that is gone by now fails.
+    let ok =
+        unsafe { GetClientRect(hwnd, &mut r).is_ok() && ClientToScreen(hwnd, &mut at).as_bool() };
+    (ok && r.right > 0 && r.bottom > 0).then_some(super::Screen {
+        x: at.x,
+        y: at.y,
+        width: r.right,
+        height: r.bottom,
+    })
+}
+
+/// The program whose window has the focus, the screen that window is on, and the window's inside
+/// (without its frame), all of the screen for a borderless one.
+pub fn front_window() -> Option<(u32, super::Screen, super::Screen)> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let mut pid = 0;
     // SAFETY: plain queries; a window that is gone by now gives pid 0.
@@ -198,7 +215,7 @@ pub fn front_window() -> Option<(u32, super::Screen)> {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         hwnd
     };
-    (pid != 0).then(|| Some((pid, screen_of(hwnd)?)))?
+    (pid != 0).then(|| Some((pid, screen_of(hwnd)?, inside_of(hwnd)?)))?
 }
 
 /// The picture in `area` of the desktop, without what this program itself shows on top there.

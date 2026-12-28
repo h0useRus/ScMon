@@ -85,7 +85,7 @@ pub fn stick_axis(_id: u32, _axis: crate::sticks::Axis) -> Option<f32> {
 }
 
 /// The overlay is only on Windows so far.
-pub fn front_window() -> Option<(u32, super::Screen)> {
+pub fn front_window() -> Option<(u32, super::Screen, super::Screen)> {
     None
 }
 

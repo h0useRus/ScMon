@@ -3,13 +3,17 @@
 
 use eframe::egui::{self, RichText};
 use sc_ui::icon;
+use sc_ui::switcher::Seat;
 use scmon_model::{
-    Hotkey, HotkeyKey, Message, Messages, OVERLAY_OPACITY, OVERLAY_SCALE, OverlaySettings,
+    Hotkey, HotkeyKey, Locomotion, Message, Messages, OVERLAY_OPACITY, OVERLAY_SCALE,
+    OverlaySettings, Player,
 };
 
 use super::{BAD, MUTED, Page, ScMonApp};
+use crate::hub::Hub;
 use crate::overlay::{Content, Element};
 use crate::platform::{self, Screen};
+use crate::resources::View;
 use crate::scan::Reading;
 
 fn name_key(e: Element) -> &'static str {
@@ -33,6 +37,12 @@ impl ScMonApp {
         self.help(ui, "overlay-enabled-help");
         ui.add_space(6.0);
         self.hotkey_field(ui);
+        ui.horizontal(|ui| {
+            ui.label(self.tr("overlay-skin"));
+            let (auto, default) = (self.tr("skin-auto"), self.tr("skin-default"));
+            sc_ui::switcher::choice(ui, &mut self.draft.overlay.skin, &auto, &default);
+        });
+        self.help(ui, "overlay-skin-help");
 
         self.section(ui, icon::ARROWS_OUT_CARDINAL, "overlay-layout");
         ui.horizontal(|ui| {
@@ -179,16 +189,23 @@ impl ScMonApp {
         // A message tried out is shown even without the game, to see what it looks like.
         let messages = self.hub.messages.now();
         let testing = messages.test.is_some();
-        let screen = if editing || testing || (saved.overlay.enabled && !self.overlay.hidden()) {
-            self.overlay_screen(editing || testing, saved.game.assume_running)
+        // Left on without the developer's switch the simulation does not count (detect.rs).
+        let simulated = saved.game.assume_running && saved.general.developer;
+        let place = if editing || testing || (saved.overlay.enabled && !self.overlay.hidden()) {
+            self.overlay_screen(editing || testing, simulated)
         } else {
             None
         };
+        let screen = place.map(|(screen, _)| screen);
+        if place.is_some() {
+            self.overlay_skin(ctx, editing);
+        }
         let samples = editing || demo();
         // The screen is read only while there is a place to show what is found.
         let look = &saved.overlay;
         let scanning = !samples && !testing && (look.scan.show || look.panel.show);
-        self.hub.scan.look_at(screen.filter(|_| scanning));
+        let picture = place.map(|(_, picture)| picture);
+        self.hub.scan.look_at(picture.filter(|_| scanning));
         let i18n = &self.i18n;
         let content = |e: Element| {
             if samples {
@@ -196,6 +213,8 @@ impl ScMonApp {
             }
             match e {
                 Element::Warnings => warnings(&messages),
+                // Only the message is tried out.
+                _ if testing => None,
                 Element::Scan => self.hub.scan.now().map(|r| scan(&r, |key| i18n.tr(key))),
                 Element::Panel => results(&self.hub.scan.recent(), |key| i18n.tr(key)),
             }
@@ -210,10 +229,32 @@ impl ScMonApp {
         editing || testing || saved.overlay.enabled
     }
 
-    /// The screen to draw on: the game's while it is in front. While editing it is the game's
-    /// too if it runs, else the one with this window, as with the simulated game.
-    fn overlay_screen(&self, editing: bool, simulated: bool) -> Option<Screen> {
-        let here = || self.window.and_then(platform::window_screen);
+    /// The skin of the vehicle the player sits in, or the chosen one; while editing the one just
+    /// picked.
+    fn overlay_skin(&mut self, ctx: &egui::Context, editing: bool) {
+        let choice = if editing {
+            self.draft.overlay.skin.clone()
+        } else {
+            self.hub.settings.borrow().overlay.skin.clone()
+        };
+        let seat = seat(&self.hub);
+        let now = ctx.input(|i| i.time);
+        if self.overlay_look.step(&choice, seat, now).is_some() {
+            // Fading.
+            ctx.request_repaint();
+        }
+        self.overlay.skin = self.overlay_look.shown(now);
+    }
+
+    /// The screen to draw on and where the game's picture is: the game's while it is in front.
+    /// While editing it is the game's screen too if it runs, else the one with this window, as
+    /// with the simulated game.
+    fn overlay_screen(&self, editing: bool, simulated: bool) -> Option<(Screen, Screen)> {
+        let here = || {
+            self.window
+                .and_then(platform::window_screen)
+                .map(|s| (s, s))
+        };
         if simulated {
             return here();
         }
@@ -224,11 +265,32 @@ impl ScMonApp {
             .unwrap_or_else(|e| e.into_inner())
             .pid;
         if editing {
-            return pid.and_then(platform::process_screen).or_else(here);
+            let game = pid.and_then(platform::process_screen);
+            return game.map(|s| (s, s)).or_else(here);
         }
         platform::front_window()
-            .filter(|(front, _)| Some(*front) == pid)
-            .map(|(_, screen)| screen)
+            .filter(|(front, ..)| Some(*front) == pid)
+            .map(|(_, screen, picture)| (screen, picture))
+    }
+}
+
+/// Where the player is, as far as the skin cares (as ScCoPilot's skin.rs).
+fn seat(hub: &Hub) -> Seat {
+    let view = View::new(hub);
+    let player = view.player();
+    if !hub.link().connected || player.meta.stale {
+        return Seat::Unknown;
+    }
+    let walks = |p: &Player| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva);
+    if player.data.as_ref().is_some_and(walks) {
+        return Seat::OnFoot;
+    }
+    let vehicle = view.vehicle();
+    match vehicle.data {
+        Some(v) if !vehicle.meta.stale => {
+            Seat::Vehicle(sc_ui::makers::of_vehicle(&v.manufacturer, &v.class_name))
+        }
+        _ => Seat::Unknown,
     }
 }
 

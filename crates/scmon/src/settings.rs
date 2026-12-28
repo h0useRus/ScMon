@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 pub use scmon_model::Settings;
-use scmon_model::{Message, MessageChoice, MessageSettings, Voice};
+use scmon_model::{Message, MessageChoice, MessageSettings, OverlaySettings, Voice};
 
 const FILE: &str = "settings.toml";
 
@@ -94,6 +94,15 @@ fn copilot_messages(text: &str) -> Option<MessageSettings> {
     })
 }
 
+/// The overlay as it can be drawn, whatever was written into the file by hand.
+fn checked_overlay(o: OverlaySettings) -> OverlaySettings {
+    let hotkey = OverlaySettings::default().hotkey;
+    o.clone()
+        .checked()
+        .or_else(|_| OverlaySettings { hotkey, ..o }.checked())
+        .unwrap_or_default()
+}
+
 /// The saved settings; defaults when there are none or they do not parse (the bad file is
 /// kept as `settings.bad.toml`).
 pub fn load() -> (Settings, Option<String>) {
@@ -104,7 +113,10 @@ pub fn load() -> (Settings, Option<String>) {
         return (with_messages("", Settings::default()), None);
     };
     match toml::from_str::<Settings>(&text) {
-        Ok(s) => (with_messages(&text, s), None),
+        Ok(mut s) => {
+            s.overlay = checked_overlay(s.overlay);
+            (with_messages(&text, s), None)
+        }
         Err(e) => {
             let _ = std::fs::copy(&path, path.with_extension("bad.toml"));
             (
@@ -140,6 +152,20 @@ mod tests {
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(back, s);
     }
+
+    #[test]
+    fn a_bad_overlay_is_put_right() {
+        let mut o = OverlaySettings {
+            hotkey: "O".into(),
+            ..Default::default()
+        };
+        o.scan.scale = 100.0;
+        o.panel.x = f32::NAN;
+        let o = checked_overlay(o);
+        assert_eq!(o.hotkey, OverlaySettings::default().hotkey);
+        assert_eq!((o.scan.scale, o.panel.x), (3.0, 0.5));
+    }
+
     #[test]
     fn the_messages_come_from_sccopilot_once() {
         let old = "sound = true\nvoice = \"male\"\nterrain_warning = false\nzoom = 1.0\n\

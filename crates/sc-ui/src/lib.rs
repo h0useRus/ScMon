@@ -8,6 +8,7 @@ pub mod makers;
 // Its `thread_local!` is const; built for Android clippy does not see that.
 #[allow(clippy::missing_const_for_thread_local)]
 pub mod skin;
+pub mod switcher;
 pub use skin::{Skin, Skinned, col};
 
 /// Page background (launcher navy).

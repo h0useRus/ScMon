@@ -13,6 +13,8 @@ use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
+use sc_ui::skin::{self, Skin};
+use sc_ui::{Skinned as _, col};
 use scmon_model::{Hotkey, OVERLAY_SCALE, OverlayElement, OverlaySettings};
 
 use crate::platform::{self, HotkeyThread, Screen};
@@ -78,6 +80,7 @@ struct Frame {
     content: Content,
     look: OverlayElement,
     screen: Screen,
+    skin: Skin,
     editing: bool,
 }
 
@@ -95,7 +98,6 @@ fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[derive(Default)]
 pub struct Overlay {
     slots: [Arc<Mutex<Slot>>; 3],
     /// Flipped by the key combination.
@@ -105,6 +107,21 @@ pub struct Overlay {
     hotkey_set: Option<Hotkey>,
     /// The layout is being edited.
     pub editing: bool,
+    /// What it looks like now.
+    pub skin: Skin,
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Self {
+            slots: Default::default(),
+            hidden: Default::default(),
+            hotkey: None,
+            hotkey_set: None,
+            editing: false,
+            skin: sc_ui::skin::DEFAULT,
+        }
+    }
 }
 
 impl Overlay {
@@ -166,6 +183,7 @@ impl Overlay {
                     content: content(element)?,
                     look: *look,
                     screen,
+                    skin: self.skin,
                     editing: self.editing,
                 })
             });
@@ -203,7 +221,14 @@ impl Overlay {
                 .with_mouse_passthrough(!self.editing);
             // Only for a new window: later it would fight the drag.
             let id = element.viewport();
-            let open = ctx.input(|i| i.raw.viewports.contains_key(&id));
+            let (open, minimized) = ctx.input(|i| {
+                let minimized = i.viewport().minimized == Some(true);
+                (i.raw.viewports.contains_key(&id), minimized)
+            });
+            if !open && minimized {
+                // eframe opens no window while the main one is minimized, unless it is painted.
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            }
             let builder = if open {
                 builder
             } else {
@@ -253,7 +278,7 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
         let mut painter = ui.painter().clone();
         painter.set_opacity(frame.look.opacity);
         let min = ui.max_rect().min;
-        let size = paint(&painter, min, unit, &frame.content);
+        let size = skin::with(frame.skin, || paint(&painter, min, unit, &frame.content));
         let size = (size * ppp).ceil() / ppp;
         let rect = Rect::from_min_size(min, size);
 
@@ -334,7 +359,14 @@ fn edit(ui: &mut egui::Ui, rect: Rect, scale: f32) -> f32 {
     let Some(at) = corner.interact_pointer_pos() else {
         return scale;
     };
-    pulled(scale, (at.x - rect.left()) / rect.width())
+    // The corner stays as far from the pointer as it was when it was taken.
+    let id = corner.id.with("inside");
+    if corner.drag_started() {
+        let pressed = ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
+        ui.data_mut(|d| d.insert_temp(id, rect.right() - pressed.x));
+    }
+    let inside: f32 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    pulled(scale, (at.x + inside - rect.left()) / rect.width())
 }
 
 /// The scale after the corner was pulled to `ratio` of the element's width.
@@ -349,10 +381,11 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
     let font = |size: f32| FontId::proportional(size * unit);
     let text = |s: &str, size: f32, color| p.layout_no_wrap(s.to_owned(), font(size), color);
     let back = |rect: Rect, line: Color32| {
-        p.rect(
+        let radius = 4.0 * unit;
+        p.skin_fill(rect, radius, col::deep().gamma_multiply(0.85));
+        p.skin_frame(
             rect,
-            CornerRadius::ZERO,
-            sc_ui::BG_DEEP.gamma_multiply(0.85),
+            radius,
             Stroke::new(1.5 * unit, line),
             StrokeKind::Inside,
         );
@@ -363,7 +396,7 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
                 .iter()
                 .enumerate()
                 .map(|(i, (t, critical))| {
-                    let color = if *critical { sc_ui::BAD } else { sc_ui::WARN };
+                    let color = if *critical { col::bad() } else { col::warn() };
                     let size = if i == 0 { 34.0 } else { 22.0 };
                     (text(&sc_ui::spaced(t), size, color), color)
                 })
@@ -372,9 +405,9 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
             let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
             let size = vec2(width, height) + vec2(48.0, 20.0) * unit;
             let line = if list.iter().any(|(_, critical)| *critical) {
-                sc_ui::BAD
+                col::bad()
             } else {
-                sc_ui::WARN
+                col::warn()
             };
             back(Rect::from_min_size(min, size), line);
             let mut y = min.y + 10.0 * unit;
@@ -387,20 +420,20 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
         }
         Content::Scan { value, found } => {
             let pad = 14.0 * unit;
-            let head = text(value, 18.0, sc_ui::MUTED);
-            let lines: Vec<_> = found.iter().map(|f| text(f, 26.0, sc_ui::TEXT)).collect();
+            let head = text(value, 18.0, col::muted());
+            let lines: Vec<_> = found.iter().map(|f| text(f, 26.0, col::text())).collect();
             let width = lines
                 .iter()
                 .map(|g| g.size().x)
                 .fold(head.size().x, f32::max);
             let height = head.size().y + lines.iter().map(|g| g.size().y).sum::<f32>();
             let size = vec2(width + 2.0 * pad, height + 1.4 * pad);
-            back(Rect::from_min_size(min, size), sc_ui::ACCENT);
+            back(Rect::from_min_size(min, size), col::accent());
             let mut y = min.y + 0.7 * pad;
             for g in std::iter::once(head).chain(lines) {
                 let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
                 y += g.size().y;
-                p.galley(at, g, sc_ui::TEXT);
+                p.galley(at, g, col::text());
             }
             size
         }
@@ -408,21 +441,21 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
             let (width, tab, row) = (360.0 * unit, 36.0 * unit, 30.0 * unit);
             let size = vec2(width, tab + row * rows.len() as f32 + 12.0 * unit);
             let rect = Rect::from_min_size(min, size);
-            back(rect, sc_ui::LINE_STRONG);
+            back(rect, col::line_strong());
             let each = width / tabs.len().max(1) as f32;
             for (i, t) in tabs.iter().enumerate() {
                 let r = Rect::from_min_size(min + vec2(each * i as f32, 0.0), vec2(each, tab));
                 let color = if i == *open {
-                    sc_ui::TEXT
+                    col::text()
                 } else {
-                    sc_ui::MUTED
+                    col::muted()
                 };
                 p.text(r.center(), Align2::CENTER_CENTER, t, font(15.0), color);
                 if i == *open {
                     p.hline(
                         r.x_range(),
                         r.bottom(),
-                        Stroke::new(2.0 * unit, sc_ui::ACCENT),
+                        Stroke::new(2.0 * unit, col::accent()),
                     );
                 }
             }
@@ -435,12 +468,12 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
                     Align2::RIGHT_CENTER,
                     value,
                     font(15.0),
-                    sc_ui::MUTED,
+                    col::muted(),
                 );
-                let mut job = LayoutJob::simple_singleline(name.clone(), font(16.0), sc_ui::TEXT);
+                let mut job = LayoutJob::simple_singleline(name.clone(), font(16.0), col::text());
                 job.wrap = TextWrapping::truncate_at_width(value.left() - l - 10.0 * unit);
                 let name = p.layout_job(job);
-                clip.galley(pos2(l, y - name.size().y / 2.0), name, sc_ui::TEXT);
+                clip.galley(pos2(l, y - name.size().y / 2.0), name, col::text());
             }
             size
         }
