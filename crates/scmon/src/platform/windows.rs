@@ -475,3 +475,56 @@ fn exe_of(pid: u32) -> Option<std::path::PathBuf> {
         )))
     }
 }
+
+// ------------------------------------------------------------------ sticks
+
+/// The axis limits and the identity of stick `id`, when the system knows one.
+fn stick_caps(id: u32) -> Option<windows::Win32::Media::Multimedia::JOYCAPSW> {
+    use windows::Win32::Media::Multimedia::{JOYCAPSW, joyGetDevCapsW};
+    let mut caps = JOYCAPSW::default();
+    // SAFETY: fills the structure of the size given.
+    let r = unsafe { joyGetDevCapsW(id as usize, &mut caps, size_of::<JOYCAPSW>() as u32) };
+    (r == 0).then_some(caps)
+}
+
+fn stick_position(id: u32) -> Option<windows::Win32::Media::Multimedia::JOYINFOEX> {
+    use windows::Win32::Media::Multimedia::{JOYINFOEX, joyGetPosEx};
+    let mut info = JOYINFOEX {
+        dwSize: size_of::<JOYINFOEX>() as u32,
+        // JOY_RETURNALL.
+        dwFlags: 0xFF,
+        ..Default::default()
+    };
+    // SAFETY: fills the structure, whose size is in it.
+    let r = unsafe { joyGetPosEx(id, &mut info) };
+    (r == 0).then_some(info)
+}
+
+/// The connected sticks, in the system's order.
+pub fn sticks() -> Vec<crate::sticks::Stick> {
+    (0..16)
+        .filter_map(|id| {
+            let caps = stick_caps(id)?;
+            stick_position(id)?;
+            Some(crate::sticks::Stick {
+                id,
+                vendor: caps.wMid,
+                product: caps.wPid,
+            })
+        })
+        .collect()
+}
+
+/// Where an axis of stick `id` is, -1..1; `None` when the stick is gone.
+pub fn stick_axis(id: u32, axis: crate::sticks::Axis) -> Option<f32> {
+    use crate::sticks::Axis;
+    let (caps, pos) = (stick_caps(id)?, stick_position(id)?);
+    let (v, min, max) = match axis {
+        Axis::X => (pos.dwXpos, caps.wXmin, caps.wXmax),
+        Axis::Y => (pos.dwYpos, caps.wYmin, caps.wYmax),
+        Axis::Z => (pos.dwZpos, caps.wZmin, caps.wZmax),
+        Axis::RotZ => (pos.dwRpos, caps.wRmin, caps.wRmax),
+    };
+    let span = max.checked_sub(min).filter(|s| *s > 0)?;
+    Some((v as f32 - min as f32) / span as f32 * 2.0 - 1.0)
+}

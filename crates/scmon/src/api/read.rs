@@ -66,7 +66,7 @@ reads! {
     ship: "/ship", "Vehicle", Vehicle, ship,
         "Same as `/vehicle`, available only while the vehicle is a spaceship.";
     flight: "/vehicle/flight", "Vehicle", Flight, flight,
-        "Speed, altitude (null far from a surface), radar altitude, vertical speed, heading, G load.";
+        "Speed, altitude (null far from a surface), radar altitude, vertical speed, heading, G load, and how far the pilot's stick is pushed (`controls`, read by ScMon).";
     assists: "/vehicle/flight/assists", "Vehicle", Assists, assists,
         "IFCS assists, each `{enabled, active}`: coupled, ESP, G-safe, cruise, speed limiter, proximity...";
     boost: "/vehicle/flight/boost", "Vehicle", Boost, boost, "Afterburner: engaged, output, reserves.";

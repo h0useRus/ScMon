@@ -320,7 +320,14 @@ pub fn flight(v: &pb::VehicleFrame) -> Option<m::Flight> {
         // 0 while landed / unknown.
         g_load_max: i.g_meter.as_ref().map(|g| g.max).filter(|m| *m > 0.0),
         atmospheric_density: i.atmospheric_density,
+        controls: None,
     })
+}
+
+/// In space 5.0 freezes the heading and sends no altitude and a climb of exactly 0 (inside a
+/// station or near a planet the climb is live).
+pub fn no_rotation(f: &m::Flight) -> bool {
+    f.altitude_m.is_none() && f.vertical_speed_mps == 0.0
 }
 
 fn assist(a: &Option<pb::Availability>) -> Option<m::Assist> {
@@ -677,6 +684,12 @@ mod tests {
         assert_eq!(f.speed_mps, 210.0);
         assert_eq!(f.altitude_m, None);
         assert_eq!(f.radar_altitude_m, Some(55.0));
+        assert!(no_rotation(&f));
+        let climbing = m::Flight {
+            vertical_speed_mps: -0.0007,
+            ..f.clone()
+        };
+        assert!(!no_rotation(&climbing));
         assert_eq!(fuel(&frame).unwrap().hydrogen_ratio, 0.68);
         assert_eq!(vehicle(&frame).unwrap().kind, m::VehicleKind::Spaceship);
         // No power section: the resource is unavailable, not all-false.

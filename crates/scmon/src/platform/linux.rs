@@ -461,6 +461,15 @@ pub fn lan_addresses() -> Vec<std::net::Ipv4Addr> {
     out
 }
 
+/// Sticks are read only on Windows so far.
+pub fn sticks() -> Vec<crate::sticks::Stick> {
+    Vec::new()
+}
+
+pub fn stick_axis(_id: u32, _axis: crate::sticks::Axis) -> Option<f32> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

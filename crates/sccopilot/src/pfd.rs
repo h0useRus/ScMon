@@ -3,7 +3,8 @@
 //! its trend arrow, the attitude, the altitude tape with the ground and the vertical speed scale;
 //! the heading tape below.
 //!
-//! The telemetry has no pitch or roll. The horizon follows the flight path angle (the climb or
+//! The telemetry has no pitch or roll. In space the ball turns by the pilot's stick when ScMon
+//! sends it (its `joystick` option). The horizon follows the flight path angle (the climb or
 //! descent against the horizontal speed) and stays wings level; it is labeled FPA. A missing value
 //! holds the last horizon 3 s, then a level one (FPA —). Without any flight data the page shows
 //! the player's seat (role, vehicle, seat) instead.
@@ -18,7 +19,8 @@ use egui::{
 };
 use sc_ui::{Skinned as _, col};
 use scmon_model::{
-    Assist, Assists, Boost, CrewRole, Flight, HeadingMarker, Quantum, Shields, VehicleKind,
+    Assist, Assists, Boost, Controls, CrewRole, Flight, HeadingMarker, Quantum, Shields,
+    VehicleKind,
 };
 
 use crate::flight::fmt_dist;
@@ -305,7 +307,16 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
             .filter(|v| v.is_finite())
             .map(|v| smooth(&ctx, "vs", v, false));
         let pitch = speed.zip(vs).map_or(0.0, |(s, v)| path_angle_deg(s, v));
-        navball(&p, mid, d, speed, heading_deg, pitch, fs);
+        let level = Attitude::level(heading_deg.unwrap_or(0.0), pitch.clamp(-89.0, 89.0));
+        // Without engines the ship does not follow the stick.
+        let ball = match f.and_then(|f| f.controls) {
+            Some(_) if d.engines == Some(false) => {
+                (stick_attitude(&ctx, &Controls::default(), level, t), true)
+            }
+            Some(c) => (stick_attitude(&ctx, &c, level, t), true),
+            None => (level, false),
+        };
+        navball(&p, mid, d, speed, heading_deg, ball, fs);
         if let Some(q) = d
             .quantum
             .filter(|q| crate::qtd::spooling(Some(q), d.qt_mode))
@@ -1327,19 +1338,95 @@ pub fn speed_parts(s: f32) -> (String, &'static str) {
     }
 }
 
-/// Where a point of the ball (heading `lon`, elevation `lat`, degrees) shows when the nose
-/// points at heading `hdg` and elevation `pitch`: the nose is the middle of the ball, so the
-/// ball turns under it. Returns the offset from the centre and the depth (> 0: the front side).
-pub fn ball_point(lon: f32, lat: f32, hdg: f32, pitch: f32, radius: f32) -> (egui::Vec2, f32) {
-    let (rel, lat, p) = (
-        (lon - hdg).to_radians(),
-        lat.to_radians(),
-        pitch.to_radians(),
-    );
-    let (x, y, z) = (rel.sin() * lat.cos(), lat.sin(), rel.cos() * lat.cos());
-    // Turn the ball down by the pitch: the nose's point comes to the middle.
-    let (y2, z2) = (y * p.cos() - z * p.sin(), y * p.sin() + z * p.cos());
-    (vec2(x, -y2) * radius, z2)
+/// How the ship lies: the rows turn a direction (east, up, north) into the pilot's view (right,
+/// up, ahead).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Attitude([[f32; 3]; 3]);
+
+impl Attitude {
+    /// Wings level, the nose at heading `hdg` and elevation `pitch` (degrees).
+    pub fn level(hdg: f32, pitch: f32) -> Self {
+        Self([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).turned(pitch, 0.0, hdg)
+    }
+
+    /// Turned from there about the ship's own axes (degrees): nose to the right, then up, then
+    /// a roll to the right.
+    pub fn turned(self, pitch: f32, roll: f32, yaw: f32) -> Self {
+        let mix = |a: [f32; 3], x: f32, b: [f32; 3], y: f32| -> [f32; 3] {
+            std::array::from_fn(|i| a[i] * x + b[i] * y)
+        };
+        let [r, u, f] = self.0;
+        let (s, c) = yaw.to_radians().sin_cos();
+        let (r, f) = (mix(r, c, f, -s), mix(r, s, f, c));
+        let (s, c) = pitch.to_radians().sin_cos();
+        let (u, f) = (mix(u, c, f, -s), mix(u, s, f, c));
+        let (s, c) = roll.to_radians().sin_cos();
+        Self([mix(r, c, u, -s), mix(r, s, u, c), f])
+    }
+
+    /// Takes out what rounding adds up to over many turns.
+    fn squared(self) -> Self {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let unit = |a: [f32; 3]| {
+            let l = dot(a, a).sqrt().max(1e-6);
+            a.map(|x| x / l)
+        };
+        let f = unit(self.0[2]);
+        let k = dot(self.0[1], f);
+        let u = unit(std::array::from_fn(|i| self.0[1][i] - f[i] * k));
+        // Right = up x ahead.
+        let r = [
+            u[1] * f[2] - u[2] * f[1],
+            u[2] * f[0] - u[0] * f[2],
+            u[0] * f[1] - u[1] * f[0],
+        ];
+        Self([r, u, f])
+    }
+
+    /// The heading of the nose, degrees.
+    fn heading(&self) -> f32 {
+        let f = self.0[2];
+        f[0].atan2(f[2]).to_degrees()
+    }
+}
+
+/// The fastest turns a full stick stands for, degrees per second: a middling ship's. The game
+/// does not say what the ship does.
+const PITCH_RATE: f32 = 40.0;
+const YAW_RATE: f32 = 35.0;
+const ROLL_RATE: f32 = 90.0;
+
+/// The attitude in space, from the pilot's stick: the game sends no rotation. It starts level at
+/// `start` and turns as long as the display is seen.
+fn stick_attitude(ctx: &egui::Context, c: &Controls, start: Attitude, t: f64) -> Attitude {
+    let id = egui::Id::unique("sccopilot-pfd-stick");
+    let last = ctx.data(|d| d.get_temp::<(Attitude, [f32; 3], f64)>(id));
+    let (att, rate, at) = last
+        .filter(|(_, _, at)| t - at < 2.0)
+        .unwrap_or((start, [0.0; 3], t));
+    let dt = (t - at).clamp(0.0, 0.1) as f32;
+    // A ship takes a moment to start and stop turning.
+    let k = 1.0 - (-dt / 0.25).exp();
+    let want = [c.pitch * PITCH_RATE, c.roll * ROLL_RATE, c.yaw * YAW_RATE];
+    let rate: [f32; 3] = std::array::from_fn(|i| rate[i] + (want[i] - rate[i]) * k);
+    let att = att
+        .turned(rate[0] * dt, rate[1] * dt, rate[2] * dt)
+        .squared();
+    ctx.data_mut(|d| d.insert_temp(id, (att, rate, t)));
+    if rate.iter().any(|r| r.abs() > 0.05) {
+        ctx.request_repaint();
+    }
+    att
+}
+
+/// Where a point of the ball (heading `lon`, elevation `lat`, degrees) shows with the ship at
+/// `att`: the nose is the middle of the ball, so the ball turns under it. Returns the offset
+/// from the centre and the depth (> 0: the front side).
+pub fn ball_point(lon: f32, lat: f32, att: &Attitude, radius: f32) -> (egui::Vec2, f32) {
+    let (lon, lat) = (lon.to_radians(), lat.to_radians());
+    let w = [lon.sin() * lat.cos(), lat.sin(), lon.cos() * lat.cos()];
+    let [x, y, z] = att.0.map(|r| r[0] * w[0] + r[1] * w[1] + r[2] * w[2]);
+    (vec2(x, -y) * radius, z)
 }
 
 /// A line over the ball through `pts` (heading, elevation), only its front side (broken where
@@ -1348,14 +1435,13 @@ fn ball_line(
     p: &Painter,
     c: Pos2,
     pts: impl Iterator<Item = (f32, f32)>,
-    hdg: f32,
-    pitch: f32,
+    att: &Attitude,
     rad: f32,
     stroke: Stroke,
 ) {
     let mut run: Vec<Pos2> = Vec::new();
     for (lon, lat) in pts {
-        let (v, z) = ball_point(lon, lat, hdg, pitch, rad);
+        let (v, z) = ball_point(lon, lat, att, rad);
         if z > 0.0 {
             run.push(c + v);
         } else if run.len() > 1 {
@@ -1371,53 +1457,51 @@ fn ball_line(
 
 /// Space: a nav ball in the middle that turns under the ship's nose (heading round the
 /// equator, the climb or descent up and down it; the telemetry has no roll), the heading boxed
-/// on top, and speed, G load, boost reserve and shields in the corners.
+/// on top, and speed, G load, boost reserve and shields in the corners. With `by_stick` it
+/// turns by the pilot's stick instead: an estimate, so it is marked EST and has no numbers.
 fn navball(
     p: &Painter,
     r: Rect,
     d: &PfdData,
     speed: Option<f32>,
     heading: Option<f32>,
-    pitch: f32,
+    (att, by_stick): (Attitude, bool),
     fs: f32,
 ) {
     let bw = (r.width() * 0.25).max(fs * 6.0);
     let bh = fs * 3.0;
     let c = r.center();
     let rad = (r.height() * 0.5 - fs * 0.9).min(r.width() * 0.5 - fs);
-    let h = heading.unwrap_or(0.0);
-    let pitch = pitch.clamp(-89.0, 89.0);
+    let att = &att;
+    let h = att.heading();
     // Opaque (one is drawn over the other).
     let sky = col::deep().blend(sky());
     let ground = col::deep().blend(earth());
 
     // Sky and ground split by the horizon (the equator seen from the nose): the disk in the
     // colour below the nose's side, the other side as one convex shape over it.
-    let horizon: Vec<Pos2> = (0..=48)
-        .map(|i| {
-            let lon = h - 90.0 + 180.0 * i as f32 / 48.0;
-            c + ball_point(lon, 0.0, h, pitch, rad).0
-        })
-        .collect();
-    let rim = |from: f32, to: f32| -> Vec<Pos2> {
-        (0..=48)
-            .map(|i| {
-                let a = (from + (to - from) * i as f32 / 48.0).to_radians();
-                c + vec2(a.cos(), a.sin()) * rad
-            })
-            .collect()
-    };
-    if pitch >= 0.0 {
-        // Nose up: the horizon bends down; the sky above it.
-        p.circle_filled(c, rad, ground);
-        let mut sky_shape = horizon.clone();
-        sky_shape.extend(rim(0.0, -180.0));
-        p.add(Shape::convex_polygon(sky_shape, sky, Stroke::NONE));
+    // `up` is the sky's middle in the pilot's view; the horizon runs from rim to rim square to it.
+    let up = [att.0[0][1], att.0[1][1], att.0[2][1]];
+    let tilt = up[0].hypot(up[1]);
+    let nose_up = up[2] >= 0.0;
+    p.circle_filled(c, rad, if nose_up { ground } else { sky });
+    if tilt < 0.01 {
+        // Straight up or down: one colour.
+        p.circle_filled(c, rad, if nose_up { sky } else { ground });
     } else {
-        p.circle_filled(c, rad, sky);
-        let mut ground_shape = horizon.clone();
-        ground_shape.extend(rim(0.0, 180.0));
-        p.add(Shape::convex_polygon(ground_shape, ground, Stroke::NONE));
+        // Along the horizon, then back on the rim of the side drawn.
+        let along = vec2(up[1], up[0]) / tilt;
+        let bulge = vec2(-up[0], up[1]) / tilt * up[2];
+        let side = vec2(up[0], -up[1]) / tilt * if nose_up { 1.0 } else { -1.0 };
+        let half = |dir: egui::Vec2, back: f32| {
+            (0..=48).map(move |i| {
+                let (s, co) = (std::f32::consts::PI * i as f32 / 48.0).sin_cos();
+                c + (along * co * back + dir * s) * rad
+            })
+        };
+        let shape: Vec<Pos2> = half(bulge, 1.0).chain(half(side, -1.0)).collect();
+        let color = if nose_up { sky } else { ground };
+        p.add(Shape::convex_polygon(shape, color, Stroke::NONE));
     }
     for k in 0..8 {
         let w = rad * 0.025;
@@ -1439,13 +1523,12 @@ fn navball(
             p,
             c,
             (-18..=18).map(|j| (lon, j as f32 * 5.0)),
-            h,
-            pitch,
+            att,
             rad,
             stroke,
         );
-        let (v, z) = ball_point(lon, -6.0, h, pitch, rad);
-        if major && z > 0.3 {
+        let (v, z) = ball_point(lon, -6.0, att, rad);
+        if major && z > 0.3 && !by_stick {
             let deg = lon as i32 % 360;
             let text = match deg {
                 0 => "N".to_string(),
@@ -1474,14 +1557,13 @@ fn navball(
             p,
             c,
             (0..=72).map(|j| (h - 180.0 + j as f32 * 5.0, lat_f)),
-            h,
-            pitch,
+            att,
             rad,
             stroke,
         );
         // Elevations written a little left of the nose's heading.
-        let (v, z) = ball_point(h - 14.0, lat_f, h, pitch, rad);
-        if lat != 0 && z > 0.3 {
+        let (v, z) = ball_point(h - 14.0, lat_f, att, rad);
+        if lat != 0 && z > 0.3 && !by_stick {
             p.text(
                 c + v,
                 Align2::CENTER_CENTER,
@@ -1508,10 +1590,10 @@ fn navball(
 
     // The heading marker set through the API: a purple diamond on the horizon at its heading;
     // behind the ball an outline on the rim, on the side to turn to.
-    if let Some(m) = d.marker {
+    if let Some(m) = d.marker.filter(|_| !by_stick) {
         let off = marker_offset(h, m.heading_deg);
         let s = fs * 0.6;
-        let (v, z) = ball_point(m.heading_deg, 0.0, h, pitch, rad);
+        let (v, z) = ball_point(m.heading_deg, 0.0, att, rad);
         let (at, filled) = if z > 0.17 {
             (c + v, true)
         } else {
@@ -1538,7 +1620,8 @@ fn navball(
     // elevation under it.
     wings(p, Rect::from_center_size(c, vec2(rad * 2.0, rad * 2.0)), fs);
     nose_marker(p, c, fs);
-    if let Some(hd) = heading {
+    if let Some(hd) = heading.filter(|_| !by_stick) {
+        let pitch = att.0[2][1].clamp(-1.0, 1.0).asin().to_degrees();
         p.text(
             c + vec2(0.0, fs * 2.2),
             Align2::CENTER_CENTER,
@@ -1555,9 +1638,13 @@ fn navball(
     p.text(
         hb.center(),
         Align2::CENTER_CENTER,
-        heading.map_or("—".into(), |h| format!("{:05.1}°", h.rem_euclid(360.0))),
+        match (by_stick, heading) {
+            (true, _) => "EST".into(),
+            (false, Some(h)) => format!("{:05.1}°", h.rem_euclid(360.0)),
+            (false, None) => "—".to_string(),
+        },
         font(fs * 1.2),
-        col::ok(),
+        if by_stick { col::muted() } else { col::ok() },
     );
 
     // The corners.
@@ -1777,6 +1864,34 @@ mod tests {
         assert_eq!(held_pitch(&ctx, None, 2.0), (Some(-12.0), true));
         assert_eq!(held_pitch(&ctx, None, 3.5), (Some(0.0), false));
         assert_eq!(held_pitch(&ctx, Some(4.0), 4.0), (Some(4.0), true));
+    }
+
+    #[test]
+    fn the_ball_turns_with_the_ship() {
+        let near = |p: (egui::Vec2, f32), x: f32, y: f32, z: f32| {
+            assert!(
+                (p.0 - vec2(x, y)).length() < 0.001 && (p.1 - z).abs() < 0.001,
+                "{p:?}"
+            );
+        };
+        // The nose's heading and elevation are the middle of the ball.
+        let att = Attitude::level(120.0, 30.0);
+        near(ball_point(120.0, 30.0, &att, 1.0), 0.0, 0.0, 1.0);
+        assert!((att.heading() - 120.0).abs() < 0.001);
+        let north = Attitude::level(0.0, 0.0);
+        // Nose to the right: north goes left. Nose up: it goes down (screen y down).
+        assert!(ball_point(0.0, 0.0, &north.turned(0.0, 0.0, 10.0), 1.0).0.x < -0.1);
+        assert!(ball_point(0.0, 0.0, &north.turned(10.0, 0.0, 0.0), 1.0).0.y > 0.1);
+        // A quarter roll to the right: the sky's middle goes to the left.
+        near(
+            ball_point(0.0, 90.0, &north.turned(0.0, 90.0, 0.0), 1.0),
+            -1.0,
+            0.0,
+            0.0,
+        );
+        // Many small turns stay a rotation: all round is back at the start.
+        let round = (0..3600).fold(north, |a, _| a.turned(0.1, 0.0, 0.0).squared());
+        near(ball_point(0.0, 0.0, &round, 1.0), 0.0, 0.0, 1.0);
     }
 
     #[test]

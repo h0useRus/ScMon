@@ -3,7 +3,7 @@
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
-//!            [--from SECONDS] [--loading SECONDS]
+//!            [--from SECONDS] [--loading SECONDS] [--space]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -15,6 +15,8 @@
 //! `--scenario onfoot` stays on foot in Area 18 with the vitals rising and falling (health,
 //! hydration, nutrition, body temperature, oxygen, radiation and intoxication each through low and critical), for the biometrics
 //! display. `--loading N` is the loading screen for the first N seconds: no player yet, no vehicle.
+//! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
+//! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -104,6 +106,8 @@ struct Mock {
     scenario: Option<Scenario>,
     /// `--from`: seconds into the scenario at the start.
     from: f32,
+    /// `--space`: open space, where the game sends no rotation.
+    space: bool,
     /// `--loading`: seconds of the loading screen at the start.
     loading: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
@@ -761,6 +765,17 @@ impl Mock {
             Some(Scenario::Area18) => fly_area18(&mut frame, (t + self.from) % AREA18_LOOP_S),
             Some(Scenario::OnFoot) => walk_area18(&mut frame, t + self.from),
             None => {}
+        }
+        if self.space
+            && let Some(i) = frame
+                .vehicle
+                .as_mut()
+                .and_then(|v| v.state.as_mut()?.flight.as_mut()?.instruments.as_mut())
+        {
+            i.altitude = None;
+            i.radar_altitude = f32::MAX;
+            i.vertical_speed_indicator = 0.0;
+            i.heading = 165.0;
         }
         if t < self.loading {
             if let Some(g) = frame.game.as_mut() {
@@ -1452,6 +1467,7 @@ async fn main() {
         from: arg(&args, "--from")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),
+        space: args.iter().any(|a| a == "--space"),
         loading: arg(&args, "--loading")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),
@@ -1466,7 +1482,7 @@ async fn main() {
             .unwrap_or_default(),
         started: Instant::now(),
         ship: Arc::new(Mutex::new(ShipState {
-            gear_down: quantum_loop.is_none(),
+            gear_down: quantum_loop.is_none() && !args.iter().any(|a| a == "--space"),
             ..ShipState::default()
         })),
         passphrase: arg(&args, "--passphrase"),

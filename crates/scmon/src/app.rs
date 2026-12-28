@@ -534,6 +534,16 @@ impl ScMonApp {
         ui.add_space(6.0);
         let label = self.tr("game-port-from-log");
         ui.add(sc_ui::switch(&mut self.draft.game.port_from_log, label));
+        // Sticks are read only on Windows so far.
+        if cfg!(windows) {
+            let label = self.tr("game-joystick");
+            ui.add(sc_ui::switch(&mut self.draft.game.joystick, label));
+            ui.label(
+                RichText::new(self.tr("game-joystick-help"))
+                    .small()
+                    .color(MUTED),
+            );
+        }
         ui.horizontal(|ui| {
             ui.label(self.tr("game-ports"));
             ui.add(sc_ui::text_field(&mut self.ports_text).desired_width(200.0));

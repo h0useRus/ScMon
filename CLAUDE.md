@@ -68,7 +68,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   picture of the website (`-Site`) and Reddit again after a skin changed; its ships are in tools/promo/ships.txt.
   actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
-  the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  the telemetry; in space the ball turns by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game] joystick`,
+  Windows) and sends only where the game has no rotation; ground vehicles get a drive display); only that page has the operator mode and the warnings.
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
   playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,

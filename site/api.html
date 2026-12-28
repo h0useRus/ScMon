@@ -55,7 +55,7 @@
   <tr><td><code>/contracts/tracked</code></td><td>Tracked contract and objective (5.x)</td><td></td></tr>
   <tr><td><code>/vehicle</code></td><td>Name, class, manufacturer, kind, hull, landed</td><td></td></tr>
   <tr><td><code>/ship</code></td><td>Same, while the vehicle is a spaceship</td><td></td></tr>
-  <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G</td><td></td></tr>
+  <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G. <code>controls</code>: how far your stick is pushed (pitch, roll, yaw, -1..1), read by ScMon on Windows, not from the game; only with <b>Joystick data</b> on in ScMon's Game settings, and only in space, where the game sends no rotation</td><td></td></tr>
   <tr><td><code>/vehicle/flight/assists</code></td><td>IFCS assists <code>{enabled, active}</code></td><td><code>PATCH {coupled, g_safe, esp, proximity_assist}</code></td></tr>
   <tr><td><code>/vehicle/flight/boost</code></td><td>Boost engaged, output, reserves</td><td></td></tr>
   <tr><td><code>/vehicle/fuel</code></td><td>Hydrogen and quantum fuel</td><td></td></tr>

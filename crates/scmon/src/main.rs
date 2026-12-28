@@ -23,6 +23,7 @@ mod platform;
 mod resources;
 mod settings;
 mod status;
+mod sticks;
 mod tray;
 mod update;
 mod usage;
