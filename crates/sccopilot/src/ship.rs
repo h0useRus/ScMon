@@ -61,6 +61,12 @@ fn ship_status(
     })
 }
 
+/// A spaceship nobody has started yet (just spawned, cold and dark): the game sends its power
+/// plant as on already, but none of what a start brings up.
+fn not_started(p: &Power, kind: VehicleKind) -> bool {
+    kind == VehicleKind::Spaceship && p.powerplants && !p.engines && !p.weapons && !p.sensors
+}
+
 /// The hydrogen fuel, if the game says: with the engines off it sends 0, whatever is in the tank.
 fn hydrogen(fuel: Option<&Fuel>, power: Option<&Power>) -> Option<f32> {
     let f = fuel?.hydrogen_ratio;
@@ -672,6 +678,12 @@ impl CoPilot {
         let shields = power.map(|p| p.shield_generators);
         let weapons = power.map(|p| p.weapons);
         let ready = power.map(|p| p.powerplants && p.engines);
+        let kind = self.live.data::<Vehicle>("vehicle").map(|v| v.kind);
+        // Switching a plant off that does not run does nothing: POWER starts the ship.
+        let start = power
+            .zip(kind)
+            .filter(|(p, k)| not_started(p, *k))
+            .and_then(|_| post("FLIGHT READY", action("v_flightready", "flightready")));
         let gear_out = gear.and_then(|g| g.gear).and_then(|d| d.is_out());
         let aboard = self.aboard();
         let request = |label, name| post(label, name).filter(|_| aboard);
@@ -696,7 +708,7 @@ impl CoPilot {
                 on_off(plant),
                 lit(plant),
                 false,
-                switch("POWER", "powerplants", plant),
+                start.or_else(|| switch("POWER", "powerplants", plant)),
             ),
             (
                 "ENGINES",
@@ -1051,6 +1063,28 @@ mod tests {
         assert_eq!(ms(150), Danger::Settling);
         assert_eq!(ms(900), Danger::Armed);
         assert_eq!(ms(4000), Danger::Safe);
+    }
+
+    #[test]
+    fn a_ship_just_spawned_is_not_started() {
+        // As recorded in 5.0.205: a C8 Pisces cold and dark.
+        let cold = Power {
+            powerplants: true,
+            coolers: true,
+            life_support: true,
+            ..Power::default()
+        };
+        let ship = VehicleKind::Spaceship;
+        assert!(not_started(&cold, ship));
+        assert!(!not_started(&cold, VehicleKind::Ground));
+        // Its power switched off, and on again: a tap is the power switch.
+        assert!(!not_started(&Power::default(), ship));
+        let on = Power {
+            weapons: true,
+            shield_generators: true,
+            ..cold
+        };
+        assert!(!not_started(&on, ship));
     }
 
     #[test]
