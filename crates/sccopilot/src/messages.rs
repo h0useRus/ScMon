@@ -48,17 +48,18 @@ impl Message {
         Message::Proximity,
     ];
 
-    /// The same, as the settings list them: what belongs together one under another.
+    /// The same, as the settings list them: those without a threshold first, then what belongs
+    /// together one under another.
     pub const LISTED: [Message; 9] = [
         Message::PullUp,
+        Message::Missile,
+        Message::Proximity,
         Message::Terrain,
         Message::TooLowTerrain,
         Message::HullLow,
         Message::HullCritical,
         Message::ShieldsLow,
         Message::ShieldsCritical,
-        Message::Missile,
-        Message::Proximity,
     ];
 
     /// Its name in the settings, of its clips and (with `msg-`) of its description.
