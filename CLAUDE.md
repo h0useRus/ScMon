@@ -51,12 +51,13 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   in ScCoPilot before 0.4 as long as there is no `[messages]`;
   overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
   panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
-  are fractions of the free space on the game's screen (scmon-model overlay.rs), app/overlay.rs its page with the layout
+  are fractions of the free space in the game's window (scmon-model overlay.rs), app/overlay.rs its page with the layout
   editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey).
   `SCMON_OVERLAY_DEMO=1` (debug builds) shows the samples without editing;
   scan.rs the scan signature, read off the screen on its own thread (the telemetry has none; `platform::capture`, our own
-  overlay blacked out) only while app/overlay.rs says so (`look_at`: overlay on, game in front, scan or panel shown), believed
-  when read twice; scan/reader.rs + digits.txt the digit reader and scan/signatures.rs the table, ported from Smart Citizen
+  overlay blacked out) only while app/overlay.rs says so (`look_at`: overlay on, game in front, scan or panel shown) and in
+  the SCN operator mode, inside the scan element's box (`overlay::scan_zone`; the result is drawn under it), believed when
+  read twice; scan/reader.rs + digits.txt the digit reader and scan/signatures.rs the table, ported from Smart Citizen
   (Apache-2.0: keep NOTICE and the file headers). After a change run the ignored test `real_pictures` on its pictures
   (`SCAN_PICTURES`, a clone of Smart Citizen; they are not ours to copy);
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);

@@ -188,6 +188,7 @@ fn screen_of(hwnd: HWND) -> Option<super::Screen> {
     })
 }
 
+/// A window without its frame: all of the screen for a borderless one.
 fn inside_of(hwnd: HWND) -> Option<super::Screen> {
     use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -204,9 +205,8 @@ fn inside_of(hwnd: HWND) -> Option<super::Screen> {
     })
 }
 
-/// The program whose window has the focus, the screen that window is on, and the window's inside
-/// (without its frame), all of the screen for a borderless one.
-pub fn front_window() -> Option<(u32, super::Screen, super::Screen)> {
+/// The program whose window has the focus, and where that window's inside is.
+pub fn front_window() -> Option<(u32, super::Screen)> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let mut pid = 0;
     // SAFETY: plain queries; a window that is gone by now gives pid 0.
@@ -215,7 +215,7 @@ pub fn front_window() -> Option<(u32, super::Screen, super::Screen)> {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         hwnd
     };
-    (pid != 0).then(|| Some((pid, screen_of(hwnd)?, inside_of(hwnd)?)))?
+    (pid != 0).then(|| Some((pid, inside_of(hwnd)?)))?
 }
 
 /// The picture in `area` of the desktop, without what this program itself shows on top there.
@@ -279,7 +279,7 @@ pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
         pixels
     };
     let mut bgrx = bgrx?;
-    for r in own_overlays() {
+    for (_, r) in own_overlays() {
         let across = |v: i32| (v - area.x).clamp(0, width) as usize;
         let down = |v: i32| (v - area.y).clamp(0, height) as usize;
         for y in down(r.top)..down(r.bottom) {
@@ -297,8 +297,8 @@ pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
     })
 }
 
-/// Where this program's windows on top of everything are: the overlay's.
-fn own_overlays() -> Vec<windows::Win32::Foundation::RECT> {
+/// This program's windows on top of everything, the overlay's, and where they are.
+fn own_overlays() -> Vec<(HWND, windows::Win32::Foundation::RECT)> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
@@ -316,19 +316,48 @@ fn own_overlays() -> Vec<windows::Win32::Foundation::RECT> {
                 && on_top()
                 && GetWindowRect(hwnd, &mut r).is_ok()
             {
-                (*(found.0 as *mut Vec<RECT>)).push(r);
+                (*(found.0 as *mut Vec<(HWND, RECT)>)).push((hwnd, r));
             }
         }
         TRUE
     }
-    let mut found = Vec::new();
+    let mut found: Vec<(HWND, RECT)> = Vec::new();
     // SAFETY: the callback only runs during this call, with the pointer to `found`.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut found as isize)) };
     found
 }
 
-/// The screen with the process's window (its largest visible one).
-pub fn process_screen(pid: u32) -> Option<super::Screen> {
+/// Takes away what Windows draws around the overlay's windows: winit asks for a shadow for every
+/// window without a title bar, with which come a thin frame, round corners and a dark line on
+/// top. A window cut to a shape of its own gets none of it; without its first row the line is
+/// gone too. To be done again when the size changes.
+pub fn plain_overlays() {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DwmSetWindowAttribute,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+    for (hwnd, r) in own_overlays() {
+        for (what, value) in [
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
+            (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+        ] {
+            // SAFETY: both attributes are 4 bytes, read during the call. Windows 10 does not
+            // know them and refuses.
+            let _ = unsafe { DwmSetWindowAttribute(hwnd, what, (&raw const value).cast(), 4) };
+        }
+        // SAFETY: the region belongs to the window once it is taken, else it is freed here.
+        unsafe {
+            let shape = CreateRectRgn(0, 1, r.right - r.left, r.bottom - r.top);
+            if SetWindowRgn(hwnd, Some(shape), true) == 0 {
+                let _ = DeleteObject(shape.into());
+            }
+        }
+    }
+}
+
+/// The inside of the process's window (its largest visible one).
+pub fn process_picture(pid: u32) -> Option<super::Screen> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -360,7 +389,7 @@ pub fn process_screen(pid: u32) -> Option<super::Screen> {
     let mut search = Search { pid, best: None };
     // SAFETY: the callback only runs during this call, with the pointer to `search`.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
-    screen_of(search.best?.1)
+    inside_of(search.best?.1)
 }
 
 pub fn window_screen(window: Window) -> Option<super::Screen> {

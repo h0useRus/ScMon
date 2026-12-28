@@ -1,8 +1,9 @@
 //! What the ship's scanner found, for the overlay. The telemetry does not have it, so the number
-//! at the scan ping is read off the screen (reader.rs), only while the game is in front and the
-//! overlay shows it; signatures.rs says what it stands for. The pictures stay in memory.
+//! at the scan ping is read off the screen (reader.rs), at the place of the overlay's scan element
+//! and only while the game is in front and the ship in its scanning mode; signatures.rs says what
+//! it stands for. The pictures stay in memory.
 //!
-//! Where the number is and how often to look are Smart Citizen's (see NOTICE), like the two
+//! How often to look and what to believe are Smart Citizen's (see NOTICE), like the two
 //! modules.
 
 mod reader;
@@ -15,12 +16,12 @@ use std::time::{Duration, Instant};
 pub use reader::Picture;
 pub use signatures::Deposit;
 
+use scmon_model::OperatorMode;
+
 use crate::hub::Hub;
 use crate::platform::{self, Screen};
 use crate::resources::View;
 
-/// Where the scanner's number is in the game's picture: from the left, from the top, width, height.
-const REGION: [f64; 4] = [0.38, 0.28, 0.24, 0.17];
 const EVERY: Duration = Duration::from_millis(250);
 /// A new number is looked at again this soon: long enough for the game to draw a new picture.
 const AGAIN: Duration = Duration::from_millis(60);
@@ -31,7 +32,32 @@ const TARGET: Duration = Duration::from_secs(3);
 /// How many results are kept.
 const RECENT: usize = 8;
 
-/// A number read off the scanner and what it can be; nothing for an unknown one.
+/// Both on the desktop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Target {
+    /// The game's picture: its height gives the size of the digits.
+    pub picture: Screen,
+    /// Where the number is expected.
+    pub zone: Screen,
+}
+
+impl Target {
+    /// The part of the zone inside the picture.
+    fn area(&self) -> Option<Screen> {
+        let (p, z) = (self.picture, self.zone);
+        let (x, y) = (z.x.max(p.x), z.y.max(p.y));
+        let width = (z.x + z.width).min(p.x + p.width) - x;
+        let height = (z.y + z.height).min(p.y + p.height) - y;
+        (width > 0 && height > 0).then_some(Screen {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+}
+
+/// A number read off the scanner and what it can be.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub value: u32,
@@ -40,8 +66,8 @@ pub struct Reading {
 
 #[derive(Default)]
 struct Inner {
-    /// Where the game's picture is, while it may be read.
-    target: Option<(Screen, Instant)>,
+    /// What to read, while it may be.
+    target: Option<(Target, Instant)>,
     now: Option<Reading>,
     recent: VecDeque<Reading>,
 }
@@ -55,10 +81,9 @@ impl State {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Where the game's picture is on the desktop, while the overlay is to show what is scanned
-    /// there.
-    pub fn look_at(&self, picture: Option<Screen>) {
-        self.lock().target = picture.map(|s| (s, Instant::now()));
+    /// What to read, while the overlay is to show what is scanned.
+    pub fn look_at(&self, target: Option<Target>) {
+        self.lock().target = target.map(|t| (t, Instant::now()));
     }
 
     pub fn now(&self) -> Option<Reading> {
@@ -96,33 +121,33 @@ impl Steady {
     }
 }
 
-/// The newest first, each number once; an unknown one is no result.
+/// The newest first, each number once.
 fn remember(recent: &mut VecDeque<Reading>, r: &Reading) {
-    if r.found.is_empty() {
-        return;
-    }
     recent.retain(|old| old.value != r.value);
     recent.push_front(r.clone());
     recent.truncate(RECENT);
 }
 
-fn region(s: Screen) -> Screen {
-    let part = |k: f64, of: i32| (k * f64::from(of)).round() as i32;
-    Screen {
-        x: s.x + part(REGION[0], s.width),
-        y: s.y + part(REGION[1], s.height),
-        width: part(REGION[2], s.width),
-        height: part(REGION[3], s.height),
+/// The ship is in its scanning mode, or the game does not say which one it is in.
+fn scanning(hub: &Hub) -> bool {
+    let player = View::new(hub).player();
+    if !hub.link().connected {
+        return true;
     }
-}
-
-/// The game says that the player is in no vehicle: nothing to scan with.
-fn on_foot(hub: &Hub) -> bool {
-    let connected = hub.link().connected;
-    let snap = hub.snapshot.read().unwrap_or_else(PoisonError::into_inner);
-    connected
-        && !snap.vehicle.as_ref().is_some_and(|v| v.fresh())
-        && !snap.turret.as_ref().is_some_and(|t| t.fresh())
+    // Connected, but nobody in the world: the menu, a loading screen.
+    let Some(player) = player.data.filter(|_| !player.meta.stale) else {
+        return false;
+    };
+    match player.operator_mode.unwrap_or_default() {
+        OperatorMode::Scanning => true,
+        // On foot there is no scanner either way.
+        OperatorMode::Unknown => {
+            let snap = hub.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+            snap.vehicle.as_ref().is_some_and(|v| v.fresh())
+                || snap.turret.as_ref().is_some_and(|t| t.fresh())
+        }
+        _ => false,
+    }
 }
 
 /// Far from any surface. Landed there is no altitude either.
@@ -155,30 +180,35 @@ pub fn start(hub: Arc<Hub>) {
 fn watch(hub: &Hub) {
     let mut steady = Steady::default();
     let mut wait = EVERY;
+    let mut last = None;
     loop {
         std::thread::sleep(wait);
         wait = EVERY;
         let target = hub.scan.lock().target;
-        let screen = target
+        let target = target
             .filter(|(_, at)| at.elapsed() < TARGET)
-            .map(|(s, _)| s)
-            .filter(|_| !on_foot(hub));
-        let value = screen.and_then(|s| {
-            let digit = reader::DIGIT_PX_AT_1600 * f64::from(s.height) / 1600.0;
-            reader::read(&platform::capture(region(s))?, digit)
+            .map(|(t, _)| t)
+            .filter(|_| scanning(hub));
+        let value = target.and_then(|t| {
+            let digit = reader::DIGIT_PX_AT_1600 * f64::from(t.picture.height) / 1600.0;
+            reader::read(&platform::capture(t.area()?)?, digit)
         });
         if steady.read(value, Instant::now()) {
             wait = AGAIN;
         }
         let shown = steady.shown.map(|(v, _)| v);
-        let changed = hub.scan.lock().now.as_ref().map(|r| r.value) != shown;
-        if !changed {
+        if last == shown {
             continue;
         }
-        let now = shown.map(|value| Reading {
-            value,
-            found: signatures::plausible(signatures::decode(value), in_space(&View::new(hub))),
-        });
+        last = shown;
+        // A number that no deposit has is something else on the HUD, or misread: no result.
+        let now = shown
+            .map(|value| (value, signatures::decode(value)))
+            .filter(|(_, found)| !found.is_empty())
+            .map(|(value, found)| Reading {
+                value,
+                found: signatures::plausible(found, in_space(&View::new(hub))),
+            });
         log::debug!("scan: {now:?}");
         {
             let mut s = hub.scan.lock();
@@ -228,7 +258,7 @@ mod tests {
             found: signatures::decode(value),
         };
         let mut recent = VecDeque::new();
-        for v in [3_170, 7_200, 3_170, 15_697] {
+        for v in [3_170, 7_200, 3_170] {
             remember(&mut recent, &reading(v));
         }
         let values: Vec<_> = recent.iter().map(|r| r.value).collect();
@@ -241,14 +271,54 @@ mod tests {
     }
 
     #[test]
-    fn the_region_is_on_its_screen() {
-        let s = Screen {
-            x: -3440,
-            y: 100,
-            width: 3440,
-            height: 1440,
+    fn only_inside_the_game() {
+        let at = |x, y, width, height| Screen {
+            x,
+            y,
+            width,
+            height,
         };
-        let r = region(s);
-        assert_eq!((r.x, r.y, r.width, r.height), (-2133, 503, 826, 245));
+        let area = |zone| {
+            let picture = at(-3440, 100, 1600, 900);
+            Target { picture, zone }.area()
+        };
+        assert_eq!(area(at(-3000, 200, 300, 90)), Some(at(-3000, 200, 300, 90)));
+        assert_eq!(area(at(-3500, 50, 300, 90)), Some(at(-3440, 100, 240, 40)));
+        assert_eq!(area(at(0, 200, 300, 90)), None);
+    }
+
+    /// Only the scanning mode, unless the game does not say.
+    #[test]
+    fn only_while_scanning() {
+        use crate::pb::{self, ActorOperatorMode as M};
+        let hub = Hub::new(scmon_model::Settings::default());
+        assert!(scanning(&hub));
+        hub.update_link(|l| l.connected = true);
+        assert!(!scanning(&hub));
+        for (mode, reads) in [
+            (Some(M::Scanning), true),
+            (Some(M::Flight), false),
+            (Some(M::Inactive), false),
+            (None, false),
+        ] {
+            let state = pb::ActorState {
+                operator_mode: mode.map(|m| m as i32),
+                ..Default::default()
+            };
+            hub.push_frame(pb::TelemetryStreamResponse {
+                actor: Some(pb::ActorFrame {
+                    state: Some(state),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            assert_eq!(scanning(&hub), reads, "{mode:?}");
+        }
+        // No mode, but in a ship.
+        hub.push_frame(pb::TelemetryStreamResponse {
+            vehicle: Some(pb::VehicleFrame::default()),
+            ..Default::default()
+        });
+        assert!(scanning(&hub));
     }
 }

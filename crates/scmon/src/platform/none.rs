@@ -85,11 +85,11 @@ pub fn stick_axis(_id: u32, _axis: crate::sticks::Axis) -> Option<f32> {
 }
 
 /// The overlay is only on Windows so far.
-pub fn front_window() -> Option<(u32, super::Screen, super::Screen)> {
+pub fn front_window() -> Option<(u32, super::Screen)> {
     None
 }
 
-pub fn process_screen(_pid: u32) -> Option<super::Screen> {
+pub fn process_picture(_pid: u32) -> Option<super::Screen> {
     None
 }
 
@@ -101,6 +101,8 @@ pub fn window_screen(_window: Window) -> Option<super::Screen> {
 pub fn capture(_area: super::Screen) -> Option<crate::scan::Picture> {
     None
 }
+
+pub fn plain_overlays() {}
 
 pub struct HotkeyThread;
 
