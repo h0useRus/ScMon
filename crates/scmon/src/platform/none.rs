@@ -37,6 +37,10 @@ pub fn set_autostart(_enabled: bool, _arg: &str) -> Result<(), String> {
 
 pub fn open(_target: &str) {}
 
+pub fn lan_addresses() -> Vec<std::net::Ipv4Addr> {
+    Vec::new()
+}
+
 pub fn system_language() -> &'static str {
     match std::env::var("LANG") {
         Ok(l) if l.starts_with("ru") => "ru",
@@ -68,5 +72,14 @@ pub fn run_installer(_setup: &std::path::Path) -> Result<(), String> {
 pub fn wait_for_process(_pid: u32, _timeout: std::time::Duration) {}
 
 pub fn peer_exe(_client: std::net::SocketAddr, _server_port: u16) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Sticks are read only on Windows so far.
+pub fn sticks() -> Vec<crate::sticks::Stick> {
+    Vec::new()
+}
+
+pub fn stick_axis(_id: u32, _axis: crate::sticks::Axis) -> Option<f32> {
     None
 }

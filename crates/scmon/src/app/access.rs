@@ -157,7 +157,7 @@ impl ScMonApp {
     }
 
     pub(super) fn access_page(&mut self, ui: &mut egui::Ui) {
-        self.heading(ui, "access-title");
+        self.section(ui, icon::SHIELD_CHECK, "access-title");
         ui.horizontal(|ui| {
             ui.label(self.tr("access-local"));
             let local = self.hub.settings().access.local;
@@ -200,7 +200,7 @@ impl ScMonApp {
         );
         ui.add_space(12.0);
 
-        self.heading(ui, "access-tokens");
+        self.section(ui, icon::KEY, "access-tokens");
         let ready = self.hub.access.ready(&self.hub);
         if !ready {
             ui.label(RichText::new(self.tr("access-no-passphrase")).color(WARN));

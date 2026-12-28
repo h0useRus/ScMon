@@ -3,7 +3,7 @@
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
-//!            [--from SECONDS]
+//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--g-max G]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -14,7 +14,11 @@
 //! then a ride in a ground vehicle to the warehouse and a walk; `--from N` starts it N seconds in.
 //! `--scenario onfoot` stays on foot in Area 18 with the vitals rising and falling (health,
 //! hydration, nutrition, body temperature, oxygen, radiation and intoxication each through low and critical), for the biometrics
-//! display.
+//! display. `--loading N` is the loading screen for the first N seconds: no player yet, no vehicle.
+//! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
+//! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
+//! `--hull 0.2` is a damaged ship; `--hull cycle` loses its hull in 60 s and is whole again, in a loop;
+//! `--shields` the same. `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -95,6 +99,29 @@ const QT_ALIGN_END: f32 = 7.0;
 const QT_TRAVEL_END: f32 = 27.0;
 const QT_COOLDOWN_END: f32 = 32.0;
 
+#[derive(Clone, Copy)]
+enum Level {
+    Fixed(f32),
+    Cycle,
+}
+
+impl Level {
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "cycle" => Some(Self::Cycle),
+            n => n.parse().ok().map(Self::Fixed),
+        }
+    }
+
+    /// The level `t` seconds in.
+    fn at(level: Option<Self>, t: f32) -> Option<f32> {
+        level.map(|l| match l {
+            Self::Fixed(r) => r,
+            Self::Cycle => 1.0 - (t / 60.0).fract(),
+        })
+    }
+}
+
 struct Mock {
     rate: f32,
     walk: Option<u64>,
@@ -104,6 +131,16 @@ struct Mock {
     scenario: Option<Scenario>,
     /// `--from`: seconds into the scenario at the start.
     from: f32,
+    /// `--space`: open space, where the game sends no rotation.
+    space: bool,
+    /// `--g-max`: the ship's G limit.
+    g_max: f32,
+    /// `--hull`: the hull instead of a nearly whole one.
+    hull: Option<Level>,
+    /// `--shields`, likewise.
+    shields: Option<Level>,
+    /// `--loading`: seconds of the loading screen at the start.
+    loading: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
     vehicle: pb::VehicleType,
     /// `--maker CODES`: the ship is one of these manufacturers (`DRAK`, or `DRAK,ORIG` in turn,
@@ -185,6 +222,8 @@ const ACTIONS: &[(&str, &str, bool)] = &[
     ("v_invoke_ping", "spaceship_radar", true),
     ("v_eject", "seat_general", false),
     ("v_emergency_exit", "seat_general", false),
+    ("v_self_destruct", "spaceship_general", false),
+    ("v_atc_loading_area_request", "spaceship_movement", false),
     ("toggle_flashlight", "player", false),
     ("mobiglas", "player", false),
     ("toggleEquipHelmet", "player", false),
@@ -409,7 +448,7 @@ impl Mock {
                 body_temperature: gauge(wave(30.0, 36.4, 37.4), 42.0),
                 heart_rate: wave(7.0, 68.0, 96.0),
                 gravity: if seated && flying { 0.0 } else { 1.0 },
-                pressure: 1013.0,
+                pressure: 1.0,
                 intoxication_level: 0,
             }),
             state: Some(pb::ActorState {
@@ -608,11 +647,16 @@ impl Mock {
                         }),
                         instruments: Some(pb::VehicleFlightInstruments {
                             speed,
-                            hydrogen_fuel: wave(300.0, 0.4, 0.9),
-                            quantum_fuel: Some(0.73),
+                            // Like 5.0: no fuel levels while the engines are off.
+                            hydrogen_fuel: if s.power && s.engines {
+                                wave(300.0, 0.4, 0.9)
+                            } else {
+                                0.0
+                            },
+                            quantum_fuel: (s.power && s.engines).then_some(0.73),
                             g_meter: Some(pb::Gauge {
                                 current: wave(4.0, 0.8, 2.4),
-                                max: 9.0,
+                                max: self.g_max,
                             }),
                             boost: Some(pb::VehicleThrusterBoost {
                                 engaged: false,
@@ -657,7 +701,11 @@ impl Mock {
                         shield_emitters: s.power && s.shields,
                     }),
                     shields: Some(pb::VehicleShields {
-                        level: if s.shields { wave(30.0, 0.7, 1.0) } else { 0.0 },
+                        level: if s.shields {
+                            Level::at(self.shields, t).unwrap_or_else(|| wave(30.0, 0.7, 1.0))
+                        } else {
+                            0.0
+                        },
                         faces: vec![
                             shield_face(11.0),
                             shield_face(13.0),
@@ -665,7 +713,7 @@ impl Mock {
                             shield_face(19.0),
                         ],
                     }),
-                    health: Some(wave(400.0, 0.8, 1.0)),
+                    health: Some(Level::at(self.hull, t).unwrap_or_else(|| wave(400.0, 0.8, 1.0))),
                     master_mode: Some(pb::VehicleMasterModeState {
                         mode: if s.nav {
                             pb::VehicleMasterMode::Navigation
@@ -752,6 +800,28 @@ impl Mock {
             Some(Scenario::Area18) => fly_area18(&mut frame, (t + self.from) % AREA18_LOOP_S),
             Some(Scenario::OnFoot) => walk_area18(&mut frame, t + self.from),
             None => {}
+        }
+        if self.space
+            && let Some(i) = frame
+                .vehicle
+                .as_mut()
+                .and_then(|v| v.state.as_mut()?.flight.as_mut()?.instruments.as_mut())
+        {
+            i.altitude = None;
+            i.radar_altitude = f32::MAX;
+            i.vertical_speed_indicator = 0.0;
+            i.heading = 165.0;
+        }
+        if t < self.loading {
+            if let Some(g) = frame.game.as_mut() {
+                g.state = pb::GameState::Loading as i32;
+            }
+            frame.actor = Some(pb::ActorFrame {
+                state: Some(pb::ActorState::default()),
+                ..Default::default()
+            });
+            frame.vehicle = None;
+            frame.weapons = None;
         }
         frame
     }
@@ -1432,6 +1502,15 @@ async fn main() {
         from: arg(&args, "--from")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),
+        space: args.iter().any(|a| a == "--space"),
+        g_max: arg(&args, "--g-max")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(9.0),
+        hull: arg(&args, "--hull").and_then(|v| Level::parse(&v)),
+        shields: arg(&args, "--shields").and_then(|v| Level::parse(&v)),
+        loading: arg(&args, "--loading")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0.0),
         vehicle: match arg(&args, "--vehicle").as_deref() {
             Some("ground") => pb::VehicleType::Ground,
             Some("gravlev") => pb::VehicleType::Gravlev,
@@ -1443,7 +1522,7 @@ async fn main() {
             .unwrap_or_default(),
         started: Instant::now(),
         ship: Arc::new(Mutex::new(ShipState {
-            gear_down: quantum_loop.is_none(),
+            gear_down: quantum_loop.is_none() && !args.iter().any(|a| a == "--space"),
             ..ShipState::default()
         })),
         passphrase: arg(&args, "--passphrase"),

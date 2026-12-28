@@ -2,15 +2,18 @@
 //! that follows the multiplexed SSE stream and keeps the latest value of every resource, and
 //! the OAuth request for an access token ([`authorize`]).
 
+mod discover;
+mod identity;
 mod oauth;
+mod quiet;
 
-pub use oauth::{authorize, companion_token, is_local, token_expiry};
+pub use discover::{Found, discover};
+pub use oauth::{Granted, authorize, companion_token, is_local, random_id, token_expiry};
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use scmon_model::{ApiError, CommandResult, Envelope, GameAction, GameEvent, ResourceUpdate};
@@ -28,6 +31,9 @@ pub enum Error {
     Api { status: u16, error: ApiError },
     /// The answer did not parse.
     Invalid(String),
+    /// Another computer answers at ScMon's address, or ScMon no longer knows the token, which
+    /// was not sent.
+    Unproven,
 }
 
 impl std::fmt::Display for Error {
@@ -38,6 +44,7 @@ impl std::fmt::Display for Error {
                 write!(f, "{status} {}: {}", error.error, error.message)
             }
             Error::Invalid(e) => write!(f, "invalid answer: {e}"),
+            Error::Unproven => write!(f, "not the ScMon that gave access"),
         }
     }
 }
@@ -47,11 +54,15 @@ impl std::fmt::Display for Error {
 pub struct Client {
     base: String,
     token: Option<String>,
+    identity_key: Option<String>,
     agent: ureq::Agent,
 }
 
 impl Client {
-    pub fn new(base: &str, token: Option<&str>) -> Self {
+    /// With `identity_key` (given with the token) the ScMon at `base` must prove itself before
+    /// each request; without, the token is simply sent.
+    pub fn new(base: &str, token: Option<&str>, identity_key: Option<&str>) -> Self {
+        let given = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(str::to_string);
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(4)))
             .http_status_as_error(false)
@@ -59,7 +70,8 @@ impl Client {
             .into();
         Self {
             base: base.trim_end_matches('/').to_string(),
-            token: token.filter(|t| !t.is_empty()).map(str::to_string),
+            token: given(token),
+            identity_key: given(identity_key),
             agent,
         }
     }
@@ -68,12 +80,20 @@ impl Client {
         &self.base
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}/api/v1/{}", self.base, path.trim_start_matches('/'))
-    }
-
-    fn auth(&self) -> Option<String> {
-        self.token.as_ref().map(|t| format!("Bearer {t}"))
+    /// The address for `path`, and the header with the token once ScMon has proved itself. On
+    /// this computer nobody else has its address.
+    fn request(&self, path: &str) -> Result<(String, Option<String>), Error> {
+        let mut base = self.base.clone();
+        if let (Some(token), Some(key)) = (&self.token, &self.identity_key)
+            && !is_local(&base)
+        {
+            base = identity::prove(&self.agent, &base, token, key)?;
+        }
+        let auth = self.token.as_ref().map(|t| format!("Bearer {t}"));
+        Ok((
+            format!("{base}/api/v1/{}", path.trim_start_matches('/')),
+            auth,
+        ))
     }
 
     fn finish<T: DeserializeOwned>(
@@ -96,8 +116,9 @@ impl Client {
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
-        let mut req = self.agent.get(self.url(path));
-        if let Some(a) = self.auth() {
+        let (url, auth) = self.request(path)?;
+        let mut req = self.agent.get(url);
+        if let Some(a) = auth {
             req = req.header("Authorization", a);
         }
         Self::finish(req.call())
@@ -108,13 +129,13 @@ impl Client {
     }
 
     fn send(&self, method: &str, path: &str, body: &Value) -> Result<Value, Error> {
-        let url = self.url(path);
+        let (url, auth) = self.request(path)?;
         let req = match method {
             "PATCH" => self.agent.patch(url),
             "PUT" => self.agent.put(url),
             _ => self.agent.post(url),
         };
-        let req = match self.auth() {
+        let req = match auth {
             Some(a) => req.header("Authorization", a),
             None => req,
         };
@@ -151,13 +172,56 @@ pub enum Msg {
     /// ScMon refused the stream: 401 (a token is wanted, or this one is no good) or 403 (the
     /// token lacks a scope).
     Denied(u16),
+    /// Not the ScMon that gave the token ([`Error::Unproven`]).
+    Unproven,
     Update(ResourceUpdate),
     Event(GameEvent),
 }
 
+/// What the stream thread sent and the app has not taken in yet. Bounded: an app in the
+/// background (Android) may not look for hours.
+#[derive(Default)]
+struct Inbox(Mutex<VecDeque<Msg>>);
+
+impl Inbox {
+    fn push(&self, msg: Msg) {
+        let mut q = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &msg {
+            // Only the latest value of a resource counts.
+            Msg::Update(u) => {
+                let old = q
+                    .iter_mut()
+                    .find(|m| matches!(m, Msg::Update(o) if o.resource == u.resource));
+                if let Some(old) = old {
+                    *old = msg;
+                    return;
+                }
+            }
+            Msg::Event(_) => {
+                let is_event = |m: &Msg| matches!(m, Msg::Event(_));
+                if q.iter().filter(|m| is_event(m)).count() >= EVENTS
+                    && let Some(oldest) = q.iter().position(is_event)
+                {
+                    q.remove(oldest);
+                }
+            }
+            // The values before it are void.
+            Msg::Disconnected(_) | Msg::Denied(_) | Msg::Unproven => {
+                q.retain(|m| matches!(m, Msg::Event(_)))
+            }
+            Msg::Connected => {}
+        }
+        q.push_back(msg);
+    }
+
+    fn take(&self) -> VecDeque<Msg> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
 /// The latest value of every subscribed resource, fed by [`Live::drain`].
 pub struct Live {
-    rx: Receiver<Msg>,
+    inbox: Arc<Inbox>,
     stop: Arc<AtomicBool>,
     pub values: HashMap<String, Value>,
     pub events: VecDeque<GameEvent>,
@@ -166,10 +230,16 @@ pub struct Live {
     pub last_update: Option<Instant>,
     /// ScMon refused the stream (401 or 403) on the last try.
     pub denied: Option<u16>,
+    /// The last try found another computer than the ScMon that gave the token.
+    pub unproven: bool,
 }
 
 /// Events kept for the journal.
 const EVENTS: usize = 100;
+
+/// ScMon sends a keep-alive after 15 s without news. Nothing for longer: the computer is gone
+/// without a goodbye (asleep, no power, Wi-Fi lost), and what is shown is no longer live.
+const QUIET: Duration = Duration::from_secs(20);
 
 impl Live {
     /// Starts the stream thread; `wake` is called after each message (request a repaint).
@@ -179,20 +249,19 @@ impl Live {
         rate_hz: f32,
         wake: impl Fn() + Send + 'static,
     ) -> Self {
-        let (tx, rx) = mpsc::channel();
+        let inbox = Arc::new(Inbox::default());
         let stop = Arc::new(AtomicBool::new(false));
-        let url = format!(
-            "{}/api/v1/stream?resources={}&rate_hz={rate_hz}&changes_only=true&events=true",
-            client.base,
+        let path = format!(
+            "stream?resources={}&rate_hz={rate_hz}&changes_only=true&events=true",
             resources.join(",")
         );
-        let auth = client.auth();
-        let stop2 = stop.clone();
+        let client = client.clone();
+        let (inbox2, stop2) = (inbox.clone(), stop.clone());
         let _ = std::thread::Builder::new()
             .name("scmon-stream".into())
-            .spawn(move || follow(url, auth, tx, stop2, wake));
+            .spawn(move || follow(path, client, &inbox2, &stop2, wake));
         Self {
-            rx,
+            inbox,
             stop,
             values: HashMap::new(),
             events: VecDeque::new(),
@@ -200,12 +269,16 @@ impl Live {
             last_error: None,
             last_update: None,
             denied: None,
+            unproven: false,
         }
     }
 
     /// Takes in everything the thread sent since the last call.
     pub fn drain(&mut self) {
-        while let Ok(msg) = self.rx.try_recv() {
+        for msg in self.inbox.take() {
+            if !matches!(msg, Msg::Update(_) | Msg::Event(_)) {
+                self.unproven = matches!(msg, Msg::Unproven);
+            }
             match msg {
                 Msg::Connected => {
                     self.connected = true;
@@ -218,8 +291,15 @@ impl Live {
                     self.last_error = Some(format!("HTTP {status}"));
                     self.values.clear();
                 }
+                Msg::Unproven => {
+                    self.connected = false;
+                    self.denied = None;
+                    self.last_error = Some(Error::Unproven.to_string());
+                    self.values.clear();
+                }
                 Msg::Disconnected(e) => {
                     self.connected = false;
+                    self.denied = None;
                     self.last_error = Some(e);
                     self.values.clear();
                 }
@@ -272,45 +352,47 @@ impl Drop for Live {
 }
 
 /// Reads the SSE stream, reconnecting with a growing pause.
-fn follow(
-    url: String,
-    auth: Option<String>,
-    tx: Sender<Msg>,
-    stop: Arc<AtomicBool>,
-    wake: impl Fn(),
-) {
-    // No overall timeout: the stream is meant to last.
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+fn follow(path: String, client: Client, inbox: &Inbox, stop: &AtomicBool, wake: impl Fn()) {
+    // No overall timeout: the stream is meant to last. A silent one is dead, though.
+    let config = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(3)))
-        .build()
-        .into();
+        .build();
+    let agent = quiet::agent(config, QUIET);
     let mut pause = Duration::from_millis(500);
     while !stop.load(Ordering::Relaxed) {
+        // Checked on every connection: the network may be another one now.
+        let (url, auth) = match client.request(&path) {
+            Ok(r) => r,
+            Err(e) => {
+                inbox.push(match e {
+                    Error::Unproven => Msg::Unproven,
+                    e => Msg::Disconnected(e.to_string()),
+                });
+                wake();
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_secs(5));
+                continue;
+            }
+        };
         let mut req = agent.get(&url).header("Accept", "text/event-stream");
-        if let Some(a) = &auth {
+        if let Some(a) = auth {
             req = req.header("Authorization", a);
         }
         match req.call() {
             Ok(resp) => {
                 pause = Duration::from_millis(500);
-                let _ = tx.send(Msg::Connected);
+                inbox.push(Msg::Connected);
                 wake();
-                let reason = read_events(resp.into_body().into_reader(), &tx, &stop, &wake);
-                if tx.send(Msg::Disconnected(reason)).is_err() {
-                    return;
-                }
+                let reason = read_events(resp.into_body().into_reader(), inbox, stop, &wake);
+                inbox.push(Msg::Disconnected(reason));
                 wake();
             }
             Err(ureq::Error::StatusCode(status @ (401 | 403))) => {
-                if tx.send(Msg::Denied(status)).is_err() {
-                    return;
-                }
+                inbox.push(Msg::Denied(status));
                 wake();
             }
             Err(e) => {
-                if tx.send(Msg::Disconnected(e.to_string())).is_err() {
-                    return;
-                }
+                inbox.push(Msg::Disconnected(e.to_string()));
                 wake();
             }
         }
@@ -321,7 +403,7 @@ fn follow(
 
 fn read_events(
     reader: impl std::io::Read,
-    tx: &Sender<Msg>,
+    inbox: &Inbox,
     stop: &AtomicBool,
     wake: &impl Fn(),
 ) -> String {
@@ -336,10 +418,8 @@ fn read_events(
             Err(e) => return e.to_string(),
         };
         if line.is_empty() {
-            if let Some(msg) = parse(&event, &data)
-                && tx.send(msg).is_err()
-            {
-                return "closed".into();
+            if let Some(msg) = parse(&event, &data) {
+                inbox.push(msg);
             }
             wake();
             event.clear();
@@ -370,11 +450,11 @@ mod tests {
 
     #[test]
     fn parses_sse_messages() {
-        let tx_rx = mpsc::channel();
+        let inbox = Inbox::default();
         let text = "event: update\ndata: {\"resource\":\"wallet\",\"value\":{\"data\":{\"balance_auec\":5},\"meta\":{\"available\":true,\"stale\":false,\"age_ms\":1,\"updated_at_ms\":1,\"writable\":false}}}\n\n: keep-alive\n\n";
         let stop = AtomicBool::new(false);
-        read_events(text.as_bytes(), &tx_rx.0, &stop, &|| {});
-        match tx_rx.1.try_recv().unwrap() {
+        read_events(text.as_bytes(), &inbox, &stop, &|| {});
+        match inbox.take().pop_front().unwrap() {
             Msg::Update(u) => {
                 assert_eq!(u.resource, "wallet");
                 let env: Envelope<scmon_model::Wallet> = serde_json::from_value(u.value).unwrap();
@@ -382,5 +462,84 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Refused, then gone: no longer a matter of access.
+    #[test]
+    fn an_offline_scmon_does_not_refuse() {
+        let mut live = Live {
+            inbox: Arc::default(),
+            stop: Arc::default(),
+            values: HashMap::new(),
+            events: VecDeque::new(),
+            connected: false,
+            last_error: None,
+            last_update: None,
+            denied: None,
+            unproven: false,
+        };
+        live.inbox.push(Msg::Unproven);
+        live.drain();
+        assert!(live.unproven);
+        live.inbox.push(Msg::Denied(401));
+        live.drain();
+        assert_eq!((live.denied, live.unproven), (Some(401), false));
+        live.inbox.push(Msg::Connected);
+        live.inbox.push(Msg::Disconnected("lost".into()));
+        live.drain();
+        assert_eq!((live.denied, live.connected), (None, false));
+    }
+
+    fn update(resource: &str, n: i64) -> Msg {
+        let data = serde_json::json!({ "resource": resource, "value": n }).to_string();
+        parse("update", &data).unwrap()
+    }
+
+    #[test]
+    fn unread_messages_do_not_pile_up() {
+        let inbox = Inbox::default();
+        inbox.push(Msg::Connected);
+        for n in 0..1000 {
+            inbox.push(update("flight", n));
+            inbox.push(update("wallet", n));
+        }
+        let got = inbox.take();
+        assert_eq!(got.len(), 3);
+        assert!(matches!(&got[1], Msg::Update(u) if u.value == 999));
+
+        // Values from before a lost link are not taken for live ones.
+        for n in 0..100 {
+            inbox.push(Msg::Connected);
+            inbox.push(update("flight", n));
+            inbox.push(Msg::Disconnected("lost".into()));
+        }
+        let got = inbox.take();
+        assert_eq!(got.len(), 1);
+        assert!(matches!(&got[0], Msg::Disconnected(_)));
+    }
+
+    /// A computer that goes silent without closing the connection.
+    #[test]
+    fn a_silent_stream_ends() {
+        use std::io::Write;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let held = std::thread::spawn(move || {
+            let (mut s, _) = server.accept().unwrap();
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+            s.write_all(format!("{head}: hello\n\n").as_bytes())
+                .unwrap();
+            let _ = wait.recv();
+        });
+        let config = ureq::Agent::config_builder().build();
+        let agent = quiet::agent(config, Duration::from_millis(200));
+        let resp = agent.get(&url).call().unwrap();
+        let started = Instant::now();
+        let (inbox, stop) = (Inbox::default(), AtomicBool::new(false));
+        read_events(resp.into_body().into_reader(), &inbox, &stop, &|| {});
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(done);
+        held.join().unwrap();
     }
 }

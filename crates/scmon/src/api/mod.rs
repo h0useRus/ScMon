@@ -14,10 +14,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use axum::serve::IncomingStream;
 use tower_http::cors::CorsLayer;
 use utoipa::OpenApi;
 
@@ -101,6 +103,36 @@ fn router(ctx: Ctx) -> Router {
         .layer(middleware::from_fn_with_state(ctx.clone(), guard))
         .layer(CorsLayer::permissive())
         .with_state(ctx)
+}
+
+/// Both ends of a connection.
+#[derive(Clone, Copy)]
+struct Ends {
+    peer: SocketAddr,
+    local: Option<SocketAddr>,
+}
+
+impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Ends {
+    fn connect_info(s: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
+        Self {
+            peer: *s.remote_addr(),
+            local: s.io().local_addr().ok(),
+        }
+    }
+}
+
+/// The address the program reached ScMon at.
+#[derive(Clone, Copy)]
+struct LocalAddr(SocketAddr);
+
+/// Hands the handlers the ends of the connection: `ConnectInfo<SocketAddr>` (the program's) and
+/// [`LocalAddr`].
+async fn ends(ConnectInfo(e): ConnectInfo<Ends>, mut req: Request, next: Next) -> Response {
+    req.extensions_mut().insert(ConnectInfo(e.peer));
+    if let Some(local) = e.local {
+        req.extensions_mut().insert(LocalAddr(local));
+    }
+    next.run(req).await
 }
 
 /// Who is asking, and what it may do: an access token's scopes, the fixed LAN token (every
@@ -265,7 +297,7 @@ pub async fn run(ctx: Ctx) {
     loop {
         let api = settings.borrow_and_update().api.clone();
         let ip = if api.allow_lan {
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+            IpAddr::V4(crate::discovery::lan_bind())
         } else {
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         };
@@ -290,7 +322,9 @@ pub async fn run(ctx: Ctx) {
                 };
                 let served = axum::serve(
                     listener,
-                    router(ctx.clone()).into_make_service_with_connect_info::<SocketAddr>(),
+                    router(ctx.clone())
+                        .layer(middleware::from_fn(ends))
+                        .into_make_service_with_connect_info::<Ends>(),
                 )
                 .with_graceful_shutdown(stop)
                 .await;

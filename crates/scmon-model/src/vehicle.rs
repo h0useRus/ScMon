@@ -39,6 +39,23 @@ pub struct Flight {
     pub g_load: Option<f32>,
     pub g_load_max: Option<f32>,
     pub atmospheric_density: f32,
+    /// The pilot's stick, read by ScMon (not from the game): only with the `game.joystick`
+    /// setting, and only where the game sends no rotation (in space).
+    #[serde(default)]
+    pub controls: Option<Controls>,
+}
+
+/// How far the pilot's stick is pushed, -1..1 each. The game sends no pitch, roll or turn rate:
+/// this is what the pilot asks for, not what the ship does.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Controls {
+    /// Positive: nose up.
+    pub pitch: f32,
+    /// Positive: to the right.
+    pub roll: f32,
+    /// Positive: nose to the right.
+    pub yaw: f32,
 }
 
 /// One IFCS assist: whether the ship has it and whether it is on.

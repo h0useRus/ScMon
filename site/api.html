@@ -16,7 +16,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
-  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html" aria-current="page">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a></nav>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html" aria-current="page">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a><a href="android.html">Android</a></nav>
   <div class="actions">
     <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
     <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
@@ -47,7 +47,7 @@
   <tr><td><code>/session/performance</code></td><td>FPS, frame times, VRAM (5.x debug info)</td><td></td></tr>
   <tr><td><code>/session/network</code></td><td>Ping, packet loss, bandwidth, server FPS</td><td></td></tr>
   <tr><td><code>/player</code></td><td>Name, locomotion, crew role, seat, operator mode, CrimeStat</td><td></td></tr>
-  <tr><td><code>/player/vitals</code></td><td>Health, oxygen, hunger, thirst, body temperature, heart rate, gravity, pressure</td><td></td></tr>
+  <tr><td><code>/player/vitals</code></td><td>Health, oxygen, hunger, thirst, body temperature, heart rate, gravity (g), pressure (atmospheres)</td><td></td></tr>
   <tr><td><code>/player/environment</code></td><td>Outside temperature, radiation, breathable</td><td></td></tr>
   <tr><td><code>/player/location</code></td><td>Location hierarchy, jurisdiction, armistice (5.x)</td><td></td></tr>
   <tr><td><code>/player/flashlight/toggle</code></td><td>Flashlight</td><td><code>POST</code></td></tr>
@@ -55,7 +55,7 @@
   <tr><td><code>/contracts/tracked</code></td><td>Tracked contract and objective (5.x)</td><td></td></tr>
   <tr><td><code>/vehicle</code></td><td>Name, class, manufacturer, kind, hull, landed</td><td></td></tr>
   <tr><td><code>/ship</code></td><td>Same, while the vehicle is a spaceship</td><td></td></tr>
-  <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G</td><td></td></tr>
+  <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G. <code>controls</code>: how far your stick is pushed (pitch, roll, yaw, -1..1), read by ScMon on Windows, not from the game; only with <b>Joystick data</b> on in ScMon's Game settings, and only in space, where the game sends no rotation</td><td></td></tr>
   <tr><td><code>/vehicle/flight/assists</code></td><td>IFCS assists <code>{enabled, active}</code></td><td><code>PATCH {coupled, g_safe, esp, proximity_assist}</code></td></tr>
   <tr><td><code>/vehicle/flight/boost</code></td><td>Boost engaged, output, reserves</td><td></td></tr>
   <tr><td><code>/vehicle/fuel</code></td><td>Hydrogen and quantum fuel</td><td></td></tr>
@@ -169,8 +169,12 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
        (with Accept: application/json: {"request": "…", "poll": "/oauth/authorize/…"};
         poll it for {"status": "pending|approved|denied|expired", "redirect": …})
 POST /oauth/token   grant_type=authorization_code&amp;code=…&amp;redirect_uri=…&amp;client_id=my-tool&amp;code_verifier=…
-     → {"access_token": "…", "token_type": "Bearer", "expires_in": 7776000, "scope": "…"}
+     → {"access_token": "…", "token_type": "Bearer", "expires_in": 7776000, "scope": "…", "identity_key": "…"}
 POST /oauth/revoke  token=…</code></pre>
+<p>Over the network, check that ScMon is the one that gave the token before you send it: on another network its address may be another computer's. Ask with the token's id (<code>jti</code>) and 16 to 64 random characters of your own:</p>
+<pre><code>GET  /oauth/identity?token_id=…&amp;nonce=…
+     → {"address": "192.168.1.20:8740", "proof": "…"}</code></pre>
+<p><code>proof</code> is <code>HMAC-SHA256(identity_key, "scmon identity\n" + nonce + "\n" + address)</code>, base64url without padding (the key is the text as received). Go on only when it matches and <code>address</code> is the one you connected to. 404: ScMon does not know the token; 503: it does not know the game's passphrase yet, try later. Behind a port forward the address is ScMon's own, not the one you used; with HTTPS the certificate vouches for it instead. Tokens made by hand and the fixed token have no identity key and are sent unchecked: keep them to a network you trust.</p>
 <p>ScCoPilot from ScMon's own folder is the one exception: it takes its token without asking (grant <code>urn:scmon:params:oauth:grant-type:companion</code>, which ScMon gives only to the program at the other end of the connection when that is ScCoPilot from its folder), and renews it before it expires. Revoking that token, or the switch on the Access page, stops this; ScCoPilot then asks like any program.</p>
 <p>A token can also be made by hand on the Access page and pasted into a tool. The fixed token of the <b>Local API</b> page still works and has every right.</p>
 
@@ -179,12 +183,13 @@ POST /oauth/revoke  token=…</code></pre>
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
     <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
-    <a href="https://robertsspaceindustries.com" class="community"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
+    <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" class="community" title="Star Citizen, with the author's referral link" rel="noopener"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
+    <p>New to Star Citizen? <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" rel="noopener">Enlist with the author's referral link</a>.</p>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>
     <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
-    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li></ul></div>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li><li><a href="android.html">ScCoPilot for Android</a></li></ul></div>
   <div><h3>Project</h3><ul>
     <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
     <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>

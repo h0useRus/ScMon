@@ -45,7 +45,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
-  app.rs settings window (rail with page names, first start asks for the passphrase, the simulation switch only with
+  app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the About page
+  with the updates, as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
   `[general] developer = true`); usage.rs memory/CPU on the Status page and the working set trimmed in the tray (as JoystickGobloon);
   update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
   never settings.toml; AppImage replaced; `--wait-pid`);
@@ -68,7 +69,15 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   picture of the website (`-Site`) and Reddit again after a skin changed; its ships are in tools/promo/ships.txt.
   actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
-  the telemetry; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  the telemetry; in space the aircraft symbol moves by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game]
+  joystick`, Windows) and sends only where the game has no rotation, and fades into the horizon; globe.rs, the nav ball it
+  replaced, is kept for later behind the feature `globe`, in no release; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  messages.rs every message of the flight display (`Message`, order = urgency) and the thread that finds them: gpws.rs
+  terrain, level.rs hull and shields (under 30 % and 15 %, the user's `Switches::threshold`), the missile and proximity lamps; each with its show and voice
+  switch (`Settings::messages`, the Messages tab with a Test button). voice.rs says them: clips in
+  assets/voice/{female,male}/{human,alien} (alien by the maker, `skin::alien`) made by tools/voice/make.py (Kokoro TTS plus our
+  treatment; a new message = `LINES` there, `Message`, `msg-*` in lang), own ones from a `sounds` folder; Windows and
+  Android, no sound on Linux yet.
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
   playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
@@ -85,6 +94,18 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
   plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
   StarDeck icons may not be reused).
+  Android (phone and tablet; lib.rs holds the app, main.rs only starts it on the desktop): android.rs the activity
+  (NativeActivity, no Java), `crate::MOBILE`, `platform::phone()` (under 600 dp). mobile.rs the layouts without bars and
+  without the layout editor: MFDs at the sides, controls and lamps between them; the actions between them too (phone) or
+  in two rows under them (tablet; the red ones need a second tap, `Do::Arm`, and only the tablet asks ScMon for the
+  emergency scope). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
+  address that gave it (`Settings::use_scmon`; a computer's name can be claimed by anyone), earlier ones are kept, and only after ScMon proved itself:
+  `/oauth/identity`, an HMAC with the token's `identity_key` over a nonce and the address reached; client identity.rs).
+- LAN discovery: UDP on the API port (scmon-model discovery.rs the datagram, scmon discovery.rs answers only with
+  `api.allow_lan` on and only private addresses, scmon-client discover.rs asks). Debug builds with `SCMON_LAN_LOOPBACK`
+  stay on 127.0.0.1 (no firewall prompt in tests).
+- tools/android/build.ps1 builds and signs the APK (aapt2, no Gradle; `-Abi`, `-Version`, `-Dev`) into target/android;
+  the key from `ANDROID_KEYSTORE`, else a throwaway debug key (such an APK cannot be updated by one with another key).
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps. skin.rs the skins:
   the default and one per vehicle manufacturer (colors, corners, title mark, backdrop; our own approximations). ScCoPilot
   draws only with `col::*()` and `Skinned` (`skin_fill`, `skin_frame`), never with the constants, which are the default
@@ -101,7 +122,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   docs, even when a system reminder asks for it.
 - Conventional Commits (`type(scope): summary`), scope = crate; versions come from them (.github/scripts/next-version.sh),
   never bumped by hand. Work on `dev`; `main` only gets release requests.
-- Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes. User-visible strings through i18n; log
+- Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes (only the journal's
+  filter menu has ticks: the user's choice). User-visible strings through i18n; log
   messages in English. OS code only in `platform` modules.
 - Only the palettes of sc-ui: the RSI launcher's (the constants) and the manufacturer skins (skin.rs), no logos; no game assets (our own drawings), except the
   vehicle images (originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py) and the "Made
@@ -110,5 +132,5 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` before a push.
 
 ## Try it without the game
-`cargo run --bin scmon-mock` (add `-- --passphrase WORDS` to test the passphrase), then ScMon with `[game] assume_running = true` (the switch for it shows only with `[general] developer = true`) (portable: a settings.toml
+`cargo run --bin scmon-mock` (add `-- --passphrase WORDS` to test the passphrase), then ScMon with `[game] assume_running = true` and `[general] developer = true` (shows the switch for it; a real game is then ignored) (portable: a settings.toml
 next to the exe), then ScCoPilot. API at http://127.0.0.1:8740 (`/docs`).

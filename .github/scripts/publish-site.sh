@@ -17,7 +17,7 @@ base=https://h0userus.github.io/scmon-site/
 {
   echo '<?xml version="1.0" encoding="UTF-8"?>'
   echo '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-  for page in index.html start.html api.html integrations.html copilot.html privacy.html; do
+  for page in index.html start.html api.html integrations.html copilot.html android.html privacy.html; do
     [ -f "site/$page" ] || continue
     date=$(git log -1 --format=%cs -- "site/$page" 2>/dev/null || true)
     loc=$base$page

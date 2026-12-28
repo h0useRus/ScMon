@@ -24,6 +24,7 @@ $lines = @(
     "**Installer:** [ScMon-$Version-setup.exe]($download/ScMon-$Version-setup.exe)",
     "**Portable:** [ScMon-$Version-portable.zip]($download/ScMon-$Version-portable.zip)",
     "**Linux:** [ScMon-$Version-x86_64.AppImage]($download/ScMon-$Version-x86_64.AppImage)",
+    "**Android (ScCoPilot):** [ScCoPilot.apk]($download/ScCoPilot.apk)",
     "",
     "[What's new]($page)"
 )

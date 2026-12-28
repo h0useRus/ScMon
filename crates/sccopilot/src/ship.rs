@@ -2,6 +2,8 @@
 //! right click on it turn its page: NAVIGATION, STATUS, WEAPONS), ANNUNCIATORS (caution/warning, advisory, countermeasures),
 //! LANDING/DOCKING and EMERGENCY.
 
+use std::time::Duration;
+
 use egui::{Align2, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
 use sc_ui::{Skinned as _, col};
 use scmon_model::*;
@@ -9,18 +11,24 @@ use serde_json::json;
 
 use crate::actions::Action;
 use crate::app::{CoPilot, MfdPage, cell_card};
+use crate::character::JournalType;
+use crate::messages::Shown;
 use crate::widgets::{self as w, Lamp};
 
 /// What a click asked for, handled after drawing.
 pub(crate) enum Do {
     Patch(&'static str, &'static str, serde_json::Value),
     Post(&'static str, String, serde_json::Value),
+    /// The first tap on a dangerous button: the second one sends it.
+    Arm(&'static str),
     /// An action ([crate::actions]): an MFD's page.
     Action(Action),
     /// Journal entries closed (seq, time).
     Dismiss(Vec<(u64, i64)>),
-    /// The journal's CLEAR: everything so far.
+    /// The journal's CLEAR: everything so far but what the filter hides.
     ClearJournal,
+    /// A type of journal entries shown or not (the journal's filter).
+    ShowJournal(JournalType, bool),
 }
 
 /// The ship's systems for the SHIP page, most important first: lit green while on, amber or red
@@ -57,15 +65,27 @@ fn ship_status(
     })
 }
 
+/// A spaceship nobody has started yet (just spawned, cold and dark): the game sends its power
+/// plant as on already, but none of what a start brings up.
+fn not_started(p: &Power, kind: VehicleKind) -> bool {
+    kind == VehicleKind::Spaceship && p.powerplants && !p.engines && !p.weapons && !p.sensors
+}
+
+/// The hydrogen fuel, if the game says: with the engines off it sends 0, whatever is in the tank.
+fn hydrogen(fuel: Option<&Fuel>, power: Option<&Power>) -> Option<f32> {
+    let f = fuel?.hydrogen_ratio;
+    (f > 0.0 || power.is_none_or(|p| p.engines)).then_some(f)
+}
+
 /// The caution / warning lamps (ANNUNCIATORS, WARNINGS): caption, second line, lamp and
 /// flashing.
 fn caution_lamps(
     warn: Option<&Warnings>,
-    fuel: Option<&Fuel>,
+    hydrogen: Option<f32>,
     boost: Option<&Boost>,
 ) -> [(&'static str, &'static str, (Lamp, bool)); 12] {
     let wl = |f: fn(&Warnings) -> WarningLevel| warn.map_or((Lamp::Off, false), |w| lamp_of(f(w)));
-    let low_fuel = fuel.is_some_and(|f| f.hydrogen_ratio < 0.15);
+    let low_fuel = hydrogen.is_some_and(|f| f < 0.15);
     let crit = boost.is_some_and(|b| b.critical);
     [
         ("MISL", "", wl(|w| w.misl)),
@@ -104,13 +124,37 @@ fn tile_strip(
     t: f64,
     todo: &mut Vec<Do>,
 ) {
-    let gap = 6.0;
-    let n = tiles.len().max(1);
-    let (per_row, rows) = grid(n, ui.available_size(), gap);
+    let cells = grid(tiles.len().max(1), ui.available_size(), TILE_GAP);
+    tile_grid(ui, tiles, cells, writable, tip, t, todo);
+}
+
+const TILE_GAP: f32 = 6.0;
+
+/// Tiles in `(columns, rows)`.
+fn tile_grid(
+    ui: &mut egui::Ui,
+    tiles: Vec<Tile>,
+    (per_row, rows): (usize, usize),
+    writable: bool,
+    tip: &str,
+    t: f64,
+    todo: &mut Vec<Do>,
+) {
+    let gap = TILE_GAP;
     let tw = (ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32;
-    let th = ((ui.available_height() - gap * (rows as f32 - 1.0)) / rows as f32).clamp(24.0, 64.0);
+    // On a tablet the tiles fill the space under the MFDs.
+    let tallest = if crate::MOBILE { 170.0 } else { 64.0 };
+    let th =
+        ((ui.available_height() - gap * (rows as f32 - 1.0)) / rows as f32).clamp(24.0, tallest);
+    // Wide tiles have both texts side by side.
+    let two_lines: Vec<bool> = tiles
+        .chunks(per_row)
+        .map(|row| tw < 110.0 && row.iter().any(|(_, sub, ..)| !sub.is_empty()))
+        .collect();
     let mut tiles = tiles.into_iter();
-    for _ in 0..rows {
+    // Rows exactly as high as their tiles: the theme's minimum is higher than the lowest ones.
+    let min_row = std::mem::replace(&mut ui.spacing_mut().interact_size.y, 0.0);
+    for th in row_heights(th, &two_lines) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for (a, b, lamp, flashing, act) in tiles.by_ref().take(per_row) {
@@ -128,6 +172,26 @@ fn tile_strip(
             }
         });
     }
+    ui.spacing_mut().interact_size.y = min_row;
+}
+
+/// The heights of rows that are `even` high on average: when that is too low for two lines of
+/// text, the rows with two get more from the others.
+fn row_heights(even: f32, two_lines: &[bool]) -> Vec<f32> {
+    const TWO: f32 = 34.0;
+    const ONE: f32 = 24.0;
+    let tall = two_lines.iter().filter(|t| **t).count() as f32;
+    let low = two_lines.len() as f32 - tall;
+    if even >= TWO || tall == 0.0 || low == 0.0 {
+        return vec![even; two_lines.len()];
+    }
+    let spare = (even - ONE).max(0.0) * low;
+    let more = (TWO - even).min(spare / tall);
+    let less = more * tall / low;
+    two_lines
+        .iter()
+        .map(|t| if *t { even + more } else { even - less })
+        .collect()
 }
 
 /// Columns and rows for `n` tiles in `size`: the largest tiles, a tile counted by the smaller
@@ -162,11 +226,34 @@ impl CoPilot {
         for d in todo {
             match d {
                 Do::Patch(label, res, body) => self.cmd.patch(label, res, body),
-                Do::Post(label, path, body) => self.cmd.post(label, path, body),
+                Do::Post(label, path, body) => {
+                    self.armed = None;
+                    self.cmd.post(label, path, body);
+                }
+                Do::Arm(label) => self.armed = Some((label, std::time::Instant::now())),
                 Do::Action(a) => self.run_action(a),
                 Do::Dismiss(entries) => self.dismissed.extend(entries),
+                Do::ShowJournal(t, show) => {
+                    if show {
+                        self.settings.journal_hidden.remove(t.id());
+                    } else {
+                        self.settings.journal_hidden.insert(t.id().into());
+                    }
+                    crate::settings::save(&self.settings);
+                }
                 Do::ClearJournal => {
-                    self.cleared_at_ms = self.live.events.front().map_or(0, |e| e.at_unix_ms);
+                    let hidden = &self.settings.journal_hidden;
+                    let (kept, shown): (Vec<_>, Vec<_>) = self
+                        .live
+                        .events
+                        .iter()
+                        .partition(|e| JournalType::of(e.kind).hidden(hidden));
+                    if kept.is_empty() {
+                        self.cleared_at_ms = shown.first().map_or(0, |e| e.at_unix_ms);
+                    } else {
+                        self.dismissed
+                            .extend(shown.iter().map(|e| (e.seq, e.at_unix_ms)));
+                    }
                 }
             }
         }
@@ -188,26 +275,19 @@ impl CoPilot {
         // of their own.
         let nav = page == MfdPage::Navigation;
         let shields = self.live.data::<Shields>("vehicle/shields");
-        // The display's warning area (red border, messages in its top half): missile lock and proximity.
-        let warnings: Vec<(&str, bool)> = self
-            .live
-            .data::<Warnings>("vehicle/warnings")
-            .map(|w| {
-                [(w.misl, "MISSILE"), (w.prox, "PROXIMITY")]
-                    .into_iter()
-                    .filter(|(l, _)| l.is_major() || l.is_minor())
-                    .map(|(l, text)| (text, l.is_flashing()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // The display's warning area (border, messages in its top half).
+        let mut warnings = self.messages.shown();
+        warnings.retain(|w| !w.message.is_terrain());
+        let test = self.messages.test().map(|message| Shown {
+            message,
+            flashing: false,
+        });
         // Linked: ScMon answers, it has the game's telemetry, and the frames carry the player
         // with a name (in the menus and while the game loads they come without one).
         let actor = self.live.get::<Player>("player");
-        let linked = self.live.connected
-            && self
-                .live
-                .data::<SystemStatus>("system/status")
-                .is_some_and(|s| s.telemetry_connected)
+        let telemetry = self.telemetry();
+        let loading = telemetry && self.game_loading();
+        let linked = telemetry
             && !actor.meta.stale
             && actor
                 .data
@@ -280,12 +360,14 @@ impl CoPilot {
             let display = rect;
             let inner = display.shrink(6.0 * k);
             // No telemetry (ScMon unreachable, not linked to the game, no named player yet):
-            // every page gives way to NO CONNECTION.
+            // every page gives way to NO CONNECTION, or LOADING while the game loads.
             let t = ui.input(|i| i.time);
-            if !linked {
+            if !linked && loading {
+                waiting_screen(&p, display, "LOADING", t);
+            } else if !linked {
                 no_connection(&p, display, k);
             } else if connecting {
-                connecting_screen(&p, display, t);
+                waiting_screen(&p, display, "CONNECTING", t);
             }
             match page {
                 _ if !linked || connecting => {}
@@ -325,7 +407,15 @@ impl CoPilot {
                 MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
                 MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
             }
-            if nav && linked && !connecting {
+            if !linked || connecting {
+                warnings.clear();
+            }
+            // One being tried out shows on any of them, over the real ones.
+            if let Some(test) = test {
+                warnings.retain(|w| w.message != test.message);
+                warnings.insert(0, test);
+            }
+            if nav {
                 crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
             }
         };
@@ -358,10 +448,15 @@ impl CoPilot {
             kind: veh.as_ref().map_or(VehicleKind::Unknown, |v| v.kind),
             quantum: quantum.as_ref(),
             quantum_fuel: fuel.as_ref().and_then(|f| f.quantum_ratio),
-            hydrogen_fuel: fuel.map(|f| f.hydrogen_ratio),
+            hydrogen_fuel: hydrogen(fuel.as_ref(), power.as_ref()),
             qt_mode,
             marker: marker.as_ref(),
-            gpws: self.gpws.active(),
+            terrain: self
+                .messages
+                .shown()
+                .iter()
+                .map(|s| s.message)
+                .find(|m| m.is_terrain()),
             op_mode,
             boost: boost.as_ref(),
             shields: shields.as_ref(),
@@ -486,12 +581,17 @@ impl CoPilot {
     pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
         let warn = self.live.data::<Warnings>("vehicle/warnings");
         let fuel = self.live.data::<Fuel>("vehicle/fuel");
+        let power = self.live.data::<Power>("vehicle/power");
+        let hydrogen = hydrogen(fuel.as_ref(), power.as_ref());
         let boost = self.live.data::<Boost>("vehicle/flight/boost");
         let t = ui.input(|i| i.time);
-        let tiles = caution_lamps(warn.as_ref(), fuel.as_ref(), boost.as_ref())
+        let tiles = caution_lamps(warn.as_ref(), hydrogen, boost.as_ref())
             .into_iter()
             .map(|(a, b, (lamp, fl))| (a, b, lamp, fl, None))
             .collect();
+        if self.bare {
+            return tile_strip(ui, tiles, false, "", t, &mut Vec::new());
+        }
         cell_card(ui, "WARNINGS", col::accent(), |ui| {
             tile_strip(ui, tiles, false, "", t, &mut Vec::new());
         });
@@ -500,10 +600,76 @@ impl CoPilot {
     /// ACTIONS: the main ship commands in a strip (below the MFDs); a lit tile is on. Commands
     /// only on a click, never from telemetry.
     pub(crate) fn main_actions(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+        let (mut tiles, writable) = (self.main_tiles(), self.writable());
+        if crate::MOBILE {
+            // A phone, two to a row: DOORS beside GEAR in place of FLIGHT READY.
+            tiles.remove(0);
+            tiles.insert(tiles.len() - 2, self.doors_tile());
+        }
+        let t = ui.input(|i| i.time);
+        let tip = self.readonly_tip();
+        if self.bare {
+            // Always two to a row, on a tablet's tall column too.
+            let cells = (2, tiles.len().div_ceil(2));
+            return tile_grid(ui, tiles, cells, writable, &tip, t, todo);
+        }
+        cell_card(ui, "ACTIONS", col::accent(), |ui| {
+            tile_strip(ui, tiles, writable, &tip, t, todo);
+        });
+    }
+
+    /// The tablet's actions in two rows: the ship's switches, then the requests, the doors and
+    /// the dangerous ones.
+    pub(crate) fn tablet_actions(
+        &self,
+        first: &mut egui::Ui,
+        second: &mut egui::Ui,
+        todo: &mut Vec<Do>,
+    ) {
+        let (mut switches, mut more) = (self.main_tiles(), self.more_actions(first.ctx()));
+        // The two requests go to the second row, LIGHTS and QUANTUM to the first.
+        let mut rest = switches.split_off(switches.len() - 2);
+        switches.extend(more.drain(..2));
+        rest.append(&mut more);
+        let tip = self.readonly_tip();
+        let t = first.input(|i| i.time);
+        for (ui, tiles) in [(first, switches), (second, rest)] {
+            let cells = (tiles.len(), 1);
+            tile_grid(ui, tiles, cells, self.writable(), &tip, t, todo);
+        }
+    }
+
+    /// On foot or in EVA. The game lists the requests, the quantum drive and the emergency
+    /// actions there too, but they are only for someone in a vehicle.
+    fn on_foot(&self) -> bool {
+        crate::skin::seat(&self.live) == crate::skin::Seat::OnFoot
+    }
+
+    /// ScMon answers and has the game's telemetry.
+    fn telemetry(&self) -> bool {
+        self.live.connected
+            && self
+                .live
+                .data::<SystemStatus>("system/status")
+                .is_some_and(|s| s.telemetry_connected)
+    }
+
+    /// The game loads: its actions are listed already, but there is no player to act yet.
+    fn game_loading(&self) -> bool {
+        self.live
+            .data::<Session>("session")
+            .is_some_and(|s| s.state == GameState::Loading)
+    }
+
+    /// In a vehicle, as far as the game says: not on foot, and not while it loads.
+    fn aboard(&self) -> bool {
+        !self.on_foot() && !self.game_loading()
+    }
+
+    /// The main actions; the last two are the requests.
+    fn main_tiles(&self) -> Vec<Tile> {
         let power = self.live.data::<Power>("vehicle/power");
         let gear = self.live.data::<LandingGear>("vehicle/landing-gear");
-        let writable = self.writable();
-        let t = ui.input(|i| i.time);
         // A game action from the catalog (5.x) by name, else by a part of its name.
         let action = |exact: &str, part: &str| {
             let list = self.game_actions.as_ref()?;
@@ -543,8 +709,16 @@ impl CoPilot {
         let shields = power.map(|p| p.shield_generators);
         let weapons = power.map(|p| p.weapons);
         let ready = power.map(|p| p.powerplants && p.engines);
+        let kind = self.live.data::<Vehicle>("vehicle").map(|v| v.kind);
+        // Switching a plant off that does not run does nothing: POWER starts the ship.
+        let start = power
+            .zip(kind)
+            .filter(|(p, k)| not_started(p, *k))
+            .and_then(|_| post("FLIGHT READY", action("v_flightready", "flightready")));
         let gear_out = gear.and_then(|g| g.gear).and_then(|d| d.is_out());
-        let tiles: Vec<Tile> = vec![
+        let aboard = self.aboard();
+        let request = |label, name| post(label, name).filter(|_| aboard);
+        vec![
             (
                 "FLIGHT",
                 "READY",
@@ -565,7 +739,7 @@ impl CoPilot {
                 on_off(plant),
                 lit(plant),
                 false,
-                switch("POWER", "powerplants", plant),
+                start.or_else(|| switch("POWER", "powerplants", plant)),
             ),
             (
                 "ENGINES",
@@ -604,23 +778,156 @@ impl CoPilot {
                 "LANDING",
                 Lamp::Off,
                 false,
-                post("REQUEST LANDING", action("v_atc_request", "atc_request")),
+                request("REQUEST LANDING", action("v_atc_request", "atc_request")),
             ),
             (
                 "REQUEST",
                 "DOCKING",
                 Lamp::Off,
                 false,
-                post(
+                request(
                     "REQUEST DOCKING",
                     action("v_toggle_docking_request", "docking_request"),
                 ),
             ),
+        ]
+    }
+}
+
+/// A second tap this soon is a bounce of the first, not a confirmation.
+const ARM_MIN: Duration = Duration::from_millis(400);
+/// A dangerous button waits this long for its second tap.
+const ARM_MAX: Duration = Duration::from_secs(4);
+
+/// What a dangerous button does `since` its first tap (`None`: not tapped yet).
+#[derive(Debug, PartialEq)]
+enum Danger {
+    /// A tap arms it.
+    Safe,
+    /// Armed just now: a tap does nothing yet.
+    Settling,
+    /// A tap sends the action.
+    Armed,
+}
+
+fn danger(since: Option<Duration>) -> Danger {
+    match since {
+        Some(d) if d < ARM_MIN => Danger::Settling,
+        Some(d) if d < ARM_MAX => Danger::Armed,
+        _ => Danger::Safe,
+    }
+}
+
+impl CoPilot {
+    /// Sends the game's action `name`, if the game takes it now.
+    fn post_action(&self, label: &'static str, name: &str, confirm: bool) -> Option<Do> {
+        self.can(name).then(|| {
+            let body = if confirm {
+                json!({"confirm": true})
+            } else {
+                json!({})
+            };
+            Do::Post(label, format!("vehicle/actions/{name}"), body)
+        })
+    }
+
+    /// All doors: lit while open; a tap turns them the other way.
+    fn doors_tile(&self) -> Tile {
+        let loading = self.game_loading();
+        let post =
+            |label, name, confirm| self.post_action(label, name, confirm).filter(|_| !loading);
+        let lit = |on: bool| if on { Lamp::Advisory } else { Lamp::Off };
+        let doors = self.live.data::<Doors>("vehicle/doors").unwrap_or_default();
+        (
+            "DOORS",
+            match doors.open {
+                Some(true) => "OPEN",
+                Some(false) => "CLOSED",
+                None => "OPEN / CLOSE",
+            },
+            lit(doors.open == Some(true)),
+            false,
+            // ScMon wants opening and unlocking confirmed; the tap is the confirmation.
+            match doors.open {
+                Some(true) => post("CLOSE DOORS", "v_close_all_doors", false),
+                Some(false) => post("OPEN DOORS", "v_open_all_doors", true),
+                None => post("DOORS", "v_toggle_all_doors", true),
+            },
+        )
+    }
+
+    /// The tablet's further actions: lights and quantum drive first, a request, the doors, and the dangerous ones (red,
+    /// sent only by a second tap). Each works only when the game lists its action.
+    fn more_actions(&self, ctx: &egui::Context) -> Vec<Tile> {
+        let post = |label, name, confirm| self.post_action(label, name, confirm);
+        let in_vehicle = self.aboard();
+        let aboard = |label, name, confirm| post(label, name, confirm).filter(|_| in_vehicle);
+        let lit = |on: bool| if on { Lamp::Advisory } else { Lamp::Off };
+        let lights = self.live.data::<Lights>("vehicle/lights").map(|l| l.on);
+        let doors = self.live.data::<Doors>("vehicle/doors").unwrap_or_default();
+        let mut tiles: Vec<Tile> = vec![
+            (
+                "LIGHTS",
+                match lights {
+                    Some(true) => "ON",
+                    Some(false) => "OFF",
+                    None => "",
+                },
+                lit(lights == Some(true)),
+                false,
+                lights.map(|on| Do::Patch("LIGHTS", "vehicle/lights", json!({"on": !on}))),
+            ),
+            (
+                "QUANTUM",
+                "ENGAGE",
+                Lamp::Off,
+                false,
+                aboard("QUANTUM", "v_toggle_qdrive_engagement", false),
+            ),
+            (
+                "REQUEST",
+                "LOADING",
+                Lamp::Off,
+                false,
+                aboard("REQUEST LOADING", "v_atc_loading_area_request", false),
+            ),
+            self.doors_tile(),
+            (
+                "DOORS",
+                match doors.locked {
+                    Some(true) => "LOCKED",
+                    Some(false) => "UNLOCKED",
+                    None => "LOCK / UNLOCK",
+                },
+                lit(doors.locked == Some(true)),
+                false,
+                match doors.locked {
+                    Some(true) => post("UNLOCK DOORS", "v_unlock_all_doors", true),
+                    Some(false) => post("LOCK DOORS", "v_lock_all_doors", false),
+                    None => post("DOOR LOCKS", "v_toggle_all_doorlocks", true),
+                },
+            ),
         ];
-        let tip = self.readonly_tip();
-        cell_card(ui, "ACTIONS", col::accent(), |ui| {
-            tile_strip(ui, tiles, writable, &tip, t, todo);
-        });
+        for (a, b, label, name) in [
+            ("EMERGENCY", "EXIT", "EMERGENCY EXIT", "v_emergency_exit"),
+            ("EJECT", "", "EJECT", "v_eject"),
+            ("SELF", "DESTRUCT", "SELF DESTRUCT", "v_self_destruct"),
+        ] {
+            let since = self
+                .armed
+                .filter(|(l, _)| *l == label)
+                .map(|(_, at)| at.elapsed());
+            tiles.push(match (aboard(label, name, true), danger(since)) {
+                (None, _) => (a, b, Lamp::Off, false, None),
+                (Some(_), Danger::Safe) => (a, b, Lamp::Danger, false, Some(Do::Arm(label))),
+                (send, state) => {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    let send = send.filter(|_| state == Danger::Armed);
+                    (label, "TAP AGAIN", Lamp::Warning, true, send)
+                }
+            });
+        }
+        tiles
     }
 }
 
@@ -712,14 +1019,14 @@ fn page_bar(ui: &egui::Ui, bar: Rect, mfd: &'static str, label: &str, k: f32, to
     }
 }
 
-/// The display while it connects: CONNECTING in green, pulsing.
-fn connecting_screen(p: &egui::Painter, display: Rect, t: f64) {
+/// The display while it waits for data: CONNECTING or LOADING in green, pulsing.
+fn waiting_screen(p: &egui::Painter, display: Rect, text: &str, t: f64) {
     p.skin_fill(display, 4.0, col::deep());
     let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (t * std::f64::consts::TAU * 1.2).cos() as f32);
     p.text(
         display.center(),
         Align2::CENTER_CENTER,
-        "CONNECTING",
+        text,
         FontId::proportional((display.width() / 11.0).max(12.0)),
         col::ok().gamma_multiply(pulse),
     );
@@ -781,11 +1088,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dangerous_button_needs_a_second_later_tap() {
+        let ms = |n| danger(Some(Duration::from_millis(n)));
+        assert_eq!(danger(None), Danger::Safe);
+        assert_eq!(ms(150), Danger::Settling);
+        assert_eq!(ms(900), Danger::Armed);
+        assert_eq!(ms(4000), Danger::Safe);
+    }
+
+    #[test]
+    fn a_ship_just_spawned_is_not_started() {
+        // As recorded in 5.0.205: a C8 Pisces cold and dark.
+        let cold = Power {
+            powerplants: true,
+            coolers: true,
+            life_support: true,
+            ..Power::default()
+        };
+        let ship = VehicleKind::Spaceship;
+        assert!(not_started(&cold, ship));
+        assert!(!not_started(&cold, VehicleKind::Ground));
+        // Its power switched off, and on again: a tap is the power switch.
+        assert!(!not_started(&Power::default(), ship));
+        let on = Power {
+            weapons: true,
+            shield_generators: true,
+            ..cold
+        };
+        assert!(!not_started(&on, ship));
+    }
+
+    #[test]
+    fn no_fuel_alarm_with_the_engines_off() {
+        let fuel = |f| Fuel {
+            hydrogen_ratio: f,
+            quantum_ratio: None,
+        };
+        let engines = |on| Power {
+            engines: on,
+            ..Power::default()
+        };
+        let lit = |f, on| {
+            let h = hydrogen(Some(&fuel(f)), Some(&engines(on)));
+            caution_lamps(None, h, None)[10].2.0 == Lamp::Caution
+        };
+        assert!(!lit(0.0, false));
+        assert!(lit(0.0, true) && lit(0.1, true) && lit(0.1, false));
+        assert!(!lit(0.9, true));
+    }
+
+    #[test]
     fn mode_labels() {
         assert_eq!(mode_label(OperatorMode::QuantumNavigation), Some("QT"));
         assert_eq!(mode_label(OperatorMode::Combat), Some("GUN"));
         assert_eq!(mode_label(OperatorMode::Missile), Some("MSL"));
         assert_eq!(mode_label(OperatorMode::Inactive), None);
+    }
+
+    #[test]
+    fn rows_with_two_lines_get_the_room() {
+        // A phone's lamps: five rows of one line, FUEL and BOOST with two.
+        let lamps = [false, false, false, false, false, true];
+        let h = row_heights(27.0, &lamps);
+        assert!((h[5] - 34.0).abs() < 0.01 && h[0] >= 24.0, "{h:?}");
+        assert!((h.iter().sum::<f32>() - 27.0 * 6.0).abs() < 0.01);
+        // Never under the lowest row; nothing to share when all are alike or high enough.
+        assert!(row_heights(24.5, &lamps)[..5].iter().all(|h| *h >= 24.0));
+        assert_eq!(row_heights(27.0, &[true; 4]), [27.0; 4]);
+        assert_eq!(row_heights(40.0, &lamps), [40.0; 6]);
     }
 
     #[test]

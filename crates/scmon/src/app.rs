@@ -1,6 +1,7 @@
 //! The settings window (egui + gob-ui, the RSI launcher's colors). Closing it hides it in
 //! the tray; Quit is in the tray menu.
 
+mod about;
 mod access;
 
 use std::sync::Arc;
@@ -20,12 +21,6 @@ use sc_ui::{BAD, MUTED, OK, WARN};
 pub const DONATE_URL: &str = "https://www.paypal.com/paypalme/h0userus";
 /// The source code, and where bugs are reported.
 pub const REPO_URL: &str = "https://github.com/h0useRus/ScMon";
-/// Where the "Made by the Community" logo leads.
-const RSI_URL: &str = "https://robertsspaceindustries.com";
-/// CIG's "Made by the Community" logo (RSI fan kit, see assets/icon/README.md), made small by
-/// hand from assets/icon/MadeByTheCommunity_Black.png.
-const COMMUNITY_LOGO: &[u8] = include_bytes!("../assets/made-by-the-community.png");
-
 /// A new issue on GitHub, its text started with this build's version and system (nothing else
 /// about the user).
 pub(crate) fn new_issue_url() -> String {
@@ -49,12 +44,13 @@ pub(crate) fn new_issue_url() -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Status,
+    General,
     Game,
     Api,
     Access,
     Forwarding,
     Osc,
-    General,
+    About,
 }
 
 /// Shows the window from the tray thread.
@@ -91,8 +87,8 @@ pub struct ScMonApp {
     usage: crate::usage::UsageMeter,
     trimmer: crate::usage::Trimmer,
     updater: crate::update::Updater,
-    /// The community logo of the About section, loaded on first show.
-    community_logo: Option<egui::TextureHandle>,
+    /// The logo of the About page.
+    logo: about::Logo,
     /// The new token dialog, while open.
     token_editor: Option<access::ScopeChoice>,
     /// A token just made, shown once.
@@ -173,7 +169,7 @@ impl ScMonApp {
             usage: Default::default(),
             trimmer: Default::default(),
             updater: Default::default(),
-            community_logo: None,
+            logo: about::Logo::default(),
             token_editor: None,
             new_token: None,
             consent: None,
@@ -264,14 +260,15 @@ impl ScMonApp {
 
     // ---------------------------------------------------------------- pages
 
-    const PAGES: [(Page, &'static str, &'static str); 7] = [
+    const PAGES: [(Page, &'static str, &'static str); 8] = [
         (Page::Status, icon::PULSE, "nav-status"),
+        (Page::General, icon::GEAR_SIX, "nav-general"),
         (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
         (Page::Api, icon::PLUGS_CONNECTED, "nav-api"),
         (Page::Access, icon::SHIELD_CHECK, "nav-access"),
         (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
         (Page::Osc, icon::BROADCAST, "nav-osc"),
-        (Page::General, icon::GEAR_SIX, "nav-general"),
+        (Page::About, icon::INFO, "nav-about"),
     ];
 
     /// The left rail's width: its icons, and with labels the widest label beside them, plus
@@ -317,15 +314,19 @@ impl ScMonApp {
         }
     }
 
-    fn heading(&self, ui: &mut egui::Ui, key: &str) {
-        ui.label(
-            RichText::new(self.tr(key).to_uppercase())
-                .size(13.0)
-                .strong()
-                .extra_letter_spacing(2.0)
-                .color(MUTED),
-        );
-        ui.add_space(6.0);
+    /// The title above a group of settings (as the other Gobloon apps); the first one of a page
+    /// stands at its top.
+    fn section(&self, ui: &mut egui::Ui, glyph: &str, key: &str) {
+        if ui.min_rect().height() > 1.0 {
+            ui.add_space(18.0);
+        }
+        ui.label(RichText::new(format!("{glyph}  {}", self.tr(key))).strong());
+        ui.add_space(4.0);
+    }
+
+    /// Small print under a setting.
+    fn help(&self, ui: &mut egui::Ui, key: &str) {
+        ui.label(RichText::new(self.tr(key)).small().color(MUTED));
     }
 
     fn status_page(&mut self, ui: &mut egui::Ui) {
@@ -363,11 +364,10 @@ impl ScMonApp {
             let link =
                 ui.link(RichText::new(format!("{}  {text}", icon::GIFT)).color(sc_ui::ACCENT));
             if link.clicked() {
-                self.page = Page::General;
+                self.page = Page::About;
             }
         }
-        ui.add_space(12.0);
-        self.heading(ui, "status-client");
+        self.section(ui, icon::GAME_CONTROLLER, "status-client");
         egui::Grid::new("client")
             .num_columns(2)
             .spacing([24.0, 6.0])
@@ -437,8 +437,7 @@ impl ScMonApp {
             }
         }
 
-        ui.add_space(16.0);
-        self.heading(ui, "status-open");
+        self.section(ui, icon::GAUGE, "status-open");
         let base = format!("http://127.0.0.1:{}", self.hub.settings().api.port);
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -478,14 +477,13 @@ impl ScMonApp {
                 .color(MUTED),
         );
         if let Some(r) = self.usage.read() {
-            ui.add_space(16.0);
-            self.heading(ui, "status-usage");
+            self.section(ui, icon::PULSE, "status-usage");
             ui.label(RichText::new(r.text()).color(MUTED));
         }
     }
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
-        self.heading(ui, "game-title");
+        self.section(ui, icon::GAME_CONTROLLER, "game-title");
         ui.horizontal(|ui| {
             ui.label(self.tr("game-channel"));
             let names = [
@@ -531,31 +529,7 @@ impl ScMonApp {
                 .small()
                 .color(MUTED),
         );
-        ui.add_space(6.0);
-        let label = self.tr("game-port-from-log");
-        ui.add(sc_ui::switch(&mut self.draft.game.port_from_log, label));
-        ui.horizontal(|ui| {
-            ui.label(self.tr("game-ports"));
-            ui.add(sc_ui::text_field(&mut self.ports_text).desired_width(200.0));
-        });
-        ui.label(
-            RichText::new(self.tr("game-ports-help"))
-                .small()
-                .color(MUTED),
-        );
-        // The game simulation (scmon-mock) only with `developer = true` in the settings file.
-        if self.draft.general.developer {
-            ui.add_space(10.0);
-            let label = self.tr("game-assume");
-            ui.add(sc_ui::switch(&mut self.draft.game.assume_running, label));
-            ui.label(
-                RichText::new(self.tr("game-assume-help"))
-                    .small()
-                    .color(MUTED),
-            );
-        }
-        ui.add_space(14.0);
-        self.heading(ui, "game-enable");
+        self.section(ui, icon::POWER, "game-enable");
         ui.label(RichText::new(self.tr("game-enable-help")).color(MUTED));
         let channel_dir = self
             .hub
@@ -578,10 +552,32 @@ impl ScMonApp {
                 );
             });
         }
+        self.section(ui, icon::PLUGS_CONNECTED, "game-port-title");
+        let label = self.tr("game-port-from-log");
+        ui.add(sc_ui::switch(&mut self.draft.game.port_from_log, label));
+        ui.horizontal(|ui| {
+            ui.label(self.tr("game-ports"));
+            ui.add(sc_ui::text_field(&mut self.ports_text).desired_width(200.0));
+        });
+        self.help(ui, "game-ports-help");
+        // Sticks are read only on Windows so far.
+        if cfg!(windows) {
+            self.section(ui, icon::JOYSTICK, "game-joystick-title");
+            let label = self.tr("game-joystick");
+            ui.add(sc_ui::switch(&mut self.draft.game.joystick, label));
+            self.help(ui, "game-joystick-help");
+        }
+        // The game simulation (scmon-mock) only with `developer = true` in the settings file.
+        if self.draft.general.developer {
+            self.section(ui, icon::BUG, "game-developer");
+            let label = self.tr("game-assume");
+            ui.add(sc_ui::switch(&mut self.draft.game.assume_running, label));
+            self.help(ui, "game-assume-help");
+        }
     }
 
     fn api_page(&mut self, ui: &mut egui::Ui) {
-        self.heading(ui, "api-title");
+        self.section(ui, icon::PLUGS_CONNECTED, "api-title");
         ui.horizontal(|ui| {
             ui.label(self.tr("api-port"));
             ui.add(
@@ -590,20 +586,6 @@ impl ScMonApp {
                     .width(80.0),
             );
         });
-        ui.add_space(6.0);
-        let label = self.tr("api-lan");
-        ui.add(sc_ui::switch(&mut self.draft.api.allow_lan, label));
-        ui.label(RichText::new(self.tr("api-lan-help")).small().color(MUTED));
-        ui.horizontal(|ui| {
-            ui.label(self.tr("api-token"));
-            ui.add(sc_ui::text_field(&mut self.draft.api.token).desired_width(300.0));
-            if sc_ui::icon_button(ui, true, icon::ARROWS_CLOCKWISE, &self.tr("api-generate"))
-                .clicked()
-            {
-                self.draft.api.token = random_token();
-            }
-        });
-        ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(self.tr("api-rate"));
             ui.add(
@@ -614,10 +596,35 @@ impl ScMonApp {
                     .width(80.0),
             );
         });
+        self.section(ui, icon::BROADCAST, "api-lan-title");
+        let label = self.tr("api-lan");
+        ui.add(sc_ui::switch(&mut self.draft.api.allow_lan, label));
+        self.help(ui, "api-lan-help");
+        if self.draft.api.allow_lan {
+            let port = self.draft.api.port;
+            let all: Vec<_> = crate::discovery::lan_addresses()
+                .iter()
+                .map(|ip| format!("{ip}:{port}"))
+                .collect();
+            if !all.is_empty() {
+                let text = format!("{} {}", self.tr("api-lan-address"), all.join(" · "));
+                ui.label(RichText::new(text).color(OK));
+            }
+        }
+        self.section(ui, icon::KEY, "api-token-title");
+        ui.horizontal(|ui| {
+            ui.label(self.tr("api-token"));
+            ui.add(sc_ui::text_field(&mut self.draft.api.token).desired_width(300.0));
+            if sc_ui::icon_button(ui, true, icon::ARROWS_CLOCKWISE, &self.tr("api-generate"))
+                .clicked()
+            {
+                self.draft.api.token = random_token();
+            }
+        });
     }
 
     fn forwarding_page(&mut self, ui: &mut egui::Ui) {
-        self.heading(ui, "fwd-title");
+        self.section(ui, icon::CLOUD_ARROW_UP, "fwd-title");
         let label = self.tr("fwd-enabled");
         ui.add(sc_ui::switch(&mut self.draft.forwarding.enabled, label));
         ui.add_space(6.0);
@@ -707,7 +714,7 @@ impl ScMonApp {
     }
 
     fn osc_page(&mut self, ui: &mut egui::Ui) {
-        self.heading(ui, "osc-title");
+        self.section(ui, icon::BROADCAST, "osc-title");
         ui.label(RichText::new(self.tr("osc-help")).color(MUTED));
         ui.add_space(6.0);
         let label = self.tr("osc-enabled");
@@ -736,8 +743,7 @@ impl ScMonApp {
                 );
                 ui.end_row();
             });
-        ui.add_space(8.0);
-        self.heading(ui, "osc-mappings");
+        self.section(ui, icon::LIST_BULLETS, "osc-mappings");
         let mut remove = None;
         egui::Grid::new("osc-map")
             .num_columns(5)
@@ -794,10 +800,12 @@ impl ScMonApp {
     }
 
     fn general_page(&mut self, ui: &mut egui::Ui) {
-        self.heading(ui, "general-title");
+        self.section(ui, icon::POWER, "general-startup");
         let label = self.tr("general-autostart");
         ui.add(sc_ui::switch(&mut self.draft.general.autostart, label));
-        ui.add_space(6.0);
+        let label = self.tr("update-on-start");
+        ui.add(sc_ui::switch(&mut self.draft.general.check_updates, label));
+        self.section(ui, icon::TRANSLATE, "general-appearance");
         ui.horizontal(|ui| {
             ui.label(self.tr("general-language"));
             let mut options = vec![(String::new(), self.tr("language-system"))];
@@ -815,8 +823,9 @@ impl ScMonApp {
                     }
                 });
         });
+        self.section(ui, icon::FILE_TEXT, "general-log");
         ui.horizontal(|ui| {
-            ui.label(self.tr("general-log"));
+            ui.label(self.tr("general-log-level"));
             let names = [
                 (LogLevel::All, self.tr("log-all")),
                 (LogLevel::Important, self.tr("log-important")),
@@ -840,117 +849,6 @@ impl ScMonApp {
                 platform::open(&p.display().to_string());
             }
         });
-        ui.add_space(16.0);
-        self.update_section(ui);
-        ui.add_space(16.0);
-        self.heading(ui, "about-title");
-        let logo = self.community_logo(ui.ctx()).clone();
-        ui.horizontal_top(|ui| {
-            let image =
-                egui::Image::new((logo.id(), egui::vec2(96.0, 96.0))).sense(egui::Sense::click());
-            let r = ui
-                .add(image)
-                .on_hover_text(self.tr("about-community-tip"))
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if r.clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(RSI_URL));
-            }
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new(self.tr("about-text")).color(MUTED));
-                ui.add_space(6.0);
-                let support = egui::Button::new(
-                    RichText::new(format!("{}  {}", icon::HEART, self.tr("about-support")))
-                        .strong()
-                        .color(Color32::WHITE),
-                )
-                .fill(sc_ui::ACCENT.gamma_multiply(0.85));
-                if ui
-                    .add(support)
-                    .on_hover_text(self.tr("about-support-tip"))
-                    .clicked()
-                {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(DONATE_URL));
-                }
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let source = ui
-                        .button(format!(
-                            "{}  {}",
-                            icon::GITHUB_LOGO,
-                            self.tr("about-source")
-                        ))
-                        .on_hover_text(REPO_URL);
-                    if source.clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(REPO_URL));
-                    }
-                    let bug = ui
-                        .button(format!("{}  {}", icon::BUG, self.tr("about-bug")))
-                        .on_hover_text(self.tr("about-bug-tip"));
-                    if bug.clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(new_issue_url()));
-                    }
-                });
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!("ScMon {}", crate::VERSION))
-                        .small()
-                        .color(MUTED),
-                );
-            });
-        });
-    }
-}
-
-impl ScMonApp {
-    fn community_logo(&mut self, ctx: &egui::Context) -> &egui::TextureHandle {
-        self.community_logo.get_or_insert_with(|| {
-            let img = image::load_from_memory(COMMUNITY_LOGO)
-                .expect("embedded logo is a valid PNG")
-                .to_rgba8();
-            let size = [img.width() as usize, img.height() as usize];
-            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-            ctx.load_texture("community-logo", pixels, egui::TextureOptions::LINEAR)
-        })
-    }
-
-    /// Updates: the channel, the check on start, the check button and what it found.
-    fn update_section(&mut self, ui: &mut egui::Ui) {
-        self.heading(ui, "update-title");
-        let label = self.tr("update-on-start");
-        ui.add(sc_ui::switch(&mut self.draft.general.check_updates, label));
-        ui.add_space(6.0);
-        let saved = self.hub.settings().general.update_channel;
-        let mut channel = saved;
-        ui.horizontal(|ui| {
-            ui.label(self.tr("update-channel"));
-            let choices = [
-                (UpdateChannel::Release, "update-channel-release"),
-                (UpdateChannel::Alpha, "update-channel-alpha"),
-            ];
-            let current = choices
-                .iter()
-                .find(|(c, _)| *c == channel)
-                .map_or(String::new(), |(_, k)| self.tr(k));
-            egui::ComboBox::from_id_salt("update-channel")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for (c, key) in choices {
-                        ui.selectable_value(&mut channel, c, self.tr(key))
-                            .on_hover_text(self.tr(&format!("{key}-tip")));
-                    }
-                });
-        });
-        // The channel applies at once: the next check follows it.
-        if channel != saved {
-            self.save_now(|s| s.general.update_channel = channel);
-            self.updater.forget();
-        }
-        ui.add_space(6.0);
-        self.updater.ui(ui, &self.i18n, channel);
-        if !crate::update::enabled() {
-            ui.label(RichText::new(self.tr("update-debug")).small().color(MUTED));
-        }
     }
 
     /// First start: where the game's telemetry passphrase is, a field for it. Saved, or put
@@ -1163,6 +1061,7 @@ impl eframe::App for ScMonApp {
                 Page::Forwarding => self.forwarding_page(ui),
                 Page::Osc => self.osc_page(ui),
                 Page::General => self.general_page(ui),
+                Page::About => self.about_page(ui),
             });
         });
     }

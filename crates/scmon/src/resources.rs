@@ -15,6 +15,7 @@ pub struct View {
     pub client: ClientInfo,
     pub forwarding: ForwardingStatus,
     pub heading_marker: Option<(HeadingMarker, i64)>,
+    pub controls: Option<Controls>,
 }
 
 impl View {
@@ -34,6 +35,7 @@ impl View {
                 .read()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
+            controls: *hub.controls.read().unwrap_or_else(|e| e.into_inner()),
         }
     }
 
@@ -123,7 +125,13 @@ impl View {
             .map(|v| (v.kind == VehicleKind::Spaceship).then_some(v))
     }
     pub fn flight(&self) -> Envelope<Flight> {
-        self.sec(&self.snap.vehicle, map::flight)
+        self.sec(&self.snap.vehicle, |v| {
+            let f = map::flight(v)?;
+            Some(Flight {
+                controls: self.controls.filter(|_| map::no_rotation(&f)),
+                ..f
+            })
+        })
     }
     pub fn assists(&self) -> Envelope<Assists> {
         self.sec(&self.snap.vehicle, map::assists)

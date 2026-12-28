@@ -142,7 +142,7 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
     // Readouts: outside temperature, gravity, pressure.
     let ext = env.map(|e| e.external_temperature_c);
     let grav = v.map(|v| v.gravity_g);
-    let pres = v.map(|v| v.pressure);
+    let pres = v.map(|v| hpa(v.pressure));
     let dash = || "—".to_string();
     let items: [(&str, String, &str, Color32); 3] = [
         (
@@ -181,6 +181,11 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
     }
 
     (resp, part)
+}
+
+/// The game gives atmospheres.
+fn hpa(atm: f32) -> f32 {
+    atm * 1013.25
 }
 
 /// One ring: what it fills, the value inside, its icon and name under it.
@@ -359,6 +364,12 @@ fn ring_row(p: &Painter, cell: Rect, ring: &Ring, fs: f32, t: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_in_hectopascals() {
+        assert_eq!(format!("{:.0}", hpa(1.0)), "1013");
+        assert_eq!(hpa(0.0), 0.0);
+    }
 
     #[test]
     fn ring_colours() {

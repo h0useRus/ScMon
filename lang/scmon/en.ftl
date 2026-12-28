@@ -54,6 +54,8 @@ game-title = Game client
 game-channel = Follow client
 channel-auto = Auto (the running one)
 game-port-from-log = Read the telemetry port from Game.log
+game-joystick = Joystick data
+game-joystick-help = Reads the pitch, roll and yaw axes you fly with (Joystick Gobloon's vJoy too) and uses them only where the game sends no rotation: ScCoPilot's aircraft symbol then moves with your stick in space. It finds axes you bound yourself in the game's settings (X, Y, Z or Z rotation of a stick), not the game's default bindings.
 game-passphrase = Telemetry passphrase
 game-passphrase-show = Show the passphrase
 game-passphrase-hide = Hide the passphrase
@@ -61,17 +63,23 @@ game-passphrase-help = Copy it in the game from Options > Comms, FOIP, VR & Head
 game-ports = Ports to try
 game-ports-help = Used when Game.log names no port. Known: 2942, 29420.
 game-assume = Assume the game is running
-game-assume-help = For development with scmon-mock: connect without a StarCitizen.exe process.
+game-assume-help = For development with scmon-mock: connect without a StarCitizen.exe process. A real game is ignored while this is on.
 game-enable = Enable telemetry
 game-enable-help = Turn it on in the game: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry (and Game Telemetry Actions for commands). Or add the lines to user.cfg of the running channel.
+game-port-title = Telemetry port
+game-joystick-title = Joystick
+game-developer = Development
 
 api-title = Local API
 api-port = Port
 api-lan = Allow access from the local network
 api-lan-help = Tablets and phones can connect. Requests from other computers need an access token (Access page), or the fixed token below, which has every right.
+api-lan-address = Address for ScCoPilot on a phone or tablet:
 api-token = Fixed token (every right)
 api-generate = Generate a token
 api-rate = Stream rate limit
+api-lan-title = Local network
+api-token-title = Permanent token
 
 fwd-title = Forward to a remote site
 fwd-enabled = Send telemetry to a remote site
@@ -98,7 +106,6 @@ osc-address = OSC address
 osc-add = Add value
 osc-received = Received
 
-general-title = General
 general-autostart = Start when you sign in (in the tray)
 general-language = Language
 language-system = System
@@ -107,10 +114,11 @@ log-all = Everything
 log-important = Important
 log-critical = Errors only
 general-open-log = Open the log
+general-startup = Startup
+general-appearance = Appearance
+general-log-level = What is written
 
-update-title = Updates
 update-on-start = Check for a new version on start and install it
-update-channel = Updates bring
 update-channel-release = Releases only
 update-channel-release-tip = Final releases only, as tested as they get.
 update-channel-alpha = Alpha builds too
@@ -124,8 +132,8 @@ update-downloading = Downloading version { $version }…
 update-error = Could not check for updates
 update-debug = Debug builds do not update themselves
 update-install-error = Could not install the update: { $error }
+update-channel-tip = Which builds update ScMon
 
-about-title = About
 about-text = ScMon is free, with no ads and no tracking. A donation helps pay for the time that goes into every release.
 about-support = Support ScMon
 about-support-tip = Donate with PayPal
@@ -133,11 +141,18 @@ about-source = Source code
 about-bug = Report a bug
 about-bug-tip = Opens a new issue on GitHub with this version filled in
 about-community-tip = Made by the Star Citizen community: a fan project, not made by Cloud Imperium Games
+about-referral-tip = Opens the Star Citizen site with the author's referral link
+about-alpha = alpha
+about-created = Made by { $name }
+about-website = Website
+about-releases = Releases
+about-license = Free and open source under the MIT license.
 
 button-save = Save
 button-cancel = Cancel
 
 nav-access = Access
+nav-about = About
 button-close = Close
 
 access-title = Access

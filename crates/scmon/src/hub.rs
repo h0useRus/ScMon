@@ -158,6 +158,8 @@ pub struct Hub {
     pub forwarding_paused: AtomicBool,
     /// `/navigation/heading-marker` and when it was set (Unix ms).
     pub heading_marker: RwLock<Option<(scmon_model::HeadingMarker, i64)>>,
+    /// The pilot's stick at the last frame ([`crate::sticks`]).
+    pub controls: RwLock<Option<scmon_model::Controls>>,
     /// Access tokens and the OAuth requests waiting for the player.
     pub access: crate::access::Access,
     pub started: Instant,
@@ -181,6 +183,7 @@ impl Hub {
             local_error: RwLock::new(None),
             forwarding_paused: AtomicBool::new(false),
             heading_marker: RwLock::default(),
+            controls: RwLock::default(),
             access: Default::default(),
             started: Instant::now(),
         }
@@ -286,6 +289,7 @@ impl Hub {
     /// Drops the telemetry (the game closed): resources become unavailable.
     pub fn clear_snapshot(&self) {
         *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = Snapshot::default();
+        *self.controls.write().unwrap_or_else(|e| e.into_inner()) = None;
         *self.catalog.write().unwrap_or_else(|e| e.into_inner()) = None;
         let _ = self.frames.send(());
     }

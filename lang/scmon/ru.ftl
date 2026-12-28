@@ -54,6 +54,8 @@ game-title = Клиент игры
 game-channel = Какой клиент
 channel-auto = Авто (запущенный)
 game-port-from-log = Брать порт телеметрии из Game.log
+game-joystick = Данные джойстика
+game-joystick-help = Читает оси тангажа, крена и рыскания, которыми вы управляете (в том числе vJoy от Joystick Gobloon), и использует их, только когда игра не передаёт вращение: символ самолёта в ScCoPilot движется за джойстиком и в космосе. Находит оси, которые вы сами назначили в настройках игры (X, Y, Z или вращение Z), но не назначения игры по умолчанию.
 game-passphrase = Пароль телеметрии
 game-passphrase-show = Показать пароль
 game-passphrase-hide = Скрыть пароль
@@ -61,17 +63,23 @@ game-passphrase-help = Скопируйте его в игре: Options > Comms,
 game-ports = Порты для попыток
 game-ports-help = Если в Game.log порта нет. Известные: 2942, 29420.
 game-assume = Считать, что игра запущена
-game-assume-help = Для разработки со scmon-mock: подключаться без процесса StarCitizen.exe.
+game-assume-help = Для разработки со scmon-mock: подключаться без процесса StarCitizen.exe. Настоящая игра, пока это включено, не учитывается.
 game-enable = Включить телеметрию
 game-enable-help = Включается в игре: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry (для команд — ещё Game Telemetry Actions). Или добавьте строки в user.cfg запущенного канала.
+game-port-title = Порт телеметрии
+game-joystick-title = Джойстик
+game-developer = Разработка
 
 api-title = Локальный API
 api-port = Порт
 api-lan = Разрешить доступ из локальной сети
 api-lan-help = Подключаться смогут планшеты и телефоны. Запросам с других компьютеров нужен токен доступа (страница «Доступ») или постоянный токен ниже, у которого есть все права.
+api-lan-address = Адрес для ScCoPilot на телефоне или планшете:
 api-token = Постоянный токен (все права)
 api-generate = Сгенерировать токен
 api-rate = Предел частоты потоков
+api-lan-title = Локальная сеть
+api-token-title = Постоянный токен
 
 fwd-title = Отправка на сторонний сайт
 fwd-enabled = Отправлять телеметрию на сайт
@@ -98,7 +106,6 @@ osc-address = OSC-адрес
 osc-add = Добавить значение
 osc-received = Принято
 
-general-title = Общие
 general-autostart = Запускать при входе в систему (в трее)
 general-language = Язык
 language-system = Системный
@@ -107,10 +114,11 @@ log-all = Всё
 log-important = Важное
 log-critical = Только ошибки
 general-open-log = Открыть журнал
+general-startup = Запуск
+general-appearance = Вид
+general-log-level = Что записывать
 
-update-title = Обновления
 update-on-start = Проверять новую версию при запуске и устанавливать её
-update-channel = Обновлять до
 update-channel-release = Только релизы
 update-channel-release-tip = Только финальные релизы, проверенные лучше всего.
 update-channel-alpha = Также альфа-сборки
@@ -124,8 +132,8 @@ update-downloading = Загружаем версию { $version }…
 update-error = Не удалось проверить обновления
 update-debug = Отладочные сборки не обновляются сами
 update-install-error = Не удалось установить обновление: { $error }
+update-channel-tip = Какие сборки обновляют ScMon
 
-about-title = О программе
 about-text = ScMon бесплатен, без рекламы и слежки. Пожертвование помогает оплатить время, которое уходит на каждый выпуск.
 about-support = Поддержать ScMon
 about-support-tip = Пожертвовать через PayPal
@@ -133,11 +141,18 @@ about-source = Исходный код
 about-bug = Сообщить об ошибке
 about-bug-tip = Открывает новую задачу на GitHub с уже указанной версией
 about-community-tip = Сделано сообществом Star Citizen: фанатский проект, не созданный Cloud Imperium Games
+about-referral-tip = Открывает сайт Star Citizen по реферальной ссылке автора
+about-alpha = альфа
+about-created = Автор: { $name }
+about-website = Сайт
+about-releases = Выпуски
+about-license = Бесплатно и с открытым кодом, лицензия MIT.
 
 button-save = Сохранить
 button-cancel = Отмена
 
 nav-access = Доступ
+nav-about = О программе
 button-close = Закрыть
 
 access-title = Доступ

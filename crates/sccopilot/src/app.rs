@@ -147,7 +147,7 @@ pub struct CoPilot {
     pub live: Live,
     pub cmd: Commander,
     /// Ground proximity warnings (own thread and stream).
-    pub gpws: crate::gpws::Gpws,
+    pub messages: crate::messages::Messages,
     /// The screen shown in the main window (index in the layout).
     pub screen: usize,
     /// The layout editor is on.
@@ -171,12 +171,14 @@ pub struct CoPilot {
     pub cleared_at_ms: i64,
     /// The game's action catalog (5.x): what the buttons may send.
     pub game_actions: Option<Vec<GameAction>>,
+    /// The dangerous button tapped once, and when: the second tap sends it.
+    pub(crate) armed: Option<(&'static str, Instant)>,
     actions_asked: Option<Instant>,
     /// The catalog request in flight (it may take seconds: never on the UI thread).
     actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
     toast: Option<(String, Color32, Instant)>,
     /// The access request to ScMon in flight (the player approves it in ScMon's window).
-    auth: Option<Receiver<Result<String, scmon_client::Error>>>,
+    auth: Option<Receiver<Result<scmon_client::Granted, scmon_client::Error>>>,
     auth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Access was asked for by itself once this run (again only by the button).
     auth_asked: bool,
@@ -188,7 +190,11 @@ pub struct CoPilot {
     own_off: bool,
     /// ScMon refused a command (401, or a scope missing).
     refused: bool,
+    /// The search for ScMon on the local network (phones and tablets).
+    pub finder: crate::connect::Finder,
     show_settings: bool,
+    /// The Messages tab of the settings, else the general one.
+    message_tab: bool,
     draft: Settings,
     fullscreen: bool,
     skin: crate::skin::Switcher,
@@ -201,10 +207,10 @@ pub struct CoPilot {
 }
 
 /// The height of every control in the top bar.
-const BAR_H: f32 = 36.0;
+pub(crate) const BAR_H: f32 = 36.0;
 
 /// A framed box of the top bar, `width` wide, for its caller to draw in.
-fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
+pub(crate) fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(width, BAR_H), Sense::hover());
     let p = ui.painter();
     p.skin_fill(rect, 3.0, col::panel());
@@ -212,10 +218,40 @@ fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
     rect
 }
 
+/// The id and name ScCoPilot asks ScMon for access with: a phone or tablet under its own, so
+/// the player tells the devices apart and one's request does not replace another's. `own`: this
+/// device's random id, for two of the same model.
+fn program(device: Option<String>, own: &str) -> (String, String) {
+    let Some(device) = device else {
+        return (COPILOT.into(), "ScCoPilot".into());
+    };
+    let id: String = device
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(40)
+        .collect();
+    (
+        format!("{COPILOT}-{id}-{own}"),
+        format!("ScCoPilot · {device} ({own})"),
+    )
+}
+
+fn client_of(s: &Settings) -> Client {
+    Client::new(&s.url, Some(&s.token), Some(&s.identity_key))
+}
+
 impl CoPilot {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings) -> Self {
         sc_ui::install(&cc.egui_ctx);
-        cc.egui_ctx.set_zoom_factor(settings.zoom.clamp(0.6, 2.0));
+        if !crate::MOBILE {
+            cc.egui_ctx.set_zoom_factor(settings.zoom.clamp(0.6, 2.0));
+        }
         let mut i18n = I18n::new(crate::LANGUAGES, None);
         let lang = if settings.language.is_empty() {
             crate::platform::system_language().to_string()
@@ -223,17 +259,15 @@ impl CoPilot {
             settings.language.clone()
         };
         i18n.set_language(&lang);
-        let client = Client::new(&settings.url, Some(&settings.token));
+        let mut settings = settings;
+        if crate::MOBILE {
+            settings.drop_unprovable();
+        }
+        let client = client_of(&settings);
         let ctx = cc.egui_ctx.clone();
         let live = Live::start(&client, RESOURCES, STREAM_HZ, move || ctx.request_repaint());
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
-        let gpws = crate::gpws::Gpws::start(
-            &client,
-            settings.terrain_warning,
-            settings.sound,
-            cc.egui_ctx.clone(),
-        );
-        let mut settings = settings;
+        let messages = crate::messages::Messages::start(&client, &settings, cc.egui_ctx.clone());
         settings.layout.normalize();
         let screen = settings
             .layout
@@ -254,13 +288,14 @@ impl CoPilot {
             client,
             live,
             cmd,
-            gpws,
+            messages,
             mfd_pages: Default::default(),
             history: Default::default(),
             chart: 0,
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
             game_actions: None,
+            armed: None,
             actions_asked: None,
             actions_rx: None,
             toast: None,
@@ -271,7 +306,9 @@ impl CoPilot {
             own_at: None,
             own_off: false,
             refused: false,
+            finder: Default::default(),
             show_settings: false,
+            message_tab: false,
             fullscreen: false,
             skin: Default::default(),
             #[cfg(debug_assertions)]
@@ -295,20 +332,35 @@ impl CoPilot {
     }
 
     fn reconnect(&mut self, ctx: &egui::Context) {
-        self.client = Client::new(&self.settings.url, Some(&self.settings.token));
+        self.client = client_of(&self.settings);
         let c = ctx.clone();
         self.live = Live::start(&self.client, RESOURCES, STREAM_HZ, move || {
             c.request_repaint()
         });
         self.cmd = Commander::new(self.client.clone(), ctx.clone());
-        self.gpws = crate::gpws::Gpws::start(
-            &self.client,
-            self.settings.terrain_warning,
-            self.settings.sound,
-            ctx.clone(),
-        );
+        self.messages = crate::messages::Messages::start(&self.client, &self.settings, ctx.clone());
         self.game_actions = None;
         self.actions_rx = None;
+    }
+
+    /// Saves the settings after another ScMon was chosen and connects to it.
+    pub fn settings_replaced(&mut self, ctx: &egui::Context) {
+        self.draft = self.settings.clone();
+        settings::save(&self.settings);
+        self.drop_requests();
+        self.reconnect(ctx);
+    }
+
+    /// Another ScMon: the last one's answer to a request for a token is not for it.
+    fn drop_requests(&mut self) {
+        self.auth_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.auth = None;
+        self.auth_asked = false;
+        self.own = None;
+        self.own_at = None;
+        self.own_off = false;
+        self.refused = false;
     }
 
     /// Asks ScMon for an access token: ScMon shows the request in its window.
@@ -318,6 +370,12 @@ impl CoPilot {
         }
         self.auth_asked = true;
         self.auth_cancel = Default::default();
+        if crate::MOBILE && self.settings.device_id.is_empty() {
+            self.settings.device_id = scmon_client::random_id();
+            self.draft.device_id = self.settings.device_id.clone();
+            settings::save(&self.settings);
+        }
+        let own = self.settings.device_id.clone();
         let (tx, rx) = mpsc::channel();
         let (base, cancel, ctx) = (
             self.settings.url.clone(),
@@ -326,8 +384,14 @@ impl CoPilot {
         );
         std::thread::spawn(move || {
             // Everything the panels read and the buttons send, and the channel switch.
-            let scopes = copilot_scopes();
-            let r = scmon_client::authorize(&base, COPILOT, "ScCoPilot", &scopes, &cancel);
+            let mut scopes = copilot_scopes();
+            // The tablet's EJECT, SELF DESTRUCT and EMERGENCY EXIT: the player sees this right
+            // in ScMon's request. The desktop has no such buttons and does not ask for it.
+            if crate::MOBILE && !crate::platform::phone() {
+                scopes.push(EMERGENCY);
+            }
+            let (id, name) = program(crate::platform::device(), &own);
+            let r = scmon_client::authorize(&base, &id, &name, &scopes, &cancel);
             let _ = tx.send(r);
             ctx.request_repaint();
         });
@@ -352,8 +416,8 @@ impl CoPilot {
                     // pause between failed tries.
                     self.own_at = Instant::now().checked_sub(OWN_RETRY - OWN_AGAIN);
                     if token != self.settings.token {
-                        self.settings.token = token.clone();
-                        self.draft.token = token;
+                        // On this computer: no proof needed.
+                        self.keep_token(token, String::new());
                         settings::save(&self.settings);
                         self.reconnect(ctx);
                     }
@@ -398,6 +462,13 @@ impl CoPilot {
         self.own = Some(rx);
     }
 
+    fn keep_token(&mut self, token: String, identity_key: String) {
+        for s in [&mut self.settings, &mut self.draft] {
+            s.token = token.clone();
+            s.identity_key = identity_key.clone();
+        }
+    }
+
     /// The access request's answer: the token is kept and used from now on.
     fn poll_access(&mut self, ctx: &egui::Context) {
         self.poll_own(ctx);
@@ -410,11 +481,14 @@ impl CoPilot {
             return;
         };
         match rx.try_recv() {
-            Ok(Ok(token)) => {
+            Ok(Ok(g)) if crate::MOBILE && g.identity_key.is_none() => {
+                self.auth = None;
+                self.toast = Some((self.tr("access-old-scmon"), col::bad(), Instant::now()));
+            }
+            Ok(Ok(g)) => {
                 self.auth = None;
                 self.refused = false;
-                self.settings.token = token.clone();
-                self.draft.token = token;
+                self.keep_token(g.token, g.identity_key.unwrap_or_default());
                 settings::save(&self.settings);
                 self.reconnect(ctx);
                 self.toast = Some((self.tr("access-granted"), col::ok(), Instant::now()));
@@ -464,6 +538,10 @@ impl CoPilot {
                         sc_ui::col::warn(),
                     )
                 }
+                Err(scmon_client::Error::Unproven) => (
+                    format!("{label}: {}", self.tr("connect-unproven")),
+                    col::bad(),
+                ),
                 Err(e) => (format!("{label}: {e}"), col::bad()),
             };
             self.toast = Some((text, color, Instant::now()));
@@ -513,8 +591,7 @@ impl CoPilot {
                     .square(ui, icon::GEAR_SIX, &self.tr("settings"))
                     .clicked()
                 {
-                    self.draft = self.settings.clone();
-                    self.show_settings = true;
+                    self.open_settings();
                 }
                 if self
                     .square(ui, icon::ARROW_SQUARE_OUT, &self.tr("screen-detach"))
@@ -554,7 +631,7 @@ impl CoPilot {
                 ui.painter()
                     .galley(rect.center() - g.size() / 2.0, g, col::text());
                 self.link_pill(ui);
-                self.channel_switch(ui);
+                self.channel_switch(ui, 148.0);
             });
         });
     }
@@ -568,12 +645,26 @@ impl CoPilot {
         screens.iter().position(|s| !s.detached)
     }
 
-    fn select_screen(&mut self, si: usize) {
+    pub(crate) fn select_screen(&mut self, si: usize) {
         if self.screen != si {
             self.screen = si;
             self.settings.page = self.settings.layout.screens[si].id.clone();
             settings::save(&self.settings);
         }
+    }
+
+    pub(crate) fn screen_glyph(&self, si: usize) -> &'static str {
+        match self.settings.layout.screens[si].id.as_str() {
+            "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
+            "telemetry" => icon::CHART_LINE,
+            "interaction" => icon::SMILEY,
+            _ => icon::SQUARES_FOUR,
+        }
+    }
+
+    pub(crate) fn open_settings(&mut self) {
+        self.draft = self.settings.clone();
+        self.show_settings = true;
     }
 
     /// One tab per screen. A click shows it (or brings its window forward); dropping a dragged
@@ -583,12 +674,7 @@ impl CoPilot {
         let shown = self.shown_screen();
         for si in 0..self.settings.layout.screens.len() {
             let s = &self.settings.layout.screens[si];
-            let glyph = match s.id.as_str() {
-                "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
-                "telemetry" => icon::CHART_LINE,
-                "interaction" => icon::HAND_TAP,
-                _ => icon::SQUARES_FOUR,
-            };
+            let glyph = self.screen_glyph(si);
             let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
             let mut caption = self.screen_name(si);
             if detached {
@@ -722,7 +808,7 @@ impl CoPilot {
         resp
     }
 
-    fn square(&self, ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
+    pub(crate) fn square(&self, ui: &mut egui::Ui, glyph: &str, tip: &str) -> egui::Response {
         let (rect, resp) = ui.allocate_exact_size(vec2(BAR_H, BAR_H), Sense::click());
         let p = ui.painter();
         p.skin_fill(rect, 3.0, col::panel());
@@ -749,9 +835,10 @@ impl CoPilot {
         resp.on_hover_text(tip)
     }
 
-    fn link_pill(&self, ui: &mut egui::Ui) {
+    /// The link's color and the i18n key of its name.
+    pub(crate) fn link_state(&self) -> (Color32, &'static str) {
         let status = self.live.data::<SystemStatus>("system/status");
-        let (color, key) = match (&status, self.live.connected) {
+        match (&status, self.live.connected) {
             (_, false) => (col::bad(), "link-no-scmon"),
             (Some(s), true) => match s.status {
                 LinkStatus::Gray => (col::gray(), "link-gray"),
@@ -760,8 +847,11 @@ impl CoPilot {
                 LinkStatus::Red => (col::bad(), "link-red"),
             },
             (None, true) => (col::gray(), "link-gray"),
-        };
-        let tip = status.and_then(|s| s.reason).unwrap_or_default();
+        }
+    }
+
+    fn link_pill(&self, ui: &mut egui::Ui) {
+        let (color, key) = self.link_state();
         let g = ui.painter().layout_no_wrap(
             self.tr(key).to_uppercase(),
             FontId::proportional(12.0),
@@ -774,14 +864,14 @@ impl CoPilot {
         let dot = pos2(rect.right() - 17.0, rect.center().y);
         p.circle_filled(dot, 4.5, color);
         p.circle_filled(dot, 8.0, color.gamma_multiply(0.2));
-        let _ = tip;
     }
 
-    fn channel_switch(&mut self, ui: &mut egui::Ui) {
+    /// LIVE, PTU or AUTO, `width` wide.
+    pub(crate) fn channel_switch(&mut self, ui: &mut egui::Ui, width: f32) {
         let client = self.live.data::<ClientInfo>("system/client");
         let running = client.as_ref().and_then(|c| c.channel.clone());
-        const SEGMENT: f32 = 48.0;
-        let bar = bar_box(ui, 3.0 * SEGMENT + 4.0).shrink(2.0);
+        let bar = bar_box(ui, width).shrink(2.0);
+        let segment = bar.width() / 3.0;
         for (i, (label, choice)) in [("LIVE", "live"), ("PTU", "ptu"), ("AUTO", "auto")]
             .into_iter()
             .enumerate()
@@ -792,8 +882,8 @@ impl CoPilot {
                 _ => false,
             };
             let rect = egui::Rect::from_min_size(
-                bar.min + vec2(i as f32 * SEGMENT, 0.0),
-                vec2(SEGMENT, bar.height()),
+                bar.min + vec2(i as f32 * segment, 0.0),
+                vec2(segment, bar.height()),
             );
             let resp = ui.interact(rect, egui::Id::unique(("channel", choice)), Sense::click());
             let p = ui.painter();
@@ -822,6 +912,124 @@ impl CoPilot {
         }
     }
 
+    /// The Messages tab: the voice, then every message with its switches and a try-out.
+    fn message_settings(&mut self, ui: &mut egui::Ui) {
+        let sound = crate::platform::SOUND;
+        if sound {
+            let label = self.i18n.tr("set-sound");
+            ui.add(sc_ui::switch(&mut self.draft.sound, label))
+                .on_hover_text(self.i18n.tr("set-sound-hint"));
+            ui.horizontal(|ui| {
+                ui.label(self.i18n.tr("set-voice"));
+                let name = |v: &str| {
+                    self.i18n.tr(if v == crate::voice::MALE {
+                        "voice-male"
+                    } else {
+                        "voice-female"
+                    })
+                };
+                let current = name(&self.draft.voice);
+                let options = [crate::voice::FEMALE, crate::voice::MALE].map(|v| (v, name(v)));
+                egui::ComboBox::from_id_salt("voice")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for (id, name) in options {
+                            ui.selectable_value(&mut self.draft.voice, id.into(), name);
+                        }
+                    });
+                let text = format!("{}  {}", icon::PLAY, self.i18n.tr("voice-alien"));
+                if ui
+                    .button(text)
+                    .on_hover_text(self.i18n.tr("voice-alien-hint"))
+                    .clicked()
+                {
+                    self.messages.say_alien(&self.draft.voice);
+                }
+            });
+            ui.add_space(8.0);
+        }
+        egui::Grid::new("messages")
+            .num_columns(5)
+            .spacing([16.0, 8.0])
+            .show(ui, |ui| {
+                let heads = [
+                    "msg-name",
+                    "msg-threshold",
+                    "msg-show",
+                    if sound { "set-voice" } else { "" },
+                    "msg-test",
+                ];
+                for key in heads {
+                    let text = if key.is_empty() {
+                        String::new()
+                    } else {
+                        self.i18n.tr(key)
+                    };
+                    ui.label(RichText::new(text).color(col::muted()));
+                }
+                ui.end_row();
+                for m in crate::messages::Message::LISTED {
+                    let about = self.i18n.tr(&format!("msg-{}", m.id().replace('_', "-")));
+                    ui.label(RichText::new(m.label()).color(crate::pfd::message_color(m)))
+                        .on_hover_text(&about);
+                    let before = self.draft.messages.get(m.id()).copied();
+                    let mut on = before.unwrap_or_default();
+                    self.threshold_field(ui, m, &mut on);
+                    ui.add(sc_ui::switch(&mut on.show, ""));
+                    if sound {
+                        let usable = on.show && self.draft.sound;
+                        ui.add_enabled(usable, sc_ui::switch(&mut on.voice, ""));
+                    } else {
+                        ui.label("");
+                    }
+                    if on != before.unwrap_or_default() {
+                        self.draft.messages.insert(m.id().into(), on);
+                    }
+                    if ui
+                        .button(icon::PLAY)
+                        .on_hover_text(self.i18n.tr("msg-test-hint"))
+                        .clicked()
+                    {
+                        self.messages.try_out(m, &self.draft.voice);
+                    }
+                    ui.end_row();
+                }
+            });
+    }
+
+    /// Where a message begins; nothing for one without a value. The low one of a pair stays above
+    /// the critical one.
+    fn threshold_field(
+        &self,
+        ui: &mut egui::Ui,
+        m: crate::messages::Message,
+        on: &mut crate::messages::Switches,
+    ) {
+        use crate::messages::{Message, threshold};
+        let Some(t) = m.threshold() else {
+            ui.label("");
+            return;
+        };
+        let other = |m| threshold(&self.draft.messages, m);
+        let (min, max) = match m {
+            Message::HullLow => (other(Message::HullCritical) + t.step, t.max),
+            Message::ShieldsLow => (other(Message::ShieldsCritical) + t.step, t.max),
+            Message::HullCritical => (t.min, other(Message::HullLow) - t.step),
+            Message::ShieldsCritical => (t.min, other(Message::ShieldsLow) - t.step),
+            _ => (t.min, t.max),
+        };
+        let mut value = other(m);
+        let field = sc_ui::Spin::new(&mut value)
+            .range(min..=max.max(min))
+            .step(t.step)
+            .decimals(0)
+            .suffix(t.unit)
+            .width(86.0);
+        if ui.add(field).changed() {
+            on.threshold = Some(value).filter(|v| *v != t.default);
+        }
+    }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -834,96 +1042,150 @@ impl CoPilot {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                egui::Grid::new("set")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
+                ui.horizontal(|ui| {
+                    for (glyph, key, messages) in [
+                        (icon::GEAR, "set-tab-general", false),
+                        (icon::WARNING, "set-tab-messages", true),
+                    ] {
+                        let caption = self.tr(key);
+                        if self
+                            .tab(ui, self.message_tab == messages, glyph, &caption)
+                            .clicked()
+                        {
+                            self.message_tab = messages;
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                // A high zoom leaves little height: the rows scroll, Save is always in reach.
+                let room = (ui.ctx().content_rect().height() - 170.0).max(80.0);
+                egui::ScrollArea::vertical()
+                    .id_salt(self.message_tab)
+                    .max_height(room)
                     .show(ui, |ui| {
-                        ui.label(self.i18n.tr("set-url"));
-                        ui.add(sc_ui::text_field(&mut self.draft.url).desired_width(260.0));
-                        ui.end_row();
-                        ui.label(self.i18n.tr("set-token"));
+                        if self.message_tab {
+                            self.message_settings(ui);
+                            return;
+                        }
+                        egui::Grid::new("set")
+                            .num_columns(2)
+                            .spacing([12.0, 8.0])
+                            .show(ui, |ui| {
+                                // A phone chooses from the network (connect.rs) and asks by itself.
+                                if crate::MOBILE {
+                                    ui.label(self.i18n.tr("set-url"));
+                                    let text = format!(
+                                        "{}  {}",
+                                        icon::DESKTOP,
+                                        self.i18n.tr("connect-other")
+                                    );
+                                    if ui.button(text).clicked() {
+                                        self.finder.open = true;
+                                        self.show_settings = false;
+                                    }
+                                    ui.end_row();
+                                } else {
+                                    ui.label(self.i18n.tr("set-url"));
+                                    ui.add(
+                                        sc_ui::text_field(&mut self.draft.url).desired_width(260.0),
+                                    );
+                                    ui.end_row();
+                                    ui.label(self.i18n.tr("set-token"));
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            sc_ui::text_field(&mut self.draft.token)
+                                                .desired_width(230.0)
+                                                .password(true),
+                                        );
+                                        let tip = self.i18n.tr("access-ask");
+                                        if sc_ui::icon_button(
+                                            ui,
+                                            self.auth.is_none(),
+                                            icon::KEY,
+                                            &tip,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.ask_access();
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+                                ui.label(self.i18n.tr("set-language"));
+                                let mut options =
+                                    vec![(String::new(), self.i18n.tr("language-system"))];
+                                options.extend(self.i18n.languages());
+                                let current = options
+                                    .iter()
+                                    .find(|(c, _)| *c == self.draft.language)
+                                    .map(|(_, n)| n.clone())
+                                    .unwrap_or_default();
+                                egui::ComboBox::from_id_salt("lang")
+                                    .selected_text(current)
+                                    .show_ui(ui, |ui| {
+                                        for (code, name) in options {
+                                            ui.selectable_value(
+                                                &mut self.draft.language,
+                                                code,
+                                                name,
+                                            );
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label(self.i18n.tr("set-skin"));
+                                let label = |id: &str| match sc_ui::skin::by_id(id) {
+                                    Some(s) if !s.name.is_empty() => s.name.to_string(),
+                                    Some(_) => self.i18n.tr("skin-default"),
+                                    None => self.i18n.tr("skin-auto"),
+                                };
+                                let current = label(&self.draft.skin);
+                                let ids = std::iter::once(crate::skin::AUTO)
+                                    .chain(sc_ui::skin::SKINS.iter().map(|s| s.id));
+                                let options: Vec<_> = ids.map(|id| (id, label(id))).collect();
+                                egui::ComboBox::from_id_salt("skin")
+                                    .selected_text(current)
+                                    .show_ui(ui, |ui| {
+                                        for (id, name) in options {
+                                            ui.selectable_value(
+                                                &mut self.draft.skin,
+                                                id.into(),
+                                                name,
+                                            );
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text(self.i18n.tr("set-skin-hint"));
+                                ui.end_row();
+                                ui.label(self.i18n.tr("set-zoom"));
+                                ui.add(
+                                    sc_ui::Spin::new(&mut self.draft.zoom)
+                                        .range(0.6..=2.0)
+                                        .step(0.1)
+                                        .decimals(1)
+                                        .width(70.0),
+                                );
+                                ui.end_row();
+                            });
+                        // Android: always the whole screen.
+                        if !crate::MOBILE {
+                            let label = self.i18n.tr("set-on-top");
+                            ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
+                        }
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            ui.add(
-                                sc_ui::text_field(&mut self.draft.token)
-                                    .desired_width(230.0)
-                                    .password(true),
-                            );
-                            let tip = self.i18n.tr("access-ask");
-                            if sc_ui::icon_button(ui, self.auth.is_none(), icon::KEY, &tip)
+                            if ui
+                                .button(format!("{}  {}", icon::HEART, self.i18n.tr("support")))
                                 .clicked()
                             {
-                                self.ask_access();
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(crate::DONATE_URL));
                             }
+                            ui.label(
+                                RichText::new(format!("ScCoPilot {}", crate::VERSION))
+                                    .small()
+                                    .color(col::muted()),
+                            );
                         });
-                        ui.end_row();
-                        ui.label(self.i18n.tr("set-language"));
-                        let mut options = vec![(String::new(), self.i18n.tr("language-system"))];
-                        options.extend(self.i18n.languages());
-                        let current = options
-                            .iter()
-                            .find(|(c, _)| *c == self.draft.language)
-                            .map(|(_, n)| n.clone())
-                            .unwrap_or_default();
-                        egui::ComboBox::from_id_salt("lang")
-                            .selected_text(current)
-                            .show_ui(ui, |ui| {
-                                for (code, name) in options {
-                                    ui.selectable_value(&mut self.draft.language, code, name);
-                                }
-                            });
-                        ui.end_row();
-                        ui.label(self.i18n.tr("set-skin"));
-                        let label = |id: &str| match sc_ui::skin::by_id(id) {
-                            Some(s) if !s.name.is_empty() => s.name.to_string(),
-                            Some(_) => self.i18n.tr("skin-default"),
-                            None => self.i18n.tr("skin-auto"),
-                        };
-                        let current = label(&self.draft.skin);
-                        let ids = std::iter::once(crate::skin::AUTO)
-                            .chain(sc_ui::skin::SKINS.iter().map(|s| s.id));
-                        let options: Vec<_> = ids.map(|id| (id, label(id))).collect();
-                        egui::ComboBox::from_id_salt("skin")
-                            .selected_text(current)
-                            .show_ui(ui, |ui| {
-                                for (id, name) in options {
-                                    ui.selectable_value(&mut self.draft.skin, id.into(), name);
-                                }
-                            })
-                            .response
-                            .on_hover_text(self.i18n.tr("set-skin-hint"));
-                        ui.end_row();
-                        ui.label(self.i18n.tr("set-zoom"));
-                        ui.add(
-                            sc_ui::Spin::new(&mut self.draft.zoom)
-                                .range(0.6..=2.0)
-                                .step(0.1)
-                                .decimals(1)
-                                .width(70.0),
-                        );
-                        ui.end_row();
                     });
-                let label = self.i18n.tr("set-on-top");
-                ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
-                let label = self.i18n.tr("set-sound");
-                ui.add(sc_ui::switch(&mut self.draft.sound, label))
-                    .on_hover_text(self.i18n.tr("set-sound-hint"));
-                let label = self.i18n.tr("set-terrain-warning");
-                ui.add(sc_ui::switch(&mut self.draft.terrain_warning, label))
-                    .on_hover_text(self.i18n.tr("set-terrain-warning-hint"));
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(format!("{}  {}", icon::HEART, self.i18n.tr("support")))
-                        .clicked()
-                    {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(crate::DONATE_URL));
-                    }
-                    ui.label(
-                        RichText::new(format!("ScCoPilot {}", crate::VERSION))
-                            .small()
-                            .color(col::muted()),
-                    );
-                });
                 ui.add_space(8.0);
                 let buttons = [
                     sc_ui::DialogButton::primary(self.i18n.tr("save")),
@@ -942,18 +1204,27 @@ impl CoPilot {
             let reconnect =
                 self.draft.url != self.settings.url || self.draft.token != self.settings.token;
             let lang_changed = self.draft.language != self.settings.language;
+            if self.draft.url != self.settings.url {
+                self.drop_requests();
+            }
+            // A token typed in has no key.
+            if self.draft.token != self.settings.token {
+                self.draft.identity_key.clear();
+            }
+            // Another address, the token left as it was: that one is not for the new ScMon.
+            if self.draft.url != self.settings.url && self.draft.token == self.settings.token {
+                let url = std::mem::replace(&mut self.draft.url, self.settings.url.clone());
+                self.draft.use_scmon(url, None);
+            }
             self.draft.layout = self.settings.layout.clone();
             self.draft.page = self.settings.page.clone();
+            self.draft.journal_hidden = self.settings.journal_hidden.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
-            self.gpws.enabled.store(
-                self.settings.terrain_warning,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-            self.gpws
-                .sound
-                .store(self.settings.sound, std::sync::atomic::Ordering::Relaxed);
-            ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
+            self.messages.apply(&self.settings);
+            if !crate::MOBILE {
+                ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
                 if self.settings.always_on_top {
                     egui::WindowLevel::AlwaysOnTop
@@ -1006,6 +1277,10 @@ impl CoPilot {
     /// Shown while ScMon refuses ScCoPilot: waiting for the player's approval, or a button
     /// to ask again.
     fn no_access(&mut self, ui: &mut egui::Ui) {
+        let button = |ui: &mut egui::Ui, text: &str| match crate::MOBILE {
+            true => crate::connect::big(ui, text, 320.0),
+            false => ui.button(text),
+        };
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.28);
             ui.label(
@@ -1023,18 +1298,21 @@ impl CoPilot {
             if self.auth.is_some() {
                 ui.label(RichText::new(self.tr("access-waiting")).color(col::muted()));
                 ui.add_space(12.0);
-                if ui.button(self.tr("cancel")).clicked() {
+                if button(ui, &self.tr("cancel")).clicked() {
                     self.auth_cancel
                         .store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             } else {
                 ui.label(RichText::new(self.tr("access-explain")).color(col::muted()));
                 ui.add_space(12.0);
-                if ui
-                    .button(format!("{}  {}", icon::KEY, self.tr("access-ask")))
-                    .clicked()
-                {
+                if button(ui, &format!("{}  {}", icon::KEY, self.tr("access-ask"))).clicked() {
                     self.ask_access();
+                }
+            }
+            if crate::MOBILE {
+                ui.add_space(8.0);
+                if button(ui, &self.tr("connect-other")).clicked() {
+                    self.finder.open = true;
                 }
             }
         });
@@ -1042,8 +1320,12 @@ impl CoPilot {
 
     /// Shown while ScMon does not answer.
     fn no_scmon(&mut self, ui: &mut egui::Ui) {
-        if self.live.denied.is_some() {
+        if self.live.denied.is_some() && !self.finder.open {
             self.no_access(ui);
+            return;
+        }
+        if crate::MOBILE {
+            self.connect_page(ui);
             return;
         }
         ui.vertical_centered(|ui| {
@@ -1064,7 +1346,17 @@ impl CoPilot {
                 .color(col::muted()),
             );
             ui.add_space(12.0);
-            if let Some(exe) = crate::platform::scmon_exe() {
+            if self.live.unproven {
+                ui.label(RichText::new(self.tr("connect-unproven")).color(sc_ui::col::warn()));
+                ui.add_space(12.0);
+                let text = format!("{}  {}", icon::KEY, self.tr("access-ask"));
+                if ui
+                    .add_enabled(self.auth.is_none(), egui::Button::new(text))
+                    .clicked()
+                {
+                    self.ask_access();
+                }
+            } else if let Some(exe) = crate::platform::scmon_exe() {
                 if ui
                     .button(format!("{}  {}", icon::PLAY, self.tr("start-scmon")))
                     .clicked()
@@ -1076,6 +1368,31 @@ impl CoPilot {
                 ui.label(RichText::new(self.tr("scmon-missing")).color(col::muted()));
             }
         });
+    }
+
+    /// The latest message over the top edge, for a phone or tablet: it has no bottom bar, and
+    /// the buttons are at the bottom.
+    fn toast_over(&self, ctx: &egui::Context) {
+        let Some((text, color, at)) = &self.toast else {
+            return;
+        };
+        if at.elapsed() >= Duration::from_secs(4) {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("toast"))
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 10.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                // Else the area keeps the width of the message before and breaks a longer one.
+                ui.set_max_width(ctx.content_rect().width() * 0.7);
+                egui::Frame::new()
+                    .fill(col::deep())
+                    .stroke(Stroke::new(1.0, col::line()))
+                    .inner_margin(egui::Margin::symmetric(14, 8))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(text).size(15.0).color(*color));
+                    });
+            });
     }
 
     fn bottom_bar(&self, ui: &mut egui::Ui) {
@@ -1157,6 +1474,17 @@ impl eframe::App for CoPilot {
             self.fullscreen = !self.fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         }
+        if crate::MOBILE {
+            fit_screen(ctx, self.settings.zoom);
+            // Android's Back closes what is open over the dashboard.
+            if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
+                if self.show_settings {
+                    self.show_settings = false;
+                } else {
+                    self.finder.back();
+                }
+            }
+        }
         if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
             let w = [r.min.x, r.min.y, r.width(), r.height()];
             if self.settings.window != Some(w)
@@ -1174,6 +1502,22 @@ impl eframe::App for CoPilot {
         let bar = egui::Frame::new()
             .fill(col::deep())
             .inner_margin(egui::Margin::symmetric(10, 8));
+        let offline = self.finder.open || (!self.live.connected && self.live.values.is_empty());
+        if crate::MOBILE {
+            // No bars: their controls are beside the panels (mobile.rs).
+            self.sample_history();
+            let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(4);
+            egui::CentralPanel::default().frame(page).show(root, |ui| {
+                if offline {
+                    self.no_scmon(ui);
+                } else {
+                    self.mobile_screen(ui);
+                }
+            });
+            self.toast_over(&ctx);
+            self.settings_window(&ctx);
+            return;
+        }
         egui::Panel::top("top")
             .frame(bar)
             .show(root, |ui| self.top_bar(ui));
@@ -1191,7 +1535,6 @@ impl eframe::App for CoPilot {
                 .show(root, |ui| self.tray(ui, &mut ops));
         }
         let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
-        let offline = !self.live.connected && self.live.values.is_empty();
         egui::CentralPanel::default().frame(page).show(root, |ui| {
             if offline {
                 self.no_scmon(ui);
@@ -1211,6 +1554,25 @@ impl eframe::App for CoPilot {
         }
         self.settings_window(&ctx);
     }
+}
+
+/// Zooms so that the dashboard fits the screen: about 1180 x 737 points on a tablet, 1080 x 580
+/// on a phone (its actions are not under the MFDs). The zoom setting goes on top.
+fn fit_screen(ctx: &egui::Context, zoom: f32) {
+    let size = ctx.content_rect().size() * ctx.zoom_factor();
+    let fit = fit_zoom(size, crate::platform::phone()) * zoom.clamp(0.6, 2.0);
+    if (fit - ctx.zoom_factor()).abs() > 0.005 {
+        ctx.set_zoom_factor(fit);
+    }
+}
+
+fn fit_zoom(size: egui::Vec2, phone: bool) -> f32 {
+    let (w, h) = if phone {
+        (1080.0, 580.0)
+    } else {
+        (1180.0, 737.0)
+    };
+    (size.x / w).min(size.y / h).clamp(0.45, 2.0)
 }
 
 /// A card that fills its cell.

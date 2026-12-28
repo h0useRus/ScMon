@@ -17,7 +17,7 @@ path = "src/bin/mock.rs"
 scmon-model = { workspace = true, features = ["openapi"] }
 sc-ui.workspace = true
 gob-i18n.workspace = true
-eframe.workspace = true
+eframe = { workspace = true, features = ["accesskit", "wayland", "x11"] }
 tray-icon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -39,7 +39,7 @@ sysinfo.workspace = true
 rosc.workspace = true
 image.workspace = true
 regex.workspace = true
-ureq.workspace = true
+ureq = { workspace = true, features = ["native-tls"] }
 semver.workspace = true
 sha2.workspace = true
 zip.workspace = true
@@ -51,14 +51,16 @@ getrandom.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 gtk.workspace = true
-winit.workspace = true
+winit = { workspace = true, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Media_Multimedia",
     "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_System_ProcessStatus",

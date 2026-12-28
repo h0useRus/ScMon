@@ -54,6 +54,9 @@ pub struct GameSettings {
     pub ports: Vec<u16>,
     /// Treat the game as running even without its process (development with the mock).
     pub assume_running: bool,
+    /// Add the joystick (Joystick Gobloon's vJoy output or the stick itself) to the flight data
+    /// where the game sends no rotation: in space (`vehicle/flight` `controls`).
+    pub joystick: bool,
     /// The game's telemetry passphrase (5.0+: Options > Comms, FOIP, VR & Head Tracking >
     /// Game Telemetry Passphrase), sent as `authorization: Bearer <passphrase>` on every call.
     /// Empty: `server.game.telemetry.passphrase` from the channel's user.cfg, if set there.
@@ -67,6 +70,7 @@ impl Default for GameSettings {
             port_from_log: true,
             ports: vec![2942, 29420],
             assume_running: false,
+            joystick: false,
             passphrase: String::new(),
         }
     }

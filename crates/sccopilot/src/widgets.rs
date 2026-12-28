@@ -279,6 +279,8 @@ pub enum Lamp {
     Advisory,
     Caution,
     Warning,
+    /// A button that must not be pressed by mistake: red all the time, without the glow.
+    Danger,
 }
 
 /// An annunciator's frame and fill in `rect`; true when lit (a flashing one is dark part of the
@@ -289,14 +291,14 @@ fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64)
         Lamp::Off => col::line_strong(),
         Lamp::Advisory => col::ok(),
         Lamp::Caution => col::warn(),
-        Lamp::Warning => col::bad(),
+        Lamp::Warning | Lamp::Danger => col::bad(),
     };
     let lit = lamp != Lamp::Off && on;
     p.skin_fill(
         rect,
         3.0,
         if lit {
-            color.gamma_multiply(0.12)
+            color.gamma_multiply(if lamp == Lamp::Danger { 0.3 } else { 0.12 })
         } else {
             col::panel_2()
         },
@@ -310,7 +312,7 @@ fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64)
         ),
         StrokeKind::Inside,
     );
-    if lit {
+    if lit && lamp != Lamp::Danger {
         p.skin_frame(
             rect.expand(2.0),
             4.0,
@@ -367,32 +369,48 @@ pub fn annunciator(
     );
     let p = ui.painter();
     let lit = lamp_frame(p, rect, lamp, flashing, t);
-    let tc = if lit {
+    // Without a mouse nothing else tells a button that works from one that does not.
+    let tc = if lit || (crate::MOBILE && clickable) {
         col::text()
     } else {
         col::muted().gamma_multiply(0.7)
     };
+    // A tablet's tall tiles have larger text.
+    let k = (size.y / 64.0).clamp(1.0, 1.5);
     if sub.is_empty() {
         p.text(
             rect.center(),
             Align2::CENTER_CENTER,
             text,
-            FontId::proportional(12.5),
+            FontId::proportional(12.5 * k),
             tc,
+        );
+    } else if size.y < 34.0 && size.x >= 110.0 {
+        // Too low for two lines: side by side.
+        let main = p.layout_no_wrap(text.to_owned(), FontId::proportional(12.5), tc);
+        let dim = tc.gamma_multiply(0.8);
+        let more = p.layout_no_wrap(sub.to_owned(), FontId::proportional(10.0), dim);
+        let left = rect.center().x - (main.size().x + 6.0 + more.size().x) / 2.0;
+        let (main_w, main_h, more_h) = (main.size().x, main.size().y, more.size().y);
+        p.galley(pos2(left, rect.center().y - main_h / 2.0), main, tc);
+        p.galley(
+            pos2(left + main_w + 6.0, rect.center().y - more_h / 2.0),
+            more,
+            dim,
         );
     } else {
         p.text(
-            rect.center() - vec2(0.0, 6.0),
+            rect.center() - vec2(0.0, 6.0 * k),
             Align2::CENTER_CENTER,
             text,
-            FontId::proportional(12.0),
+            FontId::proportional(12.0 * k),
             tc,
         );
         p.text(
-            rect.center() + vec2(0.0, 8.0),
+            rect.center() + vec2(0.0, 8.0 * k),
             Align2::CENTER_CENTER,
             sub,
-            FontId::proportional(9.5),
+            FontId::proportional(9.5 * k),
             tc.gamma_multiply(0.8),
         );
     }

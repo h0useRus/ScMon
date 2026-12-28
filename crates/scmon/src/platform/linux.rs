@@ -432,6 +432,44 @@ pub fn peer_exe(client: std::net::SocketAddr, server_port: u16) -> Option<std::p
     None
 }
 
+/// The addresses of this computer's network cards (Ethernet, Wi-Fi): the interfaces with a
+/// device behind them, so no VPN tunnels, bridges or containers.
+pub fn lan_addresses() -> Vec<std::net::Ipv4Addr> {
+    let mut out = Vec::new();
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs makes the list, read only until freeifaddrs; an address of family
+    // AF_INET is a sockaddr_in.
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return out;
+        }
+        let mut next = list;
+        while let Some(i) = next.as_ref() {
+            next = i.ifa_next;
+            if i.ifa_flags & libc::IFF_UP as libc::c_uint == 0 || i.ifa_addr.is_null() {
+                continue;
+            }
+            let name = std::ffi::CStr::from_ptr(i.ifa_name).to_string_lossy();
+            let device = Path::new("/sys/class/net").join(&*name).join("device");
+            if libc::c_int::from((*i.ifa_addr).sa_family) == libc::AF_INET && device.exists() {
+                let a = i.ifa_addr.cast::<libc::sockaddr_in>().read_unaligned();
+                out.push(std::net::Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr)));
+            }
+        }
+        libc::freeifaddrs(list);
+    }
+    out
+}
+
+/// Sticks are read only on Windows so far.
+pub fn sticks() -> Vec<crate::sticks::Stick> {
+    Vec::new()
+}
+
+pub fn stick_axis(_id: u32, _axis: crate::sticks::Axis) -> Option<f32> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

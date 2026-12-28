@@ -65,6 +65,7 @@ pub struct Vitals {
     pub body_temperature_c: Option<Gauge>,
     pub heart_rate_bpm: f32,
     pub gravity_g: f32,
+    /// Around the player, in atmospheres (1.0 = sea level on Earth).
     pub pressure: f32,
     pub intoxication_level: i32,
     /// Injuries by body part; null while the game does not report them (no build sends them
