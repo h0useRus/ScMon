@@ -41,10 +41,9 @@ pub struct Settings {
     /// The switch of the terrain messages before each had its own; only read.
     #[serde(skip_serializing)]
     pub terrain_warning: Option<bool>,
-    /// The messages spoken; off by default.
+    /// The messages spoken here, on another device than ScMon's computer; off by default.
     pub sound: bool,
-    /// The voice: `female` or `male`.
-    pub voice: String,
+    pub voice: scmon_model::Voice,
     /// The skin: `auto` (by the vehicle's manufacturer) or a skin's id (`default`, `drake`...).
     pub skin: String,
     /// UI zoom (1.0 = 100 %).
@@ -60,8 +59,10 @@ pub struct Settings {
     pub known: Vec<Known>,
     /// The types of journal entries not shown ([crate::character::JournalType::id]).
     pub journal_hidden: std::collections::BTreeSet<String>,
-    /// Which messages are shown and spoken.
-    pub messages: crate::messages::Choice,
+    /// Which messages were shown and spoken before ScMon found them: kept for ScMon, which takes
+    /// them over.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub messages: scmon_model::MessageChoice,
     /// The screens and their blocks.
     pub layout: crate::layout::Layout,
 }
@@ -77,7 +78,7 @@ impl Default for Settings {
             always_on_top: false,
             terrain_warning: None,
             sound: false,
-            voice: crate::voice::FEMALE.into(),
+            voice: Default::default(),
             skin: crate::skin::AUTO.into(),
             zoom: 1.0,
             window: None,
@@ -194,7 +195,7 @@ pub fn load() -> Settings {
 fn parse(text: &str) -> Option<Settings> {
     let mut s: Settings = toml::from_str(text).ok()?;
     if s.terrain_warning.take() == Some(false) {
-        for m in crate::messages::Message::ALL {
+        for m in scmon_model::Message::ALL {
             if m.is_terrain() {
                 s.messages.entry(m.id().into()).or_default().show = false;
             }

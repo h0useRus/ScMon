@@ -4349,6 +4349,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sc-voice"
+version = "0.1.0"
+dependencies = [
+ "scmon-model",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "sccopilot"
 version = "0.1.0"
 dependencies = [
@@ -4359,6 +4367,7 @@ dependencies = [
  "jni",
  "libc",
  "sc-ui",
+ "sc-voice",
  "scmon-client",
  "scmon-model",
  "serde",
@@ -4401,6 +4410,7 @@ dependencies = [
  "reqwest",
  "rosc",
  "sc-ui",
+ "sc-voice",
  "scmon-model",
  "semver",
  "serde",

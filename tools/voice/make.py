@@ -1,9 +1,9 @@
-"""Makes ScCoPilot's voice lines (crates/sccopilot/assets/voice/<voice>/<human|alien>/<line>.wav).
+"""Makes the voice lines (crates/sc-voice/assets/<voice>/<human|alien>/<line>.wav).
 
 Speech: Kokoro-82M (Apache 2.0, https://huggingface.co/hexgrad/Kokoro-82M) through kokoro-onnx, all on
 this computer; then our own treatment. See README.md here.
 
-    python make.py --model kokoro-v1.0.onnx --voices voices-v1.0.bin --out ../../crates/sccopilot/assets/voice
+    python make.py --model kokoro-v1.0.onnx --voices voices-v1.0.bin --out ../../crates/sc-voice/assets
 """
 
 import argparse
@@ -36,7 +36,7 @@ LINES = {
 
 # The app's voices: Kokoro voice, pitch of the synthetic tone in Hz.
 VOICES = {"female": ("af_bella", 196.0), "male": ("am_michael", 98.0)}
-# The treatment by whose ship it is (voice.rs `alien`): a ship's computer, or half synthetic.
+# The treatment by whose ship it is (makers.rs `alien`): a ship's computer, or half synthetic.
 STYLES = ("human", "alien")
 
 

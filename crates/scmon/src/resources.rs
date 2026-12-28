@@ -16,6 +16,7 @@ pub struct View {
     pub forwarding: ForwardingStatus,
     pub heading_marker: Option<(HeadingMarker, i64)>,
     pub controls: Option<Controls>,
+    pub messages: Messages,
 }
 
 impl View {
@@ -36,6 +37,7 @@ impl View {
                 .unwrap_or_else(|e| e.into_inner())
                 .clone(),
             controls: *hub.controls.read().unwrap_or_else(|e| e.into_inner()),
+            messages: hub.messages.now(),
         }
     }
 
@@ -166,6 +168,13 @@ impl View {
     pub fn warnings(&self) -> Envelope<Warnings> {
         self.sec(&self.snap.vehicle, map::warnings)
     }
+    /// ScMon's own; also there without a vehicle while one is tried out.
+    pub fn messages(&self) -> Envelope<Messages> {
+        if self.messages.test.is_some() {
+            return self.always(self.messages.clone());
+        }
+        self.sec(&self.snap.vehicle, |_| Some(self.messages.clone()))
+    }
     pub fn hud(&self) -> Envelope<Hud> {
         self.sec(&self.snap.vehicle, map::hud)
     }
@@ -230,6 +239,7 @@ impl View {
             "vehicle/master-mode" => j(self.master_mode()),
             "vehicle/quantum" => j(self.quantum()),
             "vehicle/warnings" => j(self.warnings()),
+            "vehicle/messages" => j(self.messages()),
             "vehicle/hud" => j(self.hud()),
             "vehicle/weapons" => j(self.weapons()),
             "vehicle/countermeasures" => j(self.countermeasures()),

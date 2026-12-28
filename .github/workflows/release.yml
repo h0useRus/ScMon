@@ -212,11 +212,11 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item target\release\ScMon.exe $dir
           Copy-Item target\release\ScCoPilot.exe $dir
-          Copy-Item LICENSE $dir
+          Copy-Item LICENSE, NOTICE $dir
           # An empty settings.toml next to the exe makes ScMon keep its settings and log there.
           Set-Content "$dir\settings.toml" "# ScMon settings (portable: kept next to ScMon.exe)" -Encoding utf8NoBOM
           # What an update of this copy replaces (update.rs; never settings.toml).
-          Set-Content "$dir\files.gob" 'files = ["ScMon.exe", "ScCoPilot.exe", "LICENSE"]' -Encoding utf8NoBOM
+          Set-Content "$dir\files.gob" 'files = ["ScMon.exe", "ScCoPilot.exe", "LICENSE", "NOTICE"]' -Encoding utf8NoBOM
           Compress-Archive -Path $dir -DestinationPath "target\ScMon-${{ steps.version.outputs.version }}-portable.zip" -Force
 
       - uses: actions/upload-artifact@v7

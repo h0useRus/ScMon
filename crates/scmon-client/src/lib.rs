@@ -169,6 +169,8 @@ impl Client {
 pub enum Msg {
     Connected,
     Disconnected(String),
+    /// ScMon answered the stream with another error status: 400, it does not know a resource.
+    Refused(u16),
     /// ScMon refused the stream: 401 (a token is wanted, or this one is no good) or 403 (the
     /// token lacks a scope).
     Denied(u16),
@@ -206,7 +208,7 @@ impl Inbox {
                 }
             }
             // The values before it are void.
-            Msg::Disconnected(_) | Msg::Denied(_) | Msg::Unproven => {
+            Msg::Disconnected(_) | Msg::Refused(_) | Msg::Denied(_) | Msg::Unproven => {
                 q.retain(|m| matches!(m, Msg::Event(_)))
             }
             Msg::Connected => {}
@@ -230,6 +232,9 @@ pub struct Live {
     pub last_update: Option<Instant>,
     /// ScMon refused the stream (401 or 403) on the last try.
     pub denied: Option<u16>,
+    /// ScMon answered the last try with this other error (400: an older one, that does not know
+    /// a resource asked for).
+    pub refused: Option<u16>,
     /// The last try found another computer than the ScMon that gave the token.
     pub unproven: bool,
 }
@@ -269,6 +274,7 @@ impl Live {
             last_error: None,
             last_update: None,
             denied: None,
+            refused: None,
             unproven: false,
         }
     }
@@ -278,6 +284,10 @@ impl Live {
         for msg in self.inbox.take() {
             if !matches!(msg, Msg::Update(_) | Msg::Event(_)) {
                 self.unproven = matches!(msg, Msg::Unproven);
+                self.refused = match msg {
+                    Msg::Refused(status) => Some(status),
+                    _ => None,
+                };
             }
             match msg {
                 Msg::Connected => {
@@ -295,6 +305,12 @@ impl Live {
                     self.connected = false;
                     self.denied = None;
                     self.last_error = Some(Error::Unproven.to_string());
+                    self.values.clear();
+                }
+                Msg::Refused(status) => {
+                    self.connected = false;
+                    self.denied = None;
+                    self.last_error = Some(format!("HTTP {status}"));
                     self.values.clear();
                 }
                 Msg::Disconnected(e) => {
@@ -391,6 +407,10 @@ fn follow(path: String, client: Client, inbox: &Inbox, stop: &AtomicBool, wake: 
                 inbox.push(Msg::Denied(status));
                 wake();
             }
+            Err(ureq::Error::StatusCode(status)) => {
+                inbox.push(Msg::Refused(status));
+                wake();
+            }
             Err(e) => {
                 inbox.push(Msg::Disconnected(e.to_string()));
                 wake();
@@ -476,6 +496,7 @@ mod tests {
             last_error: None,
             last_update: None,
             denied: None,
+            refused: None,
             unproven: false,
         };
         live.inbox.push(Msg::Unproven);

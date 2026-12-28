@@ -24,12 +24,11 @@ pub enum Callout {
 pub const TERRAIN_S: f32 = 30.0;
 pub const PULL_UP_S: f32 = 10.0;
 /// Nothing above this radar altitude (descents from orbit) or below this one (touching down).
-pub const CEILING_M: f32 = 3000.0;
+const CEILING_M: f32 = scmon_model::TERRAIN_M;
 const FLOOR_M: f32 = 8.0;
 /// Closing slower than this never warns.
 const MIN_CLOSURE_MPS: f32 = 2.0;
-/// TOO LOW TERRAIN: below this radar altitude, faster than this.
-pub const TOO_LOW_M: f32 = 25.0;
+/// TOO LOW TERRAIN: only faster than this.
 const TOO_LOW_SPEED_MPS: f32 = 50.0;
 const RAISE_S: f64 = 0.4;
 const LOWER_S: f64 = 1.5;
@@ -156,7 +155,7 @@ mod tests {
             speed_mps: speed,
             flying: true,
             terrain_m: CEILING_M,
-            too_low_m: TOO_LOW_M,
+            too_low_m: scmon_model::TOO_LOW_M,
             ..Default::default()
         }
     }

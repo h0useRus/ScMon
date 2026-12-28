@@ -1,0 +1,541 @@
+//! The overlay on top of the game (borderless or windowed; exclusive full screen draws over
+//! every window). Every element is a small transparent window of its own, so the game's picture
+//! is covered only where there is something to read. They never take clicks or the focus, except
+//! while the layout is edited: then they are dragged into place and sized by their corner.
+//!
+//! The main window says what they show (`logic`, which runs in the tray too); the windows,
+//! viewports of their own, only draw it and keep themselves in place.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use eframe::egui::text::{LayoutJob, TextWrapping};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
+};
+use sc_ui::skin::{self, Skin};
+use sc_ui::{Skinned as _, col};
+use scmon_model::{Hotkey, OVERLAY_SCALE, OverlayElement, OverlaySettings};
+
+use crate::platform::{self, HotkeyThread, Screen};
+
+/// The screen height at which an element's sizes below are pixels.
+const DESIGN_HEIGHT: f32 = 1080.0;
+/// The size changes in these steps while the corner is pulled: every size is a new set of
+/// letters in the font's texture.
+const SCALE_STEP: f32 = 0.05;
+/// The corner that changes the size, in points.
+const GRIP: f32 = 18.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Element {
+    Warnings,
+    Scan,
+    Panel,
+}
+
+impl Element {
+    pub const ALL: [Element; 3] = [Element::Warnings, Element::Scan, Element::Panel];
+
+    fn viewport(self) -> egui::ViewportId {
+        egui::ViewportId::from_hash_of(("overlay", self as u8))
+    }
+
+    pub fn settings(self, s: &OverlaySettings) -> &OverlayElement {
+        match self {
+            Element::Warnings => &s.warnings,
+            Element::Scan => &s.scan,
+            Element::Panel => &s.panel,
+        }
+    }
+
+    pub fn settings_mut(self, s: &mut OverlaySettings) -> &mut OverlayElement {
+        match self {
+            Element::Warnings => &mut s.warnings,
+            Element::Scan => &mut s.scan,
+            Element::Panel => &mut s.panel,
+        }
+    }
+}
+
+/// What an element shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Content {
+    /// The messages in force, the most urgent first and largest: its text and whether it is a
+    /// red warning, not an amber caution.
+    Warnings(Vec<(String, bool)>),
+    /// The number read and what it can be.
+    Scan { value: String, found: Vec<String> },
+    /// The side panel: its tabs, the open one and that one's rows.
+    Panel {
+        tabs: Vec<String>,
+        open: usize,
+        rows: Vec<(String, String)>,
+    },
+}
+
+/// What one element's window draws and where it belongs.
+#[derive(Debug, Clone, PartialEq)]
+struct Frame {
+    content: Content,
+    look: OverlayElement,
+    screen: Screen,
+    skin: Skin,
+    editing: bool,
+}
+
+/// Shared between the main window and one element's window.
+#[derive(Default)]
+struct Slot {
+    frame: Option<Frame>,
+    /// It has been put where `Frame::look` says; while editing it then goes where it is dragged.
+    placed: bool,
+    /// Where it was dragged and how large it was made, until the main window takes it.
+    moved: Option<OverlayElement>,
+}
+
+fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct Overlay {
+    slots: [Arc<Mutex<Slot>>; 3],
+    /// Flipped by the key combination.
+    hidden: Arc<AtomicBool>,
+    hotkey: Option<HotkeyThread>,
+    /// The combination the system has now.
+    hotkey_set: Option<Hotkey>,
+    /// The layout is being edited.
+    pub editing: bool,
+    /// What it looks like now.
+    pub skin: Skin,
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Self {
+            slots: Default::default(),
+            hidden: Default::default(),
+            hotkey: None,
+            hotkey_set: None,
+            editing: false,
+            skin: sc_ui::skin::DEFAULT,
+        }
+    }
+}
+
+impl Overlay {
+    /// Registers the key combination, or takes it back (`None`: the overlay is off, or a new
+    /// combination is being pressed in the settings).
+    pub fn set_hotkey(&mut self, ctx: &egui::Context, key: Option<Hotkey>) {
+        if self.hotkey_set == key {
+            return;
+        }
+        if self.hotkey.is_none() {
+            let (hidden, ctx) = (self.hidden.clone(), ctx.clone());
+            self.hotkey = platform::hotkey(Box::new(move || {
+                hidden.fetch_xor(true, Ordering::Relaxed);
+                ctx.request_repaint();
+            }));
+        }
+        if let Some(h) = &self.hotkey {
+            h.set(key);
+        }
+        self.hotkey_set = key;
+    }
+
+    /// Another program has the key combination.
+    pub fn hotkey_refused(&self) -> bool {
+        self.hotkey_set.is_some() && self.hotkey.as_ref().is_some_and(HotkeyThread::refused)
+    }
+
+    /// Shows it again: without the key combination nothing else could.
+    pub fn unhide(&self) {
+        self.hidden.store(false, Ordering::Relaxed);
+    }
+
+    pub fn hidden(&self) -> bool {
+        self.hidden.load(Ordering::Relaxed)
+    }
+
+    /// Shows the elements that have something to say on `screen` and closes the windows of the
+    /// others; called on every frame of the main window. While editing, `settings` gets where
+    /// the elements were dragged and their new sizes.
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &mut OverlaySettings,
+        screen: Option<Screen>,
+        content: impl Fn(Element) -> Option<Content>,
+    ) {
+        for (element, slot) in Element::ALL.into_iter().zip(&self.slots) {
+            let look = element.settings_mut(settings);
+            let mut s = lock(slot);
+            if let Some(moved) = s.moved.take().filter(|_| self.editing) {
+                // Its other values may have changed in the settings meanwhile.
+                (look.x, look.y, look.scale) = (moved.x, moved.y, moved.scale);
+                if let Some(f) = &mut s.frame {
+                    f.look = *look;
+                }
+            }
+            let frame = screen.filter(|_| look.show).and_then(|screen| {
+                Some(Frame {
+                    content: content(element)?,
+                    look: *look,
+                    screen,
+                    skin: self.skin,
+                    editing: self.editing,
+                })
+            });
+            let Some(frame) = frame else {
+                *s = Slot::default();
+                continue;
+            };
+            let changed = s.frame.as_ref() != Some(&frame);
+            if s.frame.as_ref().is_none_or(|f| {
+                (f.look.x, f.look.y, f.screen, f.editing)
+                    != (frame.look.x, frame.look.y, frame.screen, frame.editing)
+            }) {
+                s.placed = false;
+            }
+            // A guess for the first moment; the window corrects it itself (its size and the
+            // scaling of its screen are not known here).
+            let ppp = ctx.pixels_per_point();
+            let start = pos2(
+                frame.screen.x as f32 + frame.look.x * frame.screen.width as f32,
+                frame.screen.y as f32 + frame.look.y * frame.screen.height as f32,
+            ) / ppp;
+            s.frame = Some(frame);
+            drop(s);
+            if changed {
+                ctx.request_repaint_of(element.viewport());
+            }
+            let builder = egui::ViewportBuilder::default()
+                .with_title("ScMon overlay")
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_resizable(false)
+                .with_always_on_top()
+                .with_taskbar(false)
+                .with_active(false)
+                .with_mouse_passthrough(!self.editing);
+            // Only for a new window: later it would fight the drag.
+            let id = element.viewport();
+            let (open, minimized) = ctx.input(|i| {
+                let minimized = i.viewport().minimized == Some(true);
+                (i.raw.viewports.contains_key(&id), minimized)
+            });
+            if !open && minimized {
+                // eframe opens no window while the main one is minimized, unless it is painted.
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            }
+            let builder = if open {
+                builder
+            } else {
+                builder.with_position(start).with_inner_size([8.0, 8.0])
+            };
+            let slot = slot.clone();
+            ctx.show_viewport_deferred(id, builder, move |ui, _| draw(ui, &slot));
+        }
+    }
+}
+
+/// Where an element of `size` with its top left at `min` is, as [`OverlayElement::x`] and `y`.
+fn place_of(min: Vec2, size: Vec2, screen: Screen) -> [f32; 2] {
+    let along = |at: f32, size: f32, from: i32, length: i32| {
+        let free = length as f32 - size;
+        if free < 1.0 {
+            return 0.5;
+        }
+        let v = ((at - from as f32) / free).clamp(0.0, 1.0);
+        (v * 10_000.0).round() / 10_000.0
+    };
+    [
+        along(min.x, size.x, screen.x, screen.width),
+        along(min.y, size.y, screen.y, screen.height),
+    ]
+}
+
+/// The top left of an element of `size`: the opposite of [`place_of`].
+fn min_of(look: &OverlayElement, size: Vec2, screen: Screen) -> Vec2 {
+    vec2(
+        screen.x as f32 + look.x * (screen.width as f32 - size.x),
+        screen.y as f32 + look.y * (screen.height as f32 - size.y),
+    )
+    .round()
+}
+
+/// One element's window: its content, the window made as large as it and kept in its place.
+fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
+    let ctx = root.ctx().clone();
+    let Some(frame) = lock(slot).frame.clone() else {
+        return;
+    };
+    let ppp = ctx.pixels_per_point();
+    let unit = frame.screen.height as f32 / DESIGN_HEIGHT * frame.look.scale / ppp;
+    let panel = egui::Frame::NONE.fill(Color32::TRANSPARENT);
+    egui::CentralPanel::default().frame(panel).show(root, |ui| {
+        let mut painter = ui.painter().clone();
+        painter.set_opacity(frame.look.opacity);
+        let min = ui.max_rect().min;
+        let size = skin::with(frame.skin, || paint(&painter, min, unit, &frame.content));
+        let size = (size * ppp).ceil() / ppp;
+        let rect = Rect::from_min_size(min, size);
+
+        let (inner, outer) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.outer_rect)
+        });
+        let near = |a: Vec2, b: Vec2| (a - b).abs().max_elem() * ppp <= 1.0;
+        let sized = inner.is_some_and(|r| near(r.size(), size));
+        if !sized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        }
+        // Everything about places in physical pixels: screens may be scaled differently.
+        let at = outer.map(|r| r.min.to_vec2() * ppp);
+        let want = min_of(&frame.look, size * ppp, frame.screen);
+        let there = at.is_some_and(|at| (at - want).abs().max_elem() <= 1.0);
+        let placed = {
+            let mut s = lock(slot);
+            s.placed |= sized && there;
+            s.placed
+        };
+        if !(frame.editing && placed) {
+            if !there {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition((want / ppp).to_pos2()));
+            }
+            if !frame.editing {
+                return;
+            }
+        }
+        let scale = edit(ui, rect, frame.look.scale);
+        if let (true, true, Some(at)) = (placed, sized, at) {
+            let [x, y] = place_of(at, size * ppp, frame.screen);
+            // An untouched element keeps its place to the last digit.
+            let look = OverlayElement {
+                x,
+                y,
+                scale,
+                ..frame.look
+            };
+            if scale != frame.look.scale || !there {
+                let mut s = lock(slot);
+                s.moved = Some(look);
+                drop(s);
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
+        }
+    });
+}
+
+/// The editing marks: a frame to drag it by and a corner that changes its size. Returns the size.
+fn edit(ui: &mut egui::Ui, rect: Rect, scale: f32) -> f32 {
+    let ctx = ui.ctx().clone();
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.5, sc_ui::GLOW),
+        StrokeKind::Inside,
+    );
+    let grip = Rect::from_min_max(rect.max - Vec2::splat(GRIP), rect.max);
+    painter.add(egui::Shape::convex_polygon(
+        vec![grip.right_top(), grip.right_bottom(), grip.left_bottom()],
+        sc_ui::GLOW,
+        Stroke::NONE,
+    ));
+    let body = ui
+        .interact(rect, ui.scope_id().with("move"), Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    let corner = ui
+        .interact(grip, ui.scope_id().with("size"), Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+    if body.drag_started() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if !corner.dragged() {
+        return scale;
+    }
+    let Some(at) = corner.interact_pointer_pos() else {
+        return scale;
+    };
+    // The corner stays as far from the pointer as it was when it was taken.
+    let id = corner.id.with("inside");
+    if corner.drag_started() {
+        let pressed = ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
+        ui.data_mut(|d| d.insert_temp(id, rect.right() - pressed.x));
+    }
+    let inside: f32 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    pulled(scale, (at.x + inside - rect.left()) / rect.width())
+}
+
+/// The scale after the corner was pulled to `ratio` of the element's width.
+fn pulled(scale: f32, ratio: f32) -> f32 {
+    let new = ((scale * ratio) / SCALE_STEP).round() * SCALE_STEP;
+    // 1.1500001 would be kept so in the settings file.
+    ((new * 100.0).round() / 100.0).clamp(*OVERLAY_SCALE.start(), *OVERLAY_SCALE.end())
+}
+
+/// Draws the content from `min` on, `unit` points to a design pixel, and returns its size.
+fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Vec2 {
+    let font = |size: f32| FontId::proportional(size * unit);
+    let text = |s: &str, size: f32, color| p.layout_no_wrap(s.to_owned(), font(size), color);
+    let back = |rect: Rect, line: Color32| {
+        let radius = 4.0 * unit;
+        p.skin_fill(rect, radius, col::deep().gamma_multiply(0.85));
+        p.skin_frame(
+            rect,
+            radius,
+            Stroke::new(1.5 * unit, line),
+            StrokeKind::Inside,
+        );
+    };
+    match content {
+        Content::Warnings(list) => {
+            let lines: Vec<_> = list
+                .iter()
+                .enumerate()
+                .map(|(i, (t, critical))| {
+                    let color = if *critical { col::bad() } else { col::warn() };
+                    let size = if i == 0 { 34.0 } else { 22.0 };
+                    (text(&sc_ui::spaced(t), size, color), color)
+                })
+                .collect();
+            let width = lines.iter().map(|(g, _)| g.size().x).fold(0.0, f32::max);
+            let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
+            let size = vec2(width, height) + vec2(48.0, 20.0) * unit;
+            let line = if list.iter().any(|(_, critical)| *critical) {
+                col::bad()
+            } else {
+                col::warn()
+            };
+            back(Rect::from_min_size(min, size), line);
+            let mut y = min.y + 10.0 * unit;
+            for (g, color) in lines {
+                let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
+                y += g.size().y;
+                p.galley(at, g, color);
+            }
+            size
+        }
+        Content::Scan { value, found } => {
+            let pad = 14.0 * unit;
+            let head = text(value, 18.0, col::muted());
+            let lines: Vec<_> = found.iter().map(|f| text(f, 26.0, col::text())).collect();
+            let width = lines
+                .iter()
+                .map(|g| g.size().x)
+                .fold(head.size().x, f32::max);
+            let height = head.size().y + lines.iter().map(|g| g.size().y).sum::<f32>();
+            let size = vec2(width + 2.0 * pad, height + 1.4 * pad);
+            back(Rect::from_min_size(min, size), col::accent());
+            let mut y = min.y + 0.7 * pad;
+            for g in std::iter::once(head).chain(lines) {
+                let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
+                y += g.size().y;
+                p.galley(at, g, col::text());
+            }
+            size
+        }
+        Content::Panel { tabs, open, rows } => {
+            let (width, tab, row) = (360.0 * unit, 36.0 * unit, 30.0 * unit);
+            let size = vec2(width, tab + row * rows.len() as f32 + 12.0 * unit);
+            let rect = Rect::from_min_size(min, size);
+            back(rect, col::line_strong());
+            let each = width / tabs.len().max(1) as f32;
+            for (i, t) in tabs.iter().enumerate() {
+                let r = Rect::from_min_size(min + vec2(each * i as f32, 0.0), vec2(each, tab));
+                let color = if i == *open {
+                    col::text()
+                } else {
+                    col::muted()
+                };
+                p.text(r.center(), Align2::CENTER_CENTER, t, font(15.0), color);
+                if i == *open {
+                    p.hline(
+                        r.x_range(),
+                        r.bottom(),
+                        Stroke::new(2.0 * unit, col::accent()),
+                    );
+                }
+            }
+            let clip = p.with_clip_rect(rect.shrink(2.0 * unit));
+            for (i, (name, value)) in rows.iter().enumerate() {
+                let y = min.y + tab + 6.0 * unit + row * (i as f32 + 0.5);
+                let (l, r) = (rect.left() + 14.0 * unit, rect.right() - 14.0 * unit);
+                let value = clip.text(
+                    pos2(r, y),
+                    Align2::RIGHT_CENTER,
+                    value,
+                    font(15.0),
+                    col::muted(),
+                );
+                let mut job = LayoutJob::simple_singleline(name.clone(), font(16.0), col::text());
+                job.wrap = TextWrapping::truncate_at_width(value.left() - l - 10.0 * unit);
+                let name = p.layout_job(job);
+                clip.galley(pos2(l, y - name.size().y / 2.0), name, col::text());
+            }
+            size
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREENS: [Screen; 3] = [
+        Screen {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        },
+        // Left of the main one.
+        Screen {
+            x: -3840,
+            y: -200,
+            width: 3840,
+            height: 2160,
+        },
+        Screen {
+            x: 1920,
+            y: 0,
+            width: 5120,
+            height: 1440,
+        },
+    ];
+
+    /// An element is wholly on its screen at every edge, and its place is found again.
+    #[test]
+    fn places_come_back() {
+        let size = vec2(360.0, 140.0);
+        for screen in SCREENS {
+            for (x, y) in [(0.0, 0.0), (1.0, 1.0), (0.5, 0.2), (0.99, 0.4)] {
+                let look = OverlayElement {
+                    x,
+                    y,
+                    ..Default::default()
+                };
+                let min = min_of(&look, size, screen);
+                assert!(min.x >= screen.x as f32 && min.y >= screen.y as f32);
+                assert!(min.x + size.x <= (screen.x + screen.width) as f32);
+                assert!(min.y + size.y <= (screen.y + screen.height) as f32);
+                let [bx, by] = place_of(min, size, screen);
+                assert!((bx - x).abs() < 0.001 && (by - y).abs() < 0.001);
+            }
+        }
+        // Dragged half off the screen: brought back to the edge.
+        assert_eq!(place_of(vec2(-500.0, 5000.0), size, SCREENS[0]), [0.0, 1.0]);
+        // Larger than the screen: centred, not infinite.
+        assert_eq!(place_of(Vec2::ZERO, vec2(9999.0, 10.0), SCREENS[0])[0], 0.5);
+    }
+
+    #[test]
+    fn the_corner_changes_the_size_in_steps() {
+        assert_eq!(pulled(1.0, 1.01), 1.0);
+        assert_eq!(pulled(1.0, 1.148), 1.15);
+        assert_eq!(pulled(1.0, -2.0), 0.5);
+        assert_eq!(pulled(2.0, 9.0), 3.0);
+    }
+}

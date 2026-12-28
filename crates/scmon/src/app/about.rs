@@ -142,7 +142,9 @@ impl ScMonApp {
             ui.add_space(sc_ui::SPACE_M);
             ui.separator();
             ui.add_space(sc_ui::SPACE_XS);
-            ui.label(RichText::new(self.tr("about-license")).small().color(MUTED));
+            for key in ["about-license", "about-scan-license"] {
+                ui.label(RichText::new(self.tr(key)).small().color(MUTED));
+            }
         });
     }
 

@@ -29,6 +29,7 @@ pub const RESOURCES: &[&str] = &[
     "vehicle/master-mode",
     "vehicle/quantum",
     "vehicle/warnings",
+    "vehicle/messages",
     "vehicle/hud",
     "vehicle/weapons",
     "vehicle/countermeasures",

@@ -46,7 +46,7 @@ for lib in $BUNDLED; do
     [ -n "$path" ] || { echo "$lib not found: install it on the build system" >&2; exit 1; }
     install -m 644 "$path" "$APPDIR/usr/lib/$lib"
 done
-cp "$SRC/LICENSE" "$APPDIR/usr/bin/"
+cp "$SRC/LICENSE" "$SRC/NOTICE" "$APPDIR/usr/bin/"
 # The app icon, drawn by ScMon itself (the emblem on the accent circle, as on Windows).
 "$BIN/ScMon" --render-icons "$OUT/icons" > /dev/null
 cp "$OUT/icons/ScMon-256.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/scmon.png"

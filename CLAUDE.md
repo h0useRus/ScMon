@@ -44,6 +44,21 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   OAuth endpoints (code + PKCE S256, loopback redirects; the companion grant: ScCoPilot from ScMon's own folder,
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
+  messages.rs finds the messages (`Message` in scmon-model messages.rs, order = urgency) on its own thread: gpws.rs
+  terrain, level.rs hull and shields (under 30 % and 15 %, the user's `MessageSettings::threshold`), the missile and proximity
+  lamps; resource `vehicle/messages` (only what is switched on, and the one tried out), the overlay, and the voice on this
+  computer. app/messages.rs the Messages page (show, voice, threshold, Test). settings.rs takes over what the user had set
+  in ScCoPilot before 0.4 as long as there is no `[messages]`;
+  overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
+  panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
+  are fractions of the free space on the game's screen (scmon-model overlay.rs), app/overlay.rs its page with the layout
+  editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey).
+  `SCMON_OVERLAY_DEMO=1` (debug builds) shows the samples without editing;
+  scan.rs the scan signature, read off the screen on its own thread (the telemetry has none; `platform::capture`, our own
+  overlay blacked out) only while app/overlay.rs says so (`look_at`: overlay on, game in front, scan or panel shown), believed
+  when read twice; scan/reader.rs + digits.txt the digit reader and scan/signatures.rs the table, ported from Smart Citizen
+  (Apache-2.0: keep NOTICE and the file headers). After a change run the ignored test `real_pictures` on its pictures
+  (`SCAN_PICTURES`, a clone of Smart Citizen; they are not ours to copy);
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
   app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the About page
   with the updates, as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
@@ -62,7 +77,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
   weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS) turned by the
   arrows of the bar under it or a right click.
-  skin.rs picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
+  skin.rs (the switching is sc-ui's switcher.rs) picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
   or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
   preview.rs (debug builds) with `SCCOPILOT_PREVIEW=folder` saves a picture of the MFDs in every skin and closes.
   film.rs (debug builds) records the MFD panel in every skin for `tools\promo\make.ps1`, which draws the animated promo
@@ -72,12 +87,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   the telemetry; in space the aircraft symbol moves by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game]
   joystick`, Windows) and sends only where the game has no rotation, and fades into the horizon; globe.rs, the nav ball it
   replaced, is kept for later behind the feature `globe`, in no release; ground vehicles get a drive display); only that page has the operator mode and the warnings.
-  messages.rs every message of the flight display (`Message`, order = urgency) and the thread that finds them: gpws.rs
-  terrain, level.rs hull and shields (under 30 % and 15 %, the user's `Switches::threshold`), the missile and proximity lamps; each with its show and voice
-  switch (`Settings::messages`, the Messages tab with a Test button). voice.rs says them: clips in
-  assets/voice/{female,male}/{human,alien} (alien by the maker, `skin::alien`) made by tools/voice/make.py (Kokoro TTS plus our
-  treatment; a new message = `LINES` there, `Message`, `msg-*` in lang), own ones from a `sounds` folder; Windows and
-  Android, no sound on Linux yet.
+  messages.rs follows ScMon's `vehicle/messages` on a stream of its own (an older ScMon refuses it: 400, `too_old`, told to
+  the user) for the flight display, and says them (sc-voice) only on another device than ScMon's computer, with its own switch.
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
   playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
@@ -109,10 +120,15 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps. skin.rs the skins:
   the default and one per vehicle manufacturer (colors, corners, title mark, backdrop; our own approximations). ScCoPilot
   draws only with `col::*()` and `Skinned` (`skin_fill`, `skin_frame`), never with the constants, which are the default
-  palette (ScMon always wears it). The manufacturers' are nearly
+  palette (ScMon's window always wears it; its overlay draws in the vehicle's, `skin::with`). switcher.rs which skin when
+  (`Switcher`, `choice` the setting), for ScCoPilot and the overlay (`overlay.skin`). The manufacturers' are nearly
   monochrome (`cockpit`: dark housing, lit screens, no green, the horizon's sky and ground by brightness; Drake's and Anvil's
   hues are from game screenshots). Its tests keep text readable and caution and warning apart
   from a skin's own colors.
+- crates/sc-voice      says the messages: clips in assets/{female,male}/{human,alien} (alien by the maker, sc-ui
+  makers.rs `alien`) made by tools/voice/make.py (Kokoro TTS plus our treatment; a new message = `LINES` there, `Message`,
+  `message-*` in lang/scmon), own ones from a `sounds` folder; `Script` what is said when; Windows, and Android with
+  ScCoPilot's `Play`, no sound on Linux yet.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).
 - site/ the website (published by website.yml), installer/ Inno Setup.
