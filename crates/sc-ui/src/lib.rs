@@ -102,6 +102,16 @@ pub fn apply(ctx: &egui::Context, s: &Skin) {
     ctx.set_visuals_of(egui::Theme::Dark, v);
 }
 
+/// What a message is written in: the color ScMon sent with it, else the skin's for its style.
+pub fn message_color(m: &scmon_model::ActiveMessage) -> Color32 {
+    let own = m.color.as_deref().and_then(|c| Color32::from_hex(c).ok());
+    own.unwrap_or_else(|| match m.style {
+        scmon_model::MessageStyle::Warning => col::bad(),
+        scmon_model::MessageStyle::Caution => col::warn(),
+        scmon_model::MessageStyle::Notice => col::glow(),
+    })
+}
+
 /// Green → amber → red by how full `ratio` is (higher is better).
 pub fn level_color(ratio: f32) -> Color32 {
     if ratio >= 0.5 {

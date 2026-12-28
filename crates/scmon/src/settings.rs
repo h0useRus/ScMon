@@ -91,6 +91,7 @@ fn copilot_messages(text: &str) -> Option<MessageSettings> {
         sound: old.sound,
         voice: old.voice,
         list,
+        ..Default::default()
     })
 }
 

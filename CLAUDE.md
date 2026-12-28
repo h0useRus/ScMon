@@ -45,9 +45,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   messages.rs finds the messages (`Message` in scmon-model messages.rs, order = urgency) on its own thread: gpws.rs
-  terrain, level.rs hull and shields (under 30 % and 15 %, the user's `MessageSettings::threshold`), the missile and proximity
-  lamps; resource `vehicle/messages` (only what is switched on, and the one tried out), the overlay, and the voice on this
-  computer. app/messages.rs the Messages page (show, voice, threshold, Test). settings.rs takes over what the user had set
+  terrain, level.rs hull, shields and fuel (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
+  8 s with the engines on), events; resource `vehicle/messages` (only what is switched on, and the one tried out), the
+  overlay, and the voice on this computer. A message goes out complete (`ActiveMessage`: text, style, color, `speech`), so a
+  display shows and says one it never heard of: all choices are ScMon's. app/messages.rs the Messages page (show, voice,
+  threshold, Test). settings.rs takes over what the user had set
   in ScCoPilot before 0.4 as long as there is no `[messages]`;
   overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
   panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
@@ -90,7 +92,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   joystick`, Windows) and sends only where the game has no rotation, and fades into the horizon; globe.rs, the nav ball it
   replaced, is kept for later behind the feature `globe`, in no release; ground vehicles get a drive display); only that page has the operator mode and the warnings.
   messages.rs follows ScMon's `vehicle/messages` on a stream of its own (an older ScMon refuses it: 400, `too_old`, told to
-  the user) for the flight display, and says them (sc-voice) only on another device than ScMon's computer, with its own switch.
+  the user) for the flight display, and says them (sc-voice) only on another device than ScMon's computer, when ScMon says so
+  (`speaking`; no setting of its own).
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
   playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
@@ -129,7 +132,9 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   from a skin's own colors.
 - crates/sc-voice      says the messages: clips in assets/{female,male}/{human,alien} (alien by the maker, sc-ui
   makers.rs `alien`) made by tools/voice/make.py (Kokoro TTS plus our treatment; a new message = `LINES` there, `Message`,
-  `message-*` in lang/scmon), own ones from a `sounds` folder; `Script` what is said when; Windows, and Android with
+  `message-*` in lang/scmon), own ones from a `sounds` folder; a message without a clip gets the tones of its style; shelf.rs which recording is used: ScMon serves
+  its own (`vehicle/messages/clips/{clip}`), another device asks (ETag) when a clip is first to be said (sccopilot messages.rs
+  `Clips`) and keeps in memory only what differs, never in a file; `Script` what is said when; Windows, and Android with
   ScCoPilot's `Play`, no sound on Linux yet.
 - gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).

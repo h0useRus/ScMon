@@ -12,7 +12,6 @@ use serde_json::json;
 use crate::actions::Action;
 use crate::app::{CoPilot, MfdPage, cell_card};
 use crate::character::JournalType;
-use crate::messages::Shown;
 use crate::widgets::{self as w, Lamp};
 
 /// What a click asked for, handled after drawing.
@@ -277,11 +276,8 @@ impl CoPilot {
         let shields = self.live.data::<Shields>("vehicle/shields");
         // The display's warning area (border, messages in its top half).
         let mut warnings = self.messages.shown();
-        warnings.retain(|w| !w.message.is_terrain());
-        let test = self.messages.test().map(|message| Shown {
-            message,
-            flashing: false,
-        });
+        warnings.retain(|w| !w.ground);
+        let test = self.messages.test();
         // Linked: ScMon answers, it has the game's telemetry, and the frames carry the player
         // with a name (in the menus and while the game loads they come without one).
         let actor = self.live.get::<Player>("player");
@@ -320,7 +316,7 @@ impl CoPilot {
             );
         let bare = self.bare;
         let title = format!("{} · {label}", self.block_name(id));
-        let mut body = |ui: &mut egui::Ui| {
+        let body = |ui: &mut egui::Ui| {
             let area = ui.available_rect_before_wrap();
             ui.allocate_rect(area, egui::Sense::hover());
             // Always square: the largest square that fits the block with the bar under it,
@@ -412,7 +408,7 @@ impl CoPilot {
             }
             // One being tried out shows on any of them, over the real ones.
             if let Some(test) = test {
-                warnings.retain(|w| w.message != test.message);
+                warnings.retain(|w| w.id != test.id);
                 warnings.insert(0, test);
             }
             if nav {
@@ -441,6 +437,7 @@ impl CoPilot {
         let player = self.live.data::<Player>("player");
         let qt_mode =
             player.as_ref().and_then(|p| p.operator_mode) == Some(OperatorMode::QuantumNavigation);
+        let messages = self.messages.shown();
         let data = crate::pfd::PfdData {
             flight: f.as_ref(),
             assists: assists.as_ref(),
@@ -451,12 +448,7 @@ impl CoPilot {
             hydrogen_fuel: hydrogen(fuel.as_ref(), power.as_ref()),
             qt_mode,
             marker: marker.as_ref(),
-            terrain: self
-                .messages
-                .shown()
-                .iter()
-                .map(|s| s.message)
-                .find(|m| m.is_terrain()),
+            terrain: messages.iter().find(|m| m.ground),
             op_mode,
             boost: boost.as_ref(),
             shields: shields.as_ref(),

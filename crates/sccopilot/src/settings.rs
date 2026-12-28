@@ -41,7 +41,7 @@ pub struct Settings {
     /// The switch of the terrain messages before each had its own; only read.
     #[serde(skip_serializing)]
     pub terrain_warning: Option<bool>,
-    /// The messages spoken here, on another device than ScMon's computer; off by default.
+    /// The voice before ScMon had it: kept for ScMon, as `messages`.
     pub sound: bool,
     pub voice: scmon_model::Voice,
     /// The skin: `auto` (by the vehicle's manufacturer) or a skin's id (`default`, `drake`...).

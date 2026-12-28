@@ -247,5 +247,13 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "keys missing in en.ftl: {missing:?}");
+        // The Messages page puts these together.
+        for (group, list) in scmon_model::Message::GROUPS {
+            assert!(defined.contains(&*format!("message-group-{group}")));
+            for m in list {
+                let key = format!("message-{}", m.id().replace('_', "-"));
+                assert!(defined.contains(&*key), "{key} is missing in en.ftl");
+            }
+        }
     }
 }

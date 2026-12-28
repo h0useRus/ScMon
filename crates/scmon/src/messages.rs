@@ -1,7 +1,8 @@
-//! The messages (`/vehicle/messages`): missile, proximity, terrain (gpws.rs), hull and shields
-//! (level.rs), found in the telemetry on a thread of their own, for the overlay, ScCoPilot and
-//! any other program. Said aloud here (sc-voice) when the player wants it, whatever window is
-//! open and in the tray.
+//! The messages (`/vehicle/messages`): the dangers and the systems' lamps, terrain (gpws.rs), hull,
+//! shields and fuel (level.rs), and what happened (quantum travel, contracts), found in the
+//! telemetry on a thread of their own, for the overlay, ScCoPilot and any other program. Each goes
+//! out complete, as the player set it up here: the displays only show it. Said aloud here
+//! (sc-voice) when the player wants it, whatever window is open and in the tray.
 
 mod gpws;
 mod level;
@@ -9,9 +10,10 @@ mod level;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use sc_voice::{Script, Speaker};
+use sc_voice::{Line, Script, Shelf, Speaker};
 use scmon_model::{
-    ActiveMessage, Envelope, MasterModeKind, Message, MessageSettings, Messages, VehicleKind, Voice,
+    ActiveMessage, Envelope, EventKind, GameEvent, MasterModeKind, Message, MessageSettings,
+    MessageStyle, Messages, Speaking, VehicleKind, Voice, WarningLevel,
 };
 
 use crate::hub::Hub;
@@ -23,18 +25,52 @@ use level::Level;
 const EVERY: Duration = Duration::from_millis(100);
 /// Out of the vehicle this long: whatever was in force is over.
 const LEFT: Duration = Duration::from_secs(10);
+/// How often a changed recording is looked for.
+const CLIPS: Duration = Duration::from_secs(5);
 /// How long a test is shown.
 const TEST: Duration = Duration::from_secs(4);
+/// A system's lamp is a fault after this long, s: while a ship starts up they light for a while.
+const FAULT_S: f64 = 8.0;
+/// How long something that happened is shown, s.
+const NEWS_S: f64 = 6.0;
+/// The longest detail (a contract's title) that is sent.
+const DETAIL: usize = 60;
 
-/// A message in force and whether it flashes.
-type Found = (Message, bool);
+/// A message in force.
+#[derive(Debug, Clone, PartialEq)]
+struct Found {
+    message: Message,
+    flashing: bool,
+    /// See [`ActiveMessage::worse`].
+    worse: u32,
+    style: MessageStyle,
+    /// Shown after its name: a contract, a destination.
+    detail: Option<String>,
+}
+
+impl Found {
+    fn new(message: Message) -> Self {
+        Self {
+            message,
+            flashing: false,
+            worse: 0,
+            style: message.style(),
+            detail: None,
+        }
+    }
+
+    fn flashing(self, flashing: bool) -> Self {
+        Self { flashing, ..self }
+    }
+}
 
 #[derive(Default)]
 struct Inner {
     active: Vec<ActiveMessage>,
+    speaking: Option<Speaking>,
     test: Option<(Message, Instant)>,
     /// To say once, whatever is switched on.
-    say: Option<(Message, Speaker)>,
+    say: Option<Line>,
 }
 
 /// What is in force, in the [`Hub`].
@@ -52,9 +88,11 @@ impl State {
 
     pub fn now(&self) -> Messages {
         let s = self.lock();
+        let test = s.test.filter(|(_, at)| at.elapsed() < TEST);
         Messages {
             active: s.active.clone(),
-            test: s.test.filter(|(_, at)| at.elapsed() < TEST).map(|(m, _)| m),
+            test: test.map(|(m, _)| ActiveMessage::new(m)),
+            speaking: s.speaking.clone(),
         }
     }
 
@@ -66,17 +104,143 @@ impl State {
 
     pub fn say(&self, message: Message, voice: Voice, alien: bool) {
         let male = voice == Voice::Male;
-        self.lock().say = Some((message, Speaker { male, alien }));
+        self.lock().say = Line::of(&ActiveMessage::new(message), Speaker { male, alien });
     }
 }
 
-/// What of `found` the player wants to see; the milder of two only without the other.
+/// What of `found` the player wants to see, the most urgent first; the milder of two only without
+/// the other.
 fn wanted(found: &[Found], s: &MessageSettings) -> Vec<ActiveMessage> {
-    let on = || found.iter().filter(|(m, _)| s.switches(*m).show);
-    let milder: Vec<_> = on().filter_map(|(m, _)| m.milder()).collect();
-    on().filter(|(m, _)| !milder.contains(m))
-        .map(|(m, flashing)| ActiveMessage::new(*m, *flashing, s.switches(*m).voice))
-        .collect()
+    let on = || found.iter().filter(|f| s.switches(f.message).show);
+    let milder: Vec<_> = on().filter_map(|f| f.message.milder()).collect();
+    let mut list: Vec<_> = on()
+        .filter(|f| !milder.contains(&f.message))
+        .map(|f| {
+            let mut m = ActiveMessage::new(f.message);
+            m.flashing = f.flashing;
+            m.worse = f.worse;
+            m.style = f.style;
+            // A system the game says is badly broken goes before every caution.
+            if f.style == MessageStyle::Warning {
+                m.urgency = m
+                    .urgency
+                    .min(ActiveMessage::new(Message::FuelCritical).urgency);
+            }
+            if let Some(detail) = &f.detail {
+                m.text = format!("{}: {detail}", m.text);
+            }
+            if !s.switches(f.message).voice {
+                m.speech = None;
+            }
+            m
+        })
+        .collect();
+    list.sort_by_key(|m| m.urgency);
+    list
+}
+
+/// What happened lately: each kind for some seconds, the newest of it.
+#[derive(Default)]
+struct News {
+    /// The last event looked at.
+    seq: u64,
+    /// Until when each is shown.
+    shown: Vec<(Found, f64)>,
+}
+
+impl News {
+    fn update(&mut self, t: f64, events: Vec<GameEvent>) -> Vec<Found> {
+        self.shown.retain(|(_, until)| t < *until);
+        for e in events {
+            self.seq = self.seq.max(e.seq);
+            let message = match e.kind {
+                EventKind::QuantumArrived => Message::QuantumArrived,
+                EventKind::QuantumInterrupted => Message::QuantumInterrupted,
+                EventKind::ContractChanged => Message::Contract,
+                EventKind::ObjectiveChanged => Message::Objective,
+                _ => continue,
+            };
+            let detail = e.detail.as_deref().map(short).filter(|d| !d.is_empty());
+            self.shown.retain(|(f, _)| f.message != message);
+            let found = Found {
+                detail,
+                ..Found::new(message)
+            };
+            self.shown.push((found, t + NEWS_S));
+        }
+        self.shown.iter().map(|(f, _)| f.clone()).collect()
+    }
+}
+
+/// One line, not longer than [`DETAIL`].
+fn short(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= DETAIL {
+        return line;
+    }
+    let cut: String = line.chars().take(DETAIL - 1).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+/// The lamps of the ship's systems: since when each is lit.
+#[derive(Default)]
+struct Lamps {
+    lit: Vec<(Message, f64)>,
+}
+
+impl Lamps {
+    /// The faults among `lamps`; each counts only while its last value says so.
+    fn update(&mut self, t: f64, lamps: &[(Message, WarningLevel, bool)]) -> Vec<Found> {
+        let on = |l: WarningLevel| l.is_major() || l.is_minor();
+        self.lit.retain(|(m, _)| {
+            lamps
+                .iter()
+                .any(|(l, level, ok)| l == m && *ok && on(*level))
+        });
+        let mut found = Vec::new();
+        for (m, level, ok) in lamps {
+            if !*ok || !on(*level) {
+                continue;
+            }
+            let since = match self.lit.iter().find(|(l, _)| l == m) {
+                Some((_, since)) => *since,
+                None => {
+                    self.lit.push((*m, t));
+                    t
+                }
+            };
+            if t - since >= FAULT_S {
+                found.push(Found {
+                    style: if level.is_major() {
+                        MessageStyle::Warning
+                    } else {
+                        MessageStyle::Caution
+                    },
+                    ..Found::new(*m).flashing(level.is_flashing())
+                });
+            }
+        }
+        found
+    }
+}
+
+/// The hydrogen reads 0 while the engines are off and until the game sends it: no empty tank.
+#[derive(Default)]
+struct FuelGuard {
+    seen: bool,
+    ship: String,
+}
+
+impl FuelGuard {
+    fn level(&mut self, ship: &str, level: Option<f32>, engines: bool) -> Option<f32> {
+        let level = level?;
+        if self.ship != ship {
+            self.ship = ship.to_string();
+            self.seen = false;
+        }
+        self.seen = engines && (self.seen || level > 0.0);
+        self.seen.then_some(level)
+    }
 }
 
 fn limits(s: &MessageSettings, critical: Message, low: Message) -> level::Limits {
@@ -97,11 +261,13 @@ struct Finder {
     hull: level::Monitor,
     shields: level::Monitor,
     guard: level::ShieldGuard,
+    fuel: level::Monitor,
+    fuel_guard: FuelGuard,
+    lamps: Lamps,
 }
 
 impl Finder {
-    /// Everything the telemetry says at `t` (seconds), the most urgent first, whatever is
-    /// switched on.
+    /// Everything the telemetry of the vehicle says at `t` (seconds), whatever is switched on.
     fn find(&mut self, view: &View, t: f64, s: &MessageSettings) -> Vec<Found> {
         let vehicle = fresh(view.vehicle());
         let v = vehicle.as_ref();
@@ -130,39 +296,69 @@ impl Finder {
             limits(s, Message::HullCritical, Message::HullLow),
         );
         // Off by the pilot, or down for the quantum drive: that is no damage.
-        let on = fresh(view.power()).is_none_or(|p| p.shield_generators && p.shield_emitters)
+        let power = fresh(view.power());
+        let on = power.is_none_or(|p| p.shield_generators && p.shield_emitters)
             && fresh(view.master_mode()).is_none_or(|m| m.mode != MasterModeKind::Nav);
         let shield_limits = limits(s, Message::ShieldsCritical, Message::ShieldsLow);
         let shields = fresh(view.shields()).map(|s| s.level_ratio);
         let shields = self.guard.level(ship, shields, on, shield_limits.low);
         let shields = self.shields.update(t, ship, shields, shield_limits);
 
+        let engines = power.is_some_and(|p| p.engines);
+        let fuel = fresh(view.fuel()).map(|f| f.hydrogen_ratio);
+        let fuel = self.fuel_guard.level(ship, fuel, engines);
+        let fuel_limits = limits(s, Message::FuelCritical, Message::FuelLow);
+        let fuel = self.fuel.update(t, ship, fuel, fuel_limits);
+
         let mut found = Vec::new();
-        match ground {
-            Some(Callout::PullUp) => found.push((Message::PullUp, false)),
-            Some(Callout::Terrain) => found.push((Message::Terrain, false)),
-            Some(Callout::TooLowTerrain) => found.push((Message::TooLowTerrain, false)),
-            None => {}
-        }
-        if let Some(w) = fresh(view.warnings()) {
-            for (l, m) in [(w.misl, Message::Missile), (w.prox, Message::Proximity)] {
-                if l.is_major() || l.is_minor() {
-                    found.push((m, l.is_flashing()));
-                }
+        let ground = ground.map(|c| match c {
+            Callout::PullUp => Message::PullUp,
+            Callout::Terrain => Message::Terrain,
+            Callout::TooLowTerrain => Message::TooLowTerrain,
+        });
+        found.extend(ground.map(|m| Found {
+            worse: self.ground.worse(),
+            ..Found::new(m)
+        }));
+        let w = fresh(view.warnings()).unwrap_or_default();
+        for (l, m) in [
+            (w.misl, Message::Missile),
+            (w.prox, Message::Proximity),
+            (w.hit, Message::Hit),
+        ] {
+            if l.is_major() || l.is_minor() {
+                found.push(Found::new(m).flashing(l.is_flashing()));
             }
+        }
+        // What the pilot switched off is no fault.
+        let weapons = engines && power.is_some_and(|p| p.weapons);
+        found.extend(self.lamps.update(
+            t,
+            &[
+                (Message::Power, w.pwr, engines),
+                (Message::Thrusters, w.thr, engines),
+                (Message::ShieldGenerator, w.shld, engines && on),
+                (Message::Weapons, w.wpn, weapons),
+                (Message::Cooling, w.cool, engines),
+                (Message::Radar, w.radr, engines),
+                (Message::QuantumDrive, w.qdrv, engines),
+            ],
+        ));
+        if fresh(view.boost()).is_some_and(|b| b.critical) {
+            found.push(Found::new(Message::BoostLow));
         }
         for (level, critical) in [
             (hull, Message::HullCritical),
             (shields, Message::ShieldsCritical),
+            (fuel, Message::FuelCritical),
         ] {
             if level == Some(Level::Critical) {
-                found.push((critical, true));
+                found.push(Found::new(critical).flashing(true));
             }
             if let (Some(_), Some(low)) = (level, critical.milder()) {
-                found.push((low, false));
+                found.push(Found::new(low));
             }
         }
-        found.sort_by_key(|(m, _)| Message::ALL.iter().position(|a| a == m));
         found
     }
 }
@@ -179,10 +375,14 @@ pub fn start(hub: Arc<Hub>) {
 
 fn watch(hub: &Hub) {
     let dirs = crate::settings::sound_dirs();
-    let voice = sc_voice::speaker(dirs.clone(), || sc_voice::Player);
+    let shelf = Shelf::new(dirs.clone());
+    let voice = sc_voice::speaker(shelf.clone(), sc_voice::Player::default);
     let start = Instant::now();
     let mut finder = Finder::default();
-    let mut script = Script::new(dirs.clone());
+    let mut script = Script::new(shelf.clone());
+    // The recordings for the other devices, and when they were looked at.
+    let mut clips: Option<(String, Instant)> = None;
+    let mut news = News::default();
     loop {
         std::thread::sleep(EVERY);
         if let Some(line) = hub.messages.lock().say.take() {
@@ -198,35 +398,44 @@ fn watch(hub: &Hub) {
             .as_ref()
             .is_some_and(|v| v.age() < LEFT);
         let mut alien = false;
-        let active = if seated {
+        let mut found = if seated {
             let view = View::new(hub);
             alien = view
                 .vehicle()
                 .data
                 .is_some_and(|v| sc_ui::makers::alien(&v.manufacturer, &v.class_name));
-            wanted(&finder.find(&view, t, &settings), &settings)
+            finder.find(&view, t, &settings)
         } else {
             finder = Finder::default();
             Vec::new()
         };
+        found.extend(news.update(t, hub.recent_events(32, Some(news.seq))));
+        let active = wanted(&found, &settings);
+        let speaking = settings.devices.then(|| {
+            if clips.as_ref().is_none_or(|(_, at)| at.elapsed() > CLIPS) {
+                let mark = sc_voice::own_mark(&dirs);
+                clips = Some((format!("{}{mark}", env!("SCMON_VERSION")), Instant::now()));
+            }
+            Speaking {
+                voice: settings.voice,
+                alien,
+                clips: clips.as_ref().map_or_else(String::new, |(m, _)| m.clone()),
+            }
+        });
         if settings.sound {
-            let spoken: Vec<Message> = active
-                .iter()
-                .filter(|m| m.spoken)
-                .map(|m| m.message)
-                .collect();
             let male = settings.voice == Voice::Male;
             let who = Speaker { male, alien };
-            if let Some(m) = script.next(t, &spoken, who) {
-                let _ = voice.send((m, who));
+            if let Some(line) = script.next(t, &active, who) {
+                let _ = voice.send(line);
             }
         } else {
-            script = Script::new(dirs.clone());
+            script = Script::new(shelf.clone());
         }
         let changed = {
             let mut s = hub.messages.lock();
             let changed = s.active != active;
             s.active = active;
+            s.speaking = speaking;
             changed
         };
         if changed && let Some(wake) = hub.messages.wake.get() {
@@ -254,10 +463,11 @@ mod tests {
     #[test]
     fn the_milder_one_only_without_the_other() {
         use Message::{HullCritical, HullLow, ShieldsLow};
-        let found = [HullCritical, HullLow, ShieldsLow].map(|m| (m, false));
+        let found = [ShieldsLow, HullCritical, HullLow].map(Found::new);
         let shown = |off_ids: &[&str]| -> Vec<Message> {
             let list = wanted(&found, &off(off_ids));
-            list.iter().map(|m| m.message).collect()
+            let known = |id: &str| Message::ALL.into_iter().find(|m| m.id() == id);
+            list.iter().filter_map(|m| known(&m.id)).collect()
         };
         assert_eq!(shown(&[]), [HullCritical, ShieldsLow]);
         assert_eq!(shown(&["hull_critical"]), [HullLow, ShieldsLow]);
@@ -267,10 +477,106 @@ mod tests {
     #[test]
     fn a_test_is_shown_whatever_is_on() {
         let hub = Hub::new(scmon_model::Settings::default());
-        assert!(!View::new(&hub).messages().meta.available);
+        assert_eq!(View::new(&hub).messages().data.unwrap().test, None);
         hub.messages.try_out(Message::PullUp, Voice::Male);
         let e = View::new(&hub).messages();
-        assert_eq!(e.data.unwrap().test, Some(Message::PullUp));
-        assert!(hub.messages.lock().say.is_some_and(|(_, who)| who.male));
+        let test = e.data.unwrap().test.unwrap();
+        assert_eq!(test, ActiveMessage::new(Message::PullUp));
+        let male = Speaker {
+            male: true,
+            alien: false,
+        };
+        assert_eq!(hub.messages.lock().say, Line::of(&test, male));
+    }
+
+    #[test]
+    fn a_lamp_is_a_fault_after_a_while() {
+        let mut l = Lamps::default();
+        let mut at = |t, level, ok| {
+            let found = l.update(t, &[(Message::Radar, level, ok)]);
+            found.first().map(|f| (f.style, f.flashing))
+        };
+        assert_eq!(at(0.0, WarningLevel::Minor, true), None);
+        assert_eq!(at(7.9, WarningLevel::Minor, true), None);
+        let minor = Some((MessageStyle::Caution, false));
+        assert_eq!(at(8.0, WarningLevel::Minor, true), minor);
+        let worse = Some((MessageStyle::Warning, true));
+        assert_eq!(at(9.0, WarningLevel::MajorFlashing, true), worse);
+        // The engines off, and on again: from the start.
+        assert_eq!(at(10.0, WarningLevel::Major, false), None);
+        assert_eq!(at(11.0, WarningLevel::Major, true), None);
+        assert!(at(19.0, WarningLevel::Major, true).is_some());
+    }
+
+    #[test]
+    fn an_empty_tank_was_full_before() {
+        let mut g = FuelGuard::default();
+        assert_eq!(g.level("a", Some(0.0), true), None);
+        assert_eq!(g.level("a", Some(0.4), true), Some(0.4));
+        assert_eq!(g.level("a", Some(0.0), true), Some(0.0));
+        assert_eq!(g.level("a", Some(0.0), false), None);
+        assert_eq!(g.level("a", Some(0.0), true), None);
+        assert_eq!(g.level("a", Some(0.4), true), Some(0.4));
+        assert_eq!(g.level("b", Some(0.0), true), None);
+    }
+
+    #[test]
+    fn news_for_some_seconds() {
+        let event = |seq, kind, detail: &str| GameEvent {
+            seq,
+            at_unix_ms: 0,
+            kind,
+            source: scmon_model::EventSource::Derived,
+            detail: Some(detail.into()),
+        };
+        let mut news = News::default();
+        let long = "Deliver  the\ngoods ".repeat(9);
+        let found = news.update(
+            1.0,
+            vec![
+                event(4, EventKind::ContractChanged, &long),
+                event(5, EventKind::VehicleLeft, ""),
+            ],
+        );
+        assert_eq!((news.seq, found.len()), (5, 1));
+        // Off by default; its text is one line and not too long.
+        assert!(wanted(&found, &MessageSettings::default()).is_empty());
+        let mut on = MessageSettings::default();
+        on.list.insert("contract".into(), Switches::default());
+        let text = &wanted(&found, &on)[0].text;
+        assert!(text.starts_with("NEW CONTRACT: Deliver the goods"));
+        assert!(text.ends_with('\u{2026}') && text.chars().count() <= 14 + DETAIL);
+        let second = news.update(3.0, vec![event(6, EventKind::ContractChanged, "B")]);
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].detail.as_deref(), Some("B"));
+        assert_eq!(news.update(8.0, Vec::new()).len(), 1);
+        assert!(news.update(9.0, Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn without_its_voice_it_is_only_shown() {
+        let mut s = MessageSettings::default();
+        let quiet = Switches {
+            voice: false,
+            ..Switches::default()
+        };
+        s.list.insert("hit".into(), quiet);
+        let list = wanted(&[Found::new(Message::Hit), Found::new(Message::Radar)], &s);
+        assert!(list[0].speech.is_none() && list[1].speech.is_some());
+    }
+
+    #[test]
+    fn a_serious_fault_goes_before_the_cautions() {
+        let radar = Found {
+            style: MessageStyle::Warning,
+            ..Found::new(Message::Radar)
+        };
+        let found = [Message::HullLow, Message::Cooling].map(Found::new);
+        let list = wanted(
+            &[&found[..], &[radar]].concat(),
+            &MessageSettings::default(),
+        );
+        let ids: Vec<_> = list.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["radar", "hull_low", "cooling"]);
     }
 }

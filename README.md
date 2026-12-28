@@ -62,8 +62,8 @@ lights, landing gear, power, IFCS assists, quantum drive.
   extra headers and a resource filter.
 - **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
   read them as an OSC device) or Bitfocus Companion, commands in from any OSC button.
-- **Warnings, shown and spoken**: terrain, pull up, hull and shields low or critical, missile, proximity, on an overlay
-  in the game (Windows) and in ScCoPilot. Switch each one on or off, set where it begins, and have a female or male
+- **Messages, shown and spoken**: terrain, pull up, missile, hits, hull, shields and fuel low or critical, faults of the
+  ship's systems, quantum travel, contracts, on an overlay in the game (Windows) and in ScCoPilot. Switch each one on or off, set where it begins, and have a female or male
   ship's computer say it.
 - **Scan results** on the overlay (Windows): ScMon reads the signature at the scanner's ping off the screen and names the
   mineral, gems or salvage and how many; a side panel keeps the last results.
