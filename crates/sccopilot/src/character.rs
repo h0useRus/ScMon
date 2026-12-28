@@ -7,6 +7,52 @@ use scmon_model::*;
 use crate::app::CoPilot;
 use crate::ship::Do;
 
+/// What the journal's filter shows or hides together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JournalType {
+    Life,
+    Vehicle,
+    Quantum,
+    Contract,
+    Mode,
+    Link,
+}
+
+impl JournalType {
+    pub const ALL: [JournalType; 6] = [
+        JournalType::Life,
+        JournalType::Vehicle,
+        JournalType::Quantum,
+        JournalType::Contract,
+        JournalType::Mode,
+        JournalType::Link,
+    ];
+
+    /// Its name in the settings and (with `journal-type-`) of its caption.
+    pub fn id(self) -> &'static str {
+        match self {
+            JournalType::Life => "life",
+            JournalType::Vehicle => "vehicle",
+            JournalType::Quantum => "quantum",
+            JournalType::Contract => "contract",
+            JournalType::Mode => "mode",
+            JournalType::Link => "link",
+        }
+    }
+
+    pub fn of(k: EventKind) -> Self {
+        use EventKind::*;
+        match k {
+            ActorSpawn | ActorRespawn | ActorDowned | ActorDead | Death => JournalType::Life,
+            ActorEnterSeat | ActorLeaveSeat | VehicleChanged | VehicleLeft => JournalType::Vehicle,
+            QuantumStarted | QuantumArrived | QuantumInterrupted => JournalType::Quantum,
+            ContractChanged | ObjectiveChanged => JournalType::Contract,
+            MasterModeChanged => JournalType::Mode,
+            TelemetryConnected | TelemetryLost => JournalType::Link,
+        }
+    }
+}
+
 impl CoPilot {
     pub(crate) fn part_name(&self, part: BodyPart) -> String {
         self.tr(&format!("part-{}", part.key().replace('_', "-")))
@@ -21,8 +67,41 @@ impl CoPilot {
         })
     }
 
-    /// The journal's entries (each with its X) under a row with CLEAR, and `caption` on the
-    /// left of that row when given; text sizes scaled by `z`. Removing goes through `todo`.
+    /// The journal's filter: a button that opens the types with a tick box each; it stays open
+    /// while ticking. Lit while something is hidden.
+    fn journal_filter(&self, ui: &mut egui::Ui, z: f32, todo: &mut Vec<Do>) {
+        let hidden = &self.settings.journal_hidden;
+        let filtering = JournalType::ALL.iter().any(|t| hidden.contains(t.id()));
+        let color = if filtering {
+            col::accent()
+        } else {
+            col::text()
+        };
+        let button = egui::Button::new(
+            RichText::new(format!("{} {}", icon::FUNNEL, icon::CARET_DOWN))
+                .size(11.0 * z)
+                .color(color),
+        );
+        let config = egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (r, _) = egui::containers::menu::MenuButton::from_button(button)
+            .config(config)
+            .ui(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = if crate::MOBILE { 16.0 } else { 8.0 };
+                for t in JournalType::ALL {
+                    let mut on = !hidden.contains(t.id());
+                    let caption = self.tr(&format!("journal-type-{}", t.id()));
+                    if sc_ui::tick(ui, &mut on, &caption, col::text()).changed() {
+                        todo.push(Do::ShowJournal(t, on));
+                    }
+                }
+            });
+        r.on_hover_text(self.tr("journal-filter"));
+    }
+
+    /// The journal's entries (each with its X) under a row with the filter and CLEAR, and
+    /// `caption` on the left of that row when given; text sizes scaled by `z`. Changes go
+    /// through `todo`.
     pub fn journal_list(
         &self,
         ui: &mut egui::Ui,
@@ -30,7 +109,7 @@ impl CoPilot {
         z: f32,
         todo: &mut Vec<Do>,
     ) {
-        let shown: Vec<GameEvent> = self
+        let left: Vec<&GameEvent> = self
             .live
             .events
             .iter()
@@ -38,7 +117,12 @@ impl CoPilot {
                 e.at_unix_ms > self.cleared_at_ms
                     && !self.dismissed.contains(&(e.seq, e.at_unix_ms))
             })
-            .cloned()
+            .collect();
+        let hidden = &self.settings.journal_hidden;
+        let shown: Vec<GameEvent> = left
+            .iter()
+            .filter(|e| !hidden.contains(JournalType::of(e.kind).id()))
+            .map(|e| (*e).clone())
             .collect();
         // The last five.
         let mut events = collapse(&shown);
@@ -58,14 +142,20 @@ impl CoPilot {
                 {
                     todo.push(Do::ClearJournal);
                 }
+                self.journal_filter(ui, z, todo);
             });
         });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if events.is_empty() {
+                    let why = if left.is_empty() {
+                        "journal-empty"
+                    } else {
+                        "journal-all-hidden"
+                    };
                     ui.label(
-                        RichText::new(self.tr("journal-empty"))
+                        RichText::new(self.tr(why))
                             .size(13.0 * z)
                             .color(col::muted()),
                     );
@@ -197,6 +287,13 @@ pub fn collapse(events: &[GameEvent]) -> Vec<(GameEvent, Vec<(u64, i64)>)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn journal_types_have_their_own_ids() {
+        use super::JournalType;
+        let ids: std::collections::BTreeSet<_> = JournalType::ALL.iter().map(|t| t.id()).collect();
+        assert_eq!(ids.len(), JournalType::ALL.len());
+    }
+
     #[test]
     fn journal_repeats_collapse() {
         use scmon_model::{EventKind, EventSource, GameEvent};

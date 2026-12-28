@@ -58,6 +58,8 @@ pub struct Settings {
     /// The ScMons used before this one, latest first, each with the token it gave.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub known: Vec<Known>,
+    /// The types of journal entries not shown ([crate::character::JournalType::id]).
+    pub journal_hidden: std::collections::BTreeSet<String>,
     /// Which messages are shown and spoken.
     pub messages: crate::messages::Choice,
     /// The screens and their blocks.
@@ -83,6 +85,7 @@ impl Default for Settings {
             device_id: String::new(),
             known: Vec::new(),
             messages: Default::default(),
+            journal_hidden: Default::default(),
             layout: crate::layout::Layout::default(),
         }
     }

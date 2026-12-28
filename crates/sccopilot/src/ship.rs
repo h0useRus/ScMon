@@ -11,6 +11,7 @@ use serde_json::json;
 
 use crate::actions::Action;
 use crate::app::{CoPilot, MfdPage, cell_card};
+use crate::character::JournalType;
 use crate::messages::Shown;
 use crate::widgets::{self as w, Lamp};
 
@@ -26,6 +27,8 @@ pub(crate) enum Do {
     Dismiss(Vec<(u64, i64)>),
     /// The journal's CLEAR: everything so far.
     ClearJournal,
+    /// A type of journal entries shown or not (the journal's filter).
+    ShowJournal(JournalType, bool),
 }
 
 /// The ship's systems for the SHIP page, most important first: lit green while on, amber or red
@@ -230,6 +233,14 @@ impl CoPilot {
                 Do::Arm(label) => self.armed = Some((label, std::time::Instant::now())),
                 Do::Action(a) => self.run_action(a),
                 Do::Dismiss(entries) => self.dismissed.extend(entries),
+                Do::ShowJournal(t, show) => {
+                    if show {
+                        self.settings.journal_hidden.remove(t.id());
+                    } else {
+                        self.settings.journal_hidden.insert(t.id().into());
+                    }
+                    crate::settings::save(&self.settings);
+                }
                 Do::ClearJournal => {
                     self.cleared_at_ms = self.live.events.front().map_or(0, |e| e.at_unix_ms);
                 }

@@ -1218,6 +1218,7 @@ impl CoPilot {
             }
             self.draft.layout = self.settings.layout.clone();
             self.draft.page = self.settings.page.clone();
+            self.draft.journal_hidden = self.settings.journal_hidden.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
             self.messages.apply(&self.settings);
