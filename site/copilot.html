@@ -44,9 +44,24 @@
 <div class="note info">With Game Telemetry Actions off in the game, everything is shown and nothing is clickable. The tooltip says so.</div>
 <h3>NAVIGATION</h3>
 <img src="img/copilot-flight.png" alt="Primary flight display" loading="lazy">
-<p>A primary flight display laid out like an airliner's. From the left a G gauge against the ship's limit, the speed tape with a trend arrow, the horizon, the altitude tape with the terrain and the vertical speed; the heading tape below, a mode strip on top (coupled, ESP, G-safe, speed limiter or cruise, landed) and the warnings in the middle (missile, proximity, terrain, pull up, too low, hull and shields under 30 % and under 15 %). Settings, Messages switches each of them on or off, tries it out, and has them spoken by a female or a male ship's computer, half synthetic in an alien ship. The game reports no pitch or roll, so the horizon shows your flight path angle. In gunnery the display turns into a sphere around the ship.</p>
+<p>A primary flight display laid out like an airliner's. From the left a G gauge against the ship's limit, the speed tape with a trend arrow, the horizon, the altitude tape with the terrain and the vertical speed; the heading tape below, a mode strip on top (coupled, ESP, G-safe, speed limiter or cruise, landed) and the warnings in the middle (missile, proximity, terrain, pull up, too low, hull and shields under 30 % and under 15 %). See <a href="#messages">Messages</a> to choose them and have them spoken. The game reports no pitch or roll, so the horizon shows your flight path angle. In gunnery the display turns into a sphere around the ship.</p>
+<p id="joystick">In open space the game sends no rotation at all, so the globe stands still. On Windows, ScMon's <b>Game</b> page has <b>Joystick data</b>: it reads the pitch, roll and yaw axes you fly with and turns the globe by them, only where the game sends nothing. It is an estimate, marked <b>EST</b>. It finds axes you bound yourself in the game's settings, not the default bindings.</p>
 <img src="img/copilot-ground.png" alt="Drive display of a ground vehicle" loading="lazy">
 <p>In a ground vehicle, grav-lev bike or boat it becomes a drive display: speed in km/h, a compass rose, the grade of the slope and the elevation.</p>
+<h3 id="messages">Messages</h3>
+<img src="img/copilot-messages.png" alt="The Messages tab of the settings: a threshold, show and voice switches and a test button for every message" width="400" loading="lazy">
+<p>The gear button, then <b>Messages</b>, lists every message of the flight display. Each one can be shown or not and spoken or not, and the button under <b>Test</b> tries it out.</p>
+<table>
+  <tr><th>Message</th><th>When</th><th>Begins at</th></tr>
+  <tr><td>PULL UP</td><td>Less than 10 s to the ground</td><td></td></tr>
+  <tr><td>MISSILE, PROXIMITY</td><td>The ship's own lamp is on</td><td></td></tr>
+  <tr><td>TERRAIN</td><td>Less than 30 s to the ground</td><td>3000 m or lower</td></tr>
+  <tr><td>TOO LOW TERRAIN</td><td>Fast and low, not climbing</td><td>25 m</td></tr>
+  <tr><td>HULL LOW, HULL CRITICAL</td><td>Little of the hull is left</td><td>30 %, 15 %</td></tr>
+  <tr><td>SHIELDS LOW, SHIELDS CRITICAL</td><td>The shields are nearly down; not while they are off or in NAV mode</td><td>30 %, 15 %</td></tr>
+</table>
+<p>The last column is the default; change it under <b>Threshold</b>. The three ground messages stay quiet with the landing gear down.</p>
+<p>The voice is off until you switch on <b>Speak the messages</b>. Choose a female or a male ship's computer; in an alien ship it sounds half synthetic. To use your own recordings on Windows, put them in a <code>sounds</code> folder next to the settings or the program, named <code>pull_up.wav</code>, <code>hull_low.wav</code> and so on. Speech works on Windows and Android, not on Linux yet.</p>
 <h3>STATUS</h3>
 <p>The ship's name with its manufacturer under it, the ship from above in rings: the shield faces outside, then the armour (once the game sends it) and the hull; below, the shield and hull levels and the state of every subsystem. Top left, your CrimeStat in its shield and the armistice mark.</p>
 <h3>WEAPONS</h3>
@@ -64,14 +79,15 @@
 <h2>Your own layout</h2>
 <p>The pencil in the top bar opens the layout editor. Drag a block onto another to swap them, onto its edge to put it beside, onto a tab to move it to that screen, or into the tray to hide it; drag the gaps to resize columns and rows. Add columns and screens of your own, rename them (right click a tab), or reset the layout. The arrow button (or a tab's right click menu) opens a screen in its own window, for another monitor; close that window to bring the screen back. All of it is kept in the settings.</p>
 <h2>Settings</h2>
-<p>The gear button: ScMon's address (another PC works too), the access token (the key button asks ScMon for one; ScCoPilot also asks by itself when ScMon wants a token), language, zoom, always on top, support the project. <b>LIVE / PTU / AUTO</b> in the top bar tells ScMon which client to follow. F11: full screen.</p>
+<p>The gear button opens two tabs, <b>General</b> and <a href="#messages">Messages</a>. General has ScMon's address (another PC works too), the access token (the key button asks ScMon for one; ScCoPilot also asks by itself when ScMon wants a token), language, zoom, always on top, support the project. <b>LIVE / PTU / AUTO</b> in the top bar tells ScMon which client to follow. F11: full screen.</p>
 
 </main>
 <footer>
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
     <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
-    <a href="https://robertsspaceindustries.com" class="community"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
+    <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" class="community" title="Star Citizen, with the author's referral link" rel="noopener"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
+    <p>New to Star Citizen? <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" rel="noopener">Enlist with the author's referral link</a>.</p>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>

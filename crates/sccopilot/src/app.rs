@@ -949,14 +949,15 @@ impl CoPilot {
             ui.add_space(8.0);
         }
         egui::Grid::new("messages")
-            .num_columns(4)
-            .spacing([18.0, 8.0])
+            .num_columns(5)
+            .spacing([16.0, 8.0])
             .show(ui, |ui| {
                 let heads = [
                     "msg-name",
+                    "msg-threshold",
                     "msg-show",
                     if sound { "set-voice" } else { "" },
-                    "",
+                    "msg-test",
                 ];
                 for key in heads {
                     let text = if key.is_empty() {
@@ -967,12 +968,13 @@ impl CoPilot {
                     ui.label(RichText::new(text).color(col::muted()));
                 }
                 ui.end_row();
-                for m in crate::messages::Message::ALL {
+                for m in crate::messages::Message::LISTED {
                     let about = self.i18n.tr(&format!("msg-{}", m.id().replace('_', "-")));
                     ui.label(RichText::new(m.label()).color(crate::pfd::message_color(m)))
                         .on_hover_text(&about);
                     let before = self.draft.messages.get(m.id()).copied();
                     let mut on = before.unwrap_or_default();
+                    self.threshold_field(ui, m, &mut on);
                     ui.add(sc_ui::switch(&mut on.show, ""));
                     if sound {
                         let usable = on.show && self.draft.sound;
@@ -983,9 +985,8 @@ impl CoPilot {
                     if on != before.unwrap_or_default() {
                         self.draft.messages.insert(m.id().into(), on);
                     }
-                    let test = format!("{}  {}", icon::PLAY, self.i18n.tr("msg-test"));
                     if ui
-                        .button(test)
+                        .button(icon::PLAY)
                         .on_hover_text(self.i18n.tr("msg-test-hint"))
                         .clicked()
                     {
@@ -994,6 +995,39 @@ impl CoPilot {
                     ui.end_row();
                 }
             });
+    }
+
+    /// Where a message begins; nothing for one without a value. The low one of a pair stays above
+    /// the critical one.
+    fn threshold_field(
+        &self,
+        ui: &mut egui::Ui,
+        m: crate::messages::Message,
+        on: &mut crate::messages::Switches,
+    ) {
+        use crate::messages::{Message, threshold};
+        let Some(t) = m.threshold() else {
+            ui.label("");
+            return;
+        };
+        let other = |m| threshold(&self.draft.messages, m);
+        let (min, max) = match m {
+            Message::HullLow => (other(Message::HullCritical) + t.step, t.max),
+            Message::ShieldsLow => (other(Message::ShieldsCritical) + t.step, t.max),
+            Message::HullCritical => (t.min, other(Message::HullLow) - t.step),
+            Message::ShieldsCritical => (t.min, other(Message::ShieldsLow) - t.step),
+            _ => (t.min, t.max),
+        };
+        let mut value = other(m);
+        let field = sc_ui::Spin::new(&mut value)
+            .range(min..=max.max(min))
+            .step(t.step)
+            .decimals(0)
+            .suffix(t.unit)
+            .width(86.0);
+        if ui.add(field).changed() {
+            on.threshold = Some(value).filter(|v| *v != t.default);
+        }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {

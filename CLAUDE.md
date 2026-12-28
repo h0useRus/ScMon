@@ -45,7 +45,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
-  app.rs settings window (rail with page names, first start asks for the passphrase, the simulation switch only with
+  app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the About page
+  with the updates, as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
   `[general] developer = true`); usage.rs memory/CPU on the Status page and the working set trimmed in the tray (as JoystickGobloon);
   update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
   never settings.toml; AppImage replaced; `--wait-pid`);
@@ -71,7 +72,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   the telemetry; in space the ball turns by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game] joystick`,
   Windows) and sends only where the game has no rotation; ground vehicles get a drive display); only that page has the operator mode and the warnings.
   messages.rs every message of the flight display (`Message`, order = urgency) and the thread that finds them: gpws.rs
-  terrain, level.rs hull and shields (under 30 % and 15 %), the missile and proximity lamps; each with its show and voice
+  terrain, level.rs hull and shields (under 30 % and 15 %, the user's `Switches::threshold`), the missile and proximity lamps; each with its show and voice
   switch (`Settings::messages`, the Messages tab with a Test button). voice.rs says them: clips in
   assets/voice/{female,male}/{human,alien} (alien by the maker, `skin::alien`) made by tools/voice/make.py (Kokoro TTS plus our
   treatment; a new message = `LINES` there, `Message`, `msg-*` in lang), own ones from a `sounds` folder; Windows and
