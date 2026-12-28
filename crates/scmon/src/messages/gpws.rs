@@ -11,7 +11,8 @@
 //! With the landing gear (or the VTOL) out the ship is landing: no warning at all.
 //!
 //! A warning starts after it held 0.4 s (radar altitude jumps over cliffs and buildings) and steps
-//! down after 1.5 s below it. messages.rs feeds it, shows it and says it.
+//! down after 1.5 s below it. TOO LOW TERRAIN is worse with each 20 % of the radar altitude lost
+//! (said again then, as Honeywell's EGPWS does). messages.rs feeds it, shows it and says it.
 
 /// Warnings by rising priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,6 +33,8 @@ const MIN_CLOSURE_MPS: f32 = 2.0;
 const TOO_LOW_SPEED_MPS: f32 = 50.0;
 const RAISE_S: f64 = 0.4;
 const LOWER_S: f64 = 1.5;
+/// TOO LOW TERRAIN is worse at this much of the radar altitude it was last said at.
+const WORSE: f32 = 0.8;
 
 /// One look at the telemetry.
 #[derive(Debug, Clone, Copy, Default)]
@@ -65,9 +68,17 @@ pub struct Monitor {
     /// What the last samples asked for and since when.
     wanted: Option<(Option<Callout>, f64)>,
     active: Option<Callout>,
+    /// The radar altitude TOO LOW TERRAIN began or last got worse at, and how often it did.
+    low: Option<f32>,
+    worse: u32,
 }
 
 impl Monitor {
+    /// How many times the warning in force got worse since it began.
+    pub fn worse(&self) -> u32 {
+        self.worse
+    }
+
     #[cfg(test)]
     fn active(&self) -> Option<Callout> {
         self.active
@@ -86,6 +97,21 @@ impl Monitor {
         let lower = want < self.active && (held >= LOWER_S || !s.flying || s.landed || s.gear_out);
         if raise || lower {
             self.active = want;
+            self.low = None;
+            self.worse = 0;
+        }
+        // Not while it is on its way to another warning, or none.
+        if let (Some(Callout::TooLowTerrain), true, Some(radar)) =
+            (self.active, want == self.active, s.radar_m)
+        {
+            match self.low {
+                Some(low) if radar > low * WORSE => {}
+                Some(_) => {
+                    self.low = Some(radar);
+                    self.worse += 1;
+                }
+                None => self.low = Some(radar),
+            }
         }
         self.active
     }
@@ -256,6 +282,43 @@ mod tests {
             Some(Callout::TooLowTerrain)
         );
         assert_eq!(run(&mut m, 1.5, 2.0, |_| flying(40.0, 5.0, 120.0)), None);
+    }
+
+    #[test]
+    fn too_low_gets_worse_by_a_fifth() {
+        let mut m = Monitor::default();
+        let at = |radar| {
+            move |_| Sample {
+                too_low_m: 30.0,
+                ..flying(radar, 0.0, 120.0)
+            }
+        };
+        for (i, (radar, worse)) in [
+            (28.0, 0),
+            (24.0, 0),
+            (22.0, 1),
+            (18.0, 1),
+            (17.0, 2),
+            (25.0, 2),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // Slowly, or the falling altitude is a PULL UP.
+            m.radar = None;
+            m.radar_closure = 0.0;
+            let r = run(&mut m, i as f64, 1.0, at(radar));
+            assert_eq!(
+                (r, m.worse()),
+                (Some(Callout::TooLowTerrain), worse),
+                "{radar}"
+            );
+        }
+        // Over, and again: from the start.
+        run(&mut m, 6.0, 2.0, |_| flying(400.0, 5.0, 120.0));
+        m.radar = None;
+        run(&mut m, 8.0, 1.0, at(20.0));
+        assert_eq!((m.active(), m.worse()), (Some(Callout::TooLowTerrain), 0));
     }
 
     #[test]

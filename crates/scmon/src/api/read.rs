@@ -2,7 +2,10 @@
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Extension, Query, State};
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use scmon_model::*;
 use serde::Deserialize;
@@ -25,7 +28,7 @@ macro_rules! reads {
         )*
 
         #[derive(OpenApi)]
-        #[openapi(paths($($name,)* events, raw, values))]
+        #[openapi(paths($($name,)* events, raw, values, clip))]
         pub struct ReadDoc;
 
         pub fn routes() -> Router<Ctx> {
@@ -34,6 +37,7 @@ macro_rules! reads {
                 .route("/events", get(events))
                 .route("/telemetry/raw", get(raw))
                 .route("/values", get(values))
+                .route("/vehicle/messages/clips/{clip}", get(clip))
         }
     };
 }
@@ -110,6 +114,46 @@ pub struct EventsQuery {
     responses((status = 200, body = [GameEvent])))]
 pub async fn events(State(c): State<Ctx>, Query(q): Query<EventsQuery>) -> Json<Vec<GameEvent>> {
     Json(c.hub.recent_events(q.limit.unwrap_or(50).min(200), q.since))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ClipQuery {
+    /// `female` (default) or `male`.
+    #[serde(default)]
+    #[param(inline)]
+    voice: Voice,
+    /// As the computer of an alien ship says it.
+    #[serde(default)]
+    alien: bool,
+}
+
+/// The recording ScMon says a message with (`speech.clip`), a 16-bit mono wav file: the player's
+/// own, else the built-in one. With its `ETag` in `If-None-Match` it answers 304 while it is the
+/// same. `speaking.clips` of `/vehicle/messages` changes when one of them may have.
+#[utoipa::path(get, path = "/vehicle/messages/clips/{clip}", tag = "Vehicle",
+    params(("clip" = String, Path, description = "Its name, e.g. `pull_up`"), ClipQuery),
+    responses((status = 200, content_type = "audio/wav"), (status = 304),
+        (status = 404, body = ApiError)))]
+pub async fn clip(
+    Path(clip): Path<String>,
+    Query(q): Query<ClipQuery>,
+    headers: HeaderMap,
+) -> Result<Response, Fail> {
+    let made = tokio::task::spawn_blocking(move || {
+        let dirs = crate::settings::sound_dirs();
+        let wav = sc_voice::offered(&dirs, &clip, q.voice, q.alien)?;
+        Some((format!("\"{}\"", sc_voice::tag(&wav)), wav))
+    });
+    let (tag, wav) = made
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| Fail::not_found("no such clip"))?;
+    if headers.get(IF_NONE_MATCH).is_some_and(|h| *h == *tag) {
+        return Ok((StatusCode::NOT_MODIFIED, [(ETAG, tag)]).into_response());
+    }
+    let kind = (CONTENT_TYPE, "audio/wav".to_string());
+    Ok(([kind, (ETAG, tag)], wav).into_response())
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

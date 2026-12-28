@@ -3,19 +3,25 @@
 
 use eframe::egui::{self, RichText};
 use sc_ui::icon;
-use scmon_model::{Message, Switches, Voice};
+use scmon_model::{ActiveMessage, Message, Switches, Voice};
 
 use super::{MUTED, ScMonApp};
 
 impl ScMonApp {
     pub(super) fn messages_page(&mut self, ui: &mut egui::Ui) {
         let sound = sc_voice::SOUND;
+        self.section(ui, icon::SPEAKER_HIGH, "message-voice-title");
         if sound {
-            self.section(ui, icon::SPEAKER_HIGH, "message-voice-title");
             let label = self.tr("message-sound");
             ui.add(sc_ui::switch(&mut self.draft.messages.sound, label));
             self.help(ui, "message-sound-help");
             ui.add_space(4.0);
+        }
+        let label = self.tr("message-devices");
+        ui.add(sc_ui::switch(&mut self.draft.messages.devices, label));
+        self.help(ui, "message-devices-help");
+        ui.add_space(4.0);
+        {
             ui.horizontal(|ui| {
                 ui.label(self.tr("message-voice"));
                 let female = self.tr("message-voice-female");
@@ -31,10 +37,11 @@ impl ScMonApp {
                         ui.selectable_value(voice, Voice::Male, &male);
                     });
                 let text = format!("{}  {}", icon::PLAY, self.tr("message-voice-alien"));
-                if ui
-                    .button(text)
-                    .on_hover_text(self.tr("message-voice-alien-tip"))
-                    .clicked()
+                if sound
+                    && ui
+                        .button(text)
+                        .on_hover_text(self.tr("message-voice-alien-tip"))
+                        .clicked()
                 {
                     let voice = self.draft.messages.voice;
                     self.hub.messages.say(Message::HullLow, voice, true);
@@ -52,43 +59,35 @@ impl ScMonApp {
                     "message-name",
                     "message-threshold",
                     "message-show",
-                    if sound { "message-voice" } else { "" },
+                    "message-voice",
                     "message-test",
                 ] {
-                    let text = if key.is_empty() {
-                        String::new()
-                    } else {
-                        self.tr(key)
-                    };
-                    ui.label(RichText::new(text).small().color(MUTED));
+                    ui.label(RichText::new(self.tr(key)).small().color(MUTED));
                 }
                 ui.end_row();
-                for m in Message::LISTED {
-                    self.message_row(ui, m, sound);
+                for (group, list) in Message::GROUPS {
+                    let title = self.tr(&format!("message-group-{group}"));
+                    ui.label(RichText::new(title).strong());
                     ui.end_row();
+                    for m in list {
+                        self.message_row(ui, *m);
+                        ui.end_row();
+                    }
                 }
             });
     }
 
-    fn message_row(&mut self, ui: &mut egui::Ui, m: Message, sound: bool) {
+    fn message_row(&mut self, ui: &mut egui::Ui, m: Message) {
         let about = self.tr(&format!("message-{}", m.id().replace('_', "-")));
-        let color = if m.is_caution() {
-            sc_ui::WARN
-        } else {
-            sc_ui::BAD
-        };
+        let color = sc_ui::message_color(&ActiveMessage::new(m));
         ui.label(RichText::new(m.label()).color(color))
             .on_hover_text(about);
         let before = self.draft.messages.switches(m);
         let mut on = before;
         self.threshold_field(ui, m, &mut on);
         ui.add(sc_ui::switch(&mut on.show, ""));
-        if sound {
-            let usable = on.show && self.draft.messages.sound;
-            ui.add_enabled(usable, sc_ui::switch(&mut on.voice, ""));
-        } else {
-            ui.label("");
-        }
+        let spoken = self.draft.messages.sound || self.draft.messages.devices;
+        ui.add_enabled(on.show && spoken, sc_ui::switch(&mut on.voice, ""));
         if on != before {
             self.draft.messages.list.insert(m.id().into(), on);
         }
@@ -112,7 +111,9 @@ impl ScMonApp {
         let (min, max) = match m {
             Message::HullLow => (other(Message::HullCritical) + t.step, t.max),
             Message::ShieldsLow => (other(Message::ShieldsCritical) + t.step, t.max),
+            Message::FuelLow => (other(Message::FuelCritical) + t.step, t.max),
             Message::HullCritical => (t.min, other(Message::HullLow) - t.step),
+            Message::FuelCritical => (t.min, other(Message::FuelLow) - t.step),
             Message::ShieldsCritical => (t.min, other(Message::ShieldsLow) - t.step),
             _ => (t.min, t.max),
         };

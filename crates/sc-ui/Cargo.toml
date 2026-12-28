@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 egui.workspace = true
 gob-ui.workspace = true
+scmon-model.workspace = true

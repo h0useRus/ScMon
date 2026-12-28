@@ -195,8 +195,6 @@ pub struct CoPilot {
     /// The search for ScMon on the local network (phones and tablets).
     pub finder: crate::connect::Finder,
     show_settings: bool,
-    /// The Messages tab of the settings, else the general one.
-    message_tab: bool,
     draft: Settings,
     fullscreen: bool,
     skin: crate::skin::Switcher,
@@ -269,7 +267,8 @@ impl CoPilot {
         let ctx = cc.egui_ctx.clone();
         let live = Live::start(&client, RESOURCES, STREAM_HZ, move || ctx.request_repaint());
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
-        let messages = crate::messages::Messages::start(&client, &settings, cc.egui_ctx.clone());
+        let messages =
+            crate::messages::Messages::start(&client, &settings.url, cc.egui_ctx.clone());
         settings.layout.normalize();
         let screen = settings
             .layout
@@ -311,7 +310,6 @@ impl CoPilot {
             refused: false,
             finder: Default::default(),
             show_settings: false,
-            message_tab: false,
             fullscreen: false,
             skin: Default::default(),
             #[cfg(debug_assertions)]
@@ -341,7 +339,8 @@ impl CoPilot {
             c.request_repaint()
         });
         self.cmd = Commander::new(self.client.clone(), ctx.clone());
-        self.messages = crate::messages::Messages::start(&self.client, &self.settings, ctx.clone());
+        self.messages =
+            crate::messages::Messages::start(&self.client, &self.settings.url, ctx.clone());
         self.old_told = false;
         self.game_actions = None;
         self.actions_rx = None;
@@ -921,41 +920,6 @@ impl CoPilot {
         }
     }
 
-    /// The Messages tab: ScMon finds and sets them up; here only the voice of a device that is
-    /// not ScMon's computer.
-    fn message_settings(&mut self, ui: &mut egui::Ui) {
-        ui.set_max_width(420.0);
-        ui.label(self.i18n.tr("messages-in-scmon"));
-        if self.messages.too_old() {
-            ui.label(RichText::new(self.i18n.tr("messages-old-scmon")).color(col::warn()));
-        }
-        if !crate::messages::can_speak(&self.draft.url) {
-            return;
-        }
-        ui.add_space(8.0);
-        let label = self.i18n.tr("set-sound");
-        ui.add(sc_ui::switch(&mut self.draft.sound, label))
-            .on_hover_text(self.i18n.tr("set-sound-hint"));
-        ui.horizontal(|ui| {
-            ui.label(self.i18n.tr("set-voice"));
-            let female = self.i18n.tr("voice-female");
-            let male = self.i18n.tr("voice-male");
-            let voice = &mut self.draft.voice;
-            egui::ComboBox::from_id_salt("voice")
-                .selected_text(match voice {
-                    Voice::Female => &female,
-                    Voice::Male => &male,
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(voice, Voice::Female, &female);
-                    ui.selectable_value(voice, Voice::Male, &male);
-                });
-            if ui.button(icon::PLAY).clicked() {
-                self.messages.say(self.draft.voice);
-            }
-        });
-    }
-
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -968,31 +932,11 @@ impl CoPilot {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for (glyph, key, messages) in [
-                        (icon::GEAR, "set-tab-general", false),
-                        (icon::WARNING, "set-tab-messages", true),
-                    ] {
-                        let caption = self.tr(key);
-                        if self
-                            .tab(ui, self.message_tab == messages, glyph, &caption)
-                            .clicked()
-                        {
-                            self.message_tab = messages;
-                        }
-                    }
-                });
-                ui.add_space(8.0);
                 // A high zoom leaves little height: the rows scroll, Save is always in reach.
                 let room = (ui.ctx().content_rect().height() - 170.0).max(80.0);
                 egui::ScrollArea::vertical()
-                    .id_salt(self.message_tab)
                     .max_height(room)
                     .show(ui, |ui| {
-                        if self.message_tab {
-                            self.message_settings(ui);
-                            return;
-                        }
                         egui::Grid::new("set")
                             .num_columns(2)
                             .spacing([12.0, 8.0])
@@ -1132,7 +1076,6 @@ impl CoPilot {
             self.draft.journal_hidden = self.settings.journal_hidden.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
-            self.messages.apply(&self.settings);
             if !crate::MOBILE {
                 ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
             }

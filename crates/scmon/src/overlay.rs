@@ -15,7 +15,9 @@ use eframe::egui::{
 };
 use sc_ui::skin::{self, Skin};
 use sc_ui::{Skinned as _, col};
-use scmon_model::{Hotkey, OVERLAY_SCALE, OverlayElement, OverlaySettings};
+use scmon_model::{
+    ActiveMessage, Hotkey, MessageStyle, OVERLAY_SCALE, OverlayElement, OverlaySettings, ScanArea,
+};
 
 use crate::platform::{self, HotkeyThread, Screen};
 
@@ -24,9 +26,10 @@ const DESIGN_HEIGHT: f32 = 1080.0;
 /// The size changes in these steps while the corner is pulled: every size is a new set of
 /// letters in the font's texture.
 const SCALE_STEP: f32 = 0.05;
-/// Where the ship shows the scan signature, in design pixels: wide enough for the number to wander
-/// as the pilot looks around, and for the different ships.
-const SCAN_ZONE: Vec2 = vec2(415.0, 184.0);
+/// The scan area's size changes in these steps, in design pixels.
+const AREA_STEP: f32 = 5.0;
+/// The widest message; a longer one is cut.
+const MESSAGE_WIDTH: f32 = 900.0;
 /// The room for a result under it.
 const SCAN_RESULT: f32 = 44.0;
 /// The corner that changes the size, in points.
@@ -66,9 +69,8 @@ impl Element {
 /// What an element shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
-    /// The messages in force, the most urgent first and largest: its text and whether it is a
-    /// red warning, not an amber caution.
-    Warnings(Vec<(String, bool)>),
+    /// The messages in force, the most urgent first and largest.
+    Warnings(Vec<ActiveMessage>),
     /// What the scanned number can be, right under it; while the layout is edited also where the
     /// number is expected, with a hint.
     Scan {
@@ -88,6 +90,8 @@ pub enum Content {
 struct Frame {
     content: Content,
     look: OverlayElement,
+    /// Of the scan element.
+    area: ScanArea,
     screen: Screen,
     skin: Skin,
     editing: bool,
@@ -102,7 +106,7 @@ struct Slot {
     /// The size at which its frame was taken away.
     cut: Option<Vec2>,
     /// Where it was dragged and how large it was made, until the main window takes it.
-    moved: Option<OverlayElement>,
+    moved: Option<(OverlayElement, ScanArea)>,
 }
 
 fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
@@ -181,26 +185,35 @@ impl Overlay {
     ) {
         let panel = settings.panel.show;
         for (element, slot) in Element::ALL.into_iter().zip(&self.slots) {
+            let mut area = settings.scan_area;
             let look = element.settings_mut(settings);
             let mut s = lock(slot);
-            if let Some(moved) = s.moved.take().filter(|_| self.editing) {
+            if let Some((moved, new)) = s.moved.take().filter(|_| self.editing) {
                 // Its other values may have changed in the settings meanwhile.
                 (look.x, look.y, look.scale) = (moved.x, moved.y, moved.scale);
+                if element == Element::Scan {
+                    area = new;
+                }
                 if let Some(f) = &mut s.frame {
-                    f.look = *look;
+                    (f.look, f.area) = (*look, area);
                 }
             }
+            let look = *look;
             // The panel needs the place of the scanned number too.
             let show = look.show || (self.editing && panel && element == Element::Scan);
             let frame = screen.filter(|_| show).and_then(|screen| {
                 Some(Frame {
                     content: content(element)?,
-                    look: *look,
+                    look,
+                    area,
                     screen,
                     skin: self.skin,
                     editing: self.editing,
                 })
             });
+            if element == Element::Scan {
+                settings.scan_area = area;
+            }
             let Some(frame) = frame else {
                 *s = Slot::default();
                 continue;
@@ -255,10 +268,10 @@ impl Overlay {
 }
 
 /// Where on the desktop the scan signature is expected.
-pub fn scan_zone(look: &OverlayElement, screen: Screen) -> Screen {
+pub fn scan_zone(look: &OverlayElement, area: ScanArea, screen: Screen) -> Screen {
     let unit = screen.height as f32 / DESIGN_HEIGHT;
-    let min = min_of(look, scan_size(look.scale) * unit, screen);
-    let zone = SCAN_ZONE * zone_scale(look.scale) * unit;
+    let min = min_of(look, scan_size(area, look.scale) * unit, screen);
+    let zone = vec2(area.width, area.height) * unit;
     Screen {
         x: min.x as i32,
         y: min.y as i32,
@@ -267,15 +280,19 @@ pub fn scan_zone(look: &OverlayElement, screen: Screen) -> Screen {
     }
 }
 
-/// A smaller result does not make the place of the number smaller: it would wander out.
-fn zone_scale(scale: f32) -> f32 {
-    scale.max(1.0)
+/// The scan element, in design pixels: the place of the number and the result under it.
+fn scan_size(area: ScanArea, scale: f32) -> Vec2 {
+    vec2(area.width, area.height + SCAN_RESULT * scale)
 }
 
-/// The scan element, in design pixels: the place of the number and the result under it.
-fn scan_size(scale: f32) -> Vec2 {
-    let zone = SCAN_ZONE * zone_scale(scale);
-    vec2(zone.x, zone.y + SCAN_RESULT * scale)
+/// The area at which the scan element has the size `to` (design pixels), in steps.
+fn area_of(to: Vec2, scale: f32) -> ScanArea {
+    let step = |v: f32| (v / AREA_STEP).round() * AREA_STEP;
+    ScanArea {
+        width: step(to.x),
+        height: step(to.y - SCAN_RESULT * scale),
+    }
+    .checked()
 }
 
 /// Where an element of `size` with its top left at `min` is, as [`OverlayElement::x`] and `y`.
@@ -340,7 +357,7 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
         let want = match &frame.content {
             // Only the result, in the middle under the place of the number.
             Content::Scan { hint: None, .. } => {
-                let zone = scan_zone(&frame.look, frame.screen);
+                let zone = scan_zone(&frame.look, frame.area, frame.screen);
                 let left = zone.x as f32 + (zone.width as f32 - size.x * ppp) / 2.0;
                 vec2(left.round(), (zone.y + zone.height) as f32)
             }
@@ -360,12 +377,13 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
                 return;
             }
         }
-        // What the width stands for.
-        let wide = match frame.content {
-            Content::Scan { .. } => zone_scale(frame.look.scale),
-            _ => frame.look.scale,
-        };
-        let scale = edit(ui, rect, frame.look.scale, wide);
+        let (mut scale, mut area) = (frame.look.scale, frame.area);
+        if let Some(to) = edit(ui, rect) {
+            match frame.content {
+                Content::Scan { .. } => area = area_of(to * scale / unit, scale),
+                _ => scale = pulled(scale, to.x / rect.width()),
+            }
+        }
         if let (true, true, Some(at)) = (placed, sized, at) {
             let [x, y] = place_of(at, size * ppp, frame.screen);
             // An untouched element keeps its place to the last digit.
@@ -375,9 +393,9 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
                 scale,
                 ..frame.look
             };
-            if scale != frame.look.scale || !there {
+            if scale != frame.look.scale || area != frame.area || !there {
                 let mut s = lock(slot);
-                s.moved = Some(look);
+                s.moved = Some((look, area));
                 drop(s);
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
             }
@@ -385,9 +403,9 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
     });
 }
 
-/// The editing marks: a frame to drag it by and a corner that changes its size. `wide` is the
-/// scale at which it would be as wide as it is. Returns the size.
-fn edit(ui: &mut egui::Ui, rect: Rect, scale: f32, wide: f32) -> f32 {
+/// The editing marks: a frame to drag it by and a corner that changes its size. Returns the size
+/// it is pulled to.
+fn edit(ui: &mut egui::Ui, rect: Rect) -> Option<Vec2> {
     let ctx = ui.ctx().clone();
     let painter = ui.painter();
     painter.rect_stroke(
@@ -412,19 +430,17 @@ fn edit(ui: &mut egui::Ui, rect: Rect, scale: f32, wide: f32) -> f32 {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
     if !corner.dragged() {
-        return scale;
+        return None;
     }
-    let Some(at) = corner.interact_pointer_pos() else {
-        return scale;
-    };
+    let at = corner.interact_pointer_pos()?;
     // The corner stays as far from the pointer as it was when it was taken.
     let id = corner.id.with("inside");
     if corner.drag_started() {
         let pressed = ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
-        ui.data_mut(|d| d.insert_temp(id, rect.right() - pressed.x));
+        ui.data_mut(|d| d.insert_temp(id, rect.max - pressed));
     }
-    let inside: f32 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    pulled(wide, (at.x + inside - rect.left()) / rect.width())
+    let inside: Vec2 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    Some(at + inside - rect.min)
 }
 
 /// The scale after the corner was pulled to `ratio` of the element's width.
@@ -499,6 +515,11 @@ fn hud_text(
     p.galley_with_override_text_color(at, g.clone(), color);
 }
 
+/// Pale in the middle, the color around it, as the game writes its notices.
+fn pale(color: Color32) -> Color32 {
+    color.lerp_to_gamma(Color32::WHITE, 0.6)
+}
+
 /// Draws the content from `min` on, `unit` points to a design pixel, and returns its size.
 fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, frame: &Frame) -> Vec2 {
     let font = |size: f32| hud_font(size * unit);
@@ -518,30 +539,40 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, frame: &Frame) -> Vec2 {
             let lines: Vec<_> = list
                 .iter()
                 .enumerate()
-                .map(|(i, (t, critical))| {
-                    let color = if *critical { col::bad() } else { col::warn() };
-                    let size = if i == 0 { 34.0 } else { 22.0 };
-                    (text(&sc_ui::spaced(t), size, color), color)
+                .map(|(i, m)| {
+                    let glow = sc_ui::message_color(m);
+                    // News is no alarm: smaller, and pale as the game's own notices.
+                    let (words, size, color) = match m.style {
+                        MessageStyle::Notice => {
+                            (m.text.clone(), if i == 0 { 26.0 } else { 20.0 }, pale(glow))
+                        }
+                        _ => {
+                            let size = if i == 0 { 34.0 } else { 22.0 };
+                            (sc_ui::spaced(&m.text), size, glow)
+                        }
+                    };
+                    let mut job = LayoutJob::simple_singleline(words, font(size), color);
+                    job.wrap = TextWrapping::truncate_at_width(MESSAGE_WIDTH * unit);
+                    (p.layout_job(job), color, glow)
                 })
                 .collect();
-            let width = lines.iter().map(|(g, _)| g.size().x).fold(0.0, f32::max);
-            let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
+            let width = lines.iter().map(|(g, ..)| g.size().x).fold(0.0, f32::max);
+            let height: f32 = lines.iter().map(|(g, ..)| g.size().y).sum();
             let size = vec2(width, height) + vec2(48.0, 20.0) * unit;
             let mut y = min.y + 10.0 * unit;
-            for (g, color) in lines {
+            for (g, color, glow) in lines {
                 let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
                 y += g.size().y;
-                hud_text(p, at, g, color, color, unit);
+                hud_text(p, at, g, color, glow, unit);
             }
             size
         }
         Content::Scan { found, hint } => {
-            // Pale in the middle, the color around it, as the game writes its notices.
-            let pale = col::glow().lerp_to_gamma(Color32::WHITE, 0.6);
-            let lines: Vec<_> = found.iter().map(|f| text(f, 26.0, col::glow())).collect();
-            let list = |min: egui::Pos2, width: f32| {
+            let pale = pale(col::glow());
+            let mut lines: Vec<_> = found.iter().map(|f| text(f, 26.0, col::glow())).collect();
+            let draw = |lines: &[Arc<egui::Galley>], min: egui::Pos2, width: f32| {
                 let mut y = min.y;
-                for g in &lines {
+                for g in lines {
                     let at = pos2(min.x + (width - g.size().x) / 2.0, y);
                     y += g.size().y;
                     hud_text(p, at, g.clone(), pale, col::glow(), unit);
@@ -551,22 +582,44 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, frame: &Frame) -> Vec2 {
                 // Around it room for the dark edge and the glow.
                 let width = lines.iter().map(|g| g.size().x).fold(0.0, f32::max);
                 let height: f32 = lines.iter().map(|g| g.size().y).sum();
-                list(min + Vec2::splat(4.0 * unit), width);
+                draw(&lines, min + Vec2::splat(4.0 * unit), width);
                 return vec2(width, height) + Vec2::splat(8.0 * unit);
             };
             let scale = frame.look.scale;
             let one = unit / scale;
-            let zone = Rect::from_min_size(min, SCAN_ZONE * zone_scale(scale) * one);
+            let area = vec2(frame.area.width, frame.area.height);
+            let zone = Rect::from_min_size(min, area * one);
             p.skin_fill(zone, 0.0, col::deep().gamma_multiply(0.4));
             let line = Stroke::new(1.5 * unit, col::accent());
             p.skin_frame(zone, 0.0, line, StrokeKind::Inside);
-            let job =
-                LayoutJob::simple(hint.clone(), hud_font(17.0 * one), col::text(), 380.0 * one);
-            let hint = p.layout_job(job);
-            let at = zone.center() - hint.size() / 2.0;
-            hud_text(p, at, hint, col::text(), col::accent(), one);
-            list(zone.left_bottom() + vec2(0.0, 4.0 * unit), zone.width());
-            scan_size(scale) * one
+            // As large as it fits; a small box shows only its frame, the page says what it is for.
+            let hint = [17.0, 14.0, 11.0].into_iter().find_map(|size| {
+                let width = zone.width() - 16.0 * one;
+                let font = hud_font(size * one);
+                let job = LayoutJob::simple(hint.clone(), font, col::text(), width);
+                let g = p.layout_job(job);
+                let fits = g.size().x <= width && g.size().y <= zone.height() - 8.0 * one;
+                fits.then_some(g)
+            });
+            if let Some(hint) = hint {
+                let at = zone.center() - hint.size() / 2.0;
+                hud_text(p, at, hint, col::text(), col::accent(), one);
+            }
+            // Its window is as wide as the box: a wider sample is made to fit.
+            let wide = lines.iter().map(|g| g.size().x).fold(1.0, f32::max);
+            let fit = (zone.width() / wide).min(1.0);
+            if fit < 1.0 {
+                lines = found
+                    .iter()
+                    .map(|f| text(f, 26.0 * fit * 0.95, col::glow()))
+                    .collect();
+            }
+            draw(
+                &lines,
+                zone.left_bottom() + vec2(0.0, 4.0 * unit),
+                zone.width(),
+            );
+            scan_size(frame.area, scale) * one
         }
         Content::Panel { tabs, open, rows } => {
             let (width, tab, row) = (360.0 * unit, 36.0 * unit, 30.0 * unit);
@@ -690,9 +743,9 @@ mod tests {
     /// of the screen.
     #[test]
     fn the_scan_zone() {
-        let look = OverlaySettings::default().scan;
+        let (look, area) = (OverlaySettings::default().scan, ScanArea::default());
         for screen in SCREENS {
-            let z = scan_zone(&look, screen);
+            let z = scan_zone(&look, area, screen);
             let middle = z.x + z.width / 2 - screen.x - screen.width / 2;
             assert!(middle.abs() <= 1);
             let top = (z.y - screen.y) as f32 / screen.height as f32;
@@ -700,9 +753,33 @@ mod tests {
             assert!((0.27..0.29).contains(&top) && (0.44..0.46).contains(&bottom));
             // A smaller result: as much is read.
             let small = OverlayElement { scale: 0.5, ..look };
-            let s = scan_zone(&small, screen);
+            let s = scan_zone(&small, area, screen);
             assert_eq!((s.width, s.height), (z.width, z.height));
+            // A smaller box, on the same spot of the screen.
+            let half = ScanArea {
+                width: 200.0,
+                height: 90.0,
+            };
+            let s = scan_zone(&look, half, screen);
+            assert_eq!(
+                s.width,
+                (200.0 * screen.height as f32 / 1080.0).round() as i32
+            );
+            assert!((s.x + s.width / 2 - z.x - z.width / 2).abs() <= 1);
         }
+    }
+
+    #[test]
+    fn the_scan_box_is_pulled_both_ways() {
+        let area = |x, y, scale| {
+            let a = area_of(vec2(x, y), scale);
+            (a.width, a.height)
+        };
+        assert_eq!(area(251.0, 143.0, 1.0), (250.0, 100.0));
+        assert_eq!(area(300.0, 122.0, 0.5), (300.0, 100.0));
+        assert_eq!(area(-50.0, 10.0, 1.0), (100.0, 40.0));
+        let same = scan_size(ScanArea::default(), 1.0);
+        assert!((area_of(same, 1.0).width - same.x).abs() < AREA_STEP);
     }
 
     #[test]

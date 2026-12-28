@@ -2,7 +2,7 @@
 //! the player sits in, or the one forced in the settings. On foot, in EVA and for an unknown
 //! manufacturer the default.
 
-pub use sc_ui::makers::{alien, of_vehicle};
+pub use sc_ui::makers::of_vehicle;
 pub use sc_ui::switcher::{AUTO, Seat, Switcher};
 use scmon_client::Live;
 use scmon_model::{Locomotion, Player, Vehicle};

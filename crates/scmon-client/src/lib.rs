@@ -124,6 +124,36 @@ impl Client {
         Self::finish(req.call())
     }
 
+    /// A file ScMon serves, not larger than `limit`; `None` when it is still the one with the tag
+    /// `have`.
+    pub fn file(
+        &self,
+        path: &str,
+        have: Option<&str>,
+        limit: u64,
+    ) -> Result<Option<Vec<u8>>, Error> {
+        let (url, auth) = self.request(path)?;
+        let mut req = self.agent.get(url);
+        if let Some(a) = auth {
+            req = req.header("Authorization", a);
+        }
+        if let Some(tag) = have {
+            req = req.header("If-None-Match", format!("\"{tag}\""));
+        }
+        let mut r = req.call().map_err(|e| Error::Unreachable(e.to_string()))?;
+        match r.status().as_u16() {
+            200 => r
+                .body_mut()
+                .with_config()
+                .limit(limit)
+                .read_to_vec()
+                .map(Some)
+                .map_err(|e| Error::Invalid(e.to_string())),
+            304 => Ok(None),
+            _ => Self::finish::<Value>(Ok(r)).and(Err(Error::Invalid("no file".into()))),
+        }
+    }
+
     pub fn resource<T: DeserializeOwned>(&self, name: &str) -> Result<Envelope<T>, Error> {
         self.get(name)
     }

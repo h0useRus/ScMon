@@ -3,7 +3,7 @@
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
-//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--g-max G]
+//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--fuel RATIO] [--fault] [--g-max G]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -18,7 +18,8 @@
 //! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
 //! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
 //! `--hull 0.2` is a damaged ship; `--hull cycle` loses its hull in 60 s and is whole again, in a loop;
-//! `--shields` the same. `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
+//! `--shields` and `--fuel` the same; `--fault` lights the lamps of the cooler (minor) and the radar
+//! (major), and every 20 s for 3 s the one of a hit. `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -139,6 +140,10 @@ struct Mock {
     hull: Option<Level>,
     /// `--shields`, likewise.
     shields: Option<Level>,
+    /// `--fuel`: the hydrogen, likewise.
+    fuel: Option<Level>,
+    /// `--fault`: lamps of broken systems.
+    fault: bool,
     /// `--loading`: seconds of the loading screen at the start.
     loading: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
@@ -609,12 +614,12 @@ impl Mock {
                         wpn: ann(false, false),
                         thr: ann(!s.engines, false),
                         shld: ann(!s.shields, true),
-                        cool: ann(false, false),
+                        cool: ann(self.fault, false),
                         qdrv: ann(false, false),
-                        radr: ann(false, false),
+                        radr: ann(self.fault, true),
                         // Never in quantum travel (nothing comes close), like the game.
                         prox: ann(!s.gear_down && !traveling && t % 30.0 < 3.0, true),
-                        hit: ann(false, false),
+                        hit: ann(self.fault && t % 20.0 < 3.0, true),
                         misl: ann(false, false),
                     }),
                     flight: Some(pb::VehicleFlight {
@@ -649,7 +654,7 @@ impl Mock {
                             speed,
                             // Like 5.0: no fuel levels while the engines are off.
                             hydrogen_fuel: if s.power && s.engines {
-                                wave(300.0, 0.4, 0.9)
+                                Level::at(self.fuel, t).unwrap_or_else(|| wave(300.0, 0.4, 0.9))
                             } else {
                                 0.0
                             },
@@ -1508,6 +1513,8 @@ async fn main() {
             .unwrap_or(9.0),
         hull: arg(&args, "--hull").and_then(|v| Level::parse(&v)),
         shields: arg(&args, "--shields").and_then(|v| Level::parse(&v)),
+        fuel: arg(&args, "--fuel").and_then(|v| Level::parse(&v)),
+        fault: args.iter().any(|a| a == "--fault"),
         loading: arg(&args, "--loading")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),

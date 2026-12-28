@@ -5,8 +5,8 @@ use eframe::egui::{self, RichText};
 use sc_ui::icon;
 use sc_ui::switcher::Seat;
 use scmon_model::{
-    Hotkey, HotkeyKey, Locomotion, Message, Messages, OVERLAY_OPACITY, OVERLAY_SCALE,
-    OverlaySettings, Player,
+    ActiveMessage, Hotkey, HotkeyKey, Locomotion, Message, Messages, OVERLAY_OPACITY,
+    OVERLAY_SCALE, OverlaySettings, Player,
 };
 
 use super::{BAD, MUTED, Page, ScMonApp};
@@ -59,6 +59,7 @@ impl ScMonApp {
                 for e in Element::ALL {
                     *e.settings_mut(&mut self.draft.overlay) = *e.settings(&d);
                 }
+                self.draft.overlay.scan_area = d.scan_area;
             }
         });
         let editing = self.overlay.editing;
@@ -160,6 +161,7 @@ impl ScMonApp {
             let layout = self.draft.overlay.clone();
             self.save_now(|s| {
                 s.overlay.skin.clone_from(&layout.skin);
+                s.overlay.scan_area = layout.scan_area;
                 for e in Element::ALL {
                     *e.settings_mut(&mut s.overlay) = *e.settings(&layout);
                 }
@@ -206,7 +208,7 @@ impl ScMonApp {
         let scanning = !samples && !testing && (look.scan.show || look.panel.show);
         let target = screen.map(|picture| Target {
             picture,
-            zone: overlay::scan_zone(&look.scan, picture),
+            zone: overlay::scan_zone(&look.scan, look.scan_area, picture),
         });
         self.hub.scan.look_at(target.filter(|_| scanning));
         let i18n = &self.i18n;
@@ -306,15 +308,10 @@ const WARNINGS: usize = 3;
 
 /// The messages in force, or the one tried out.
 fn warnings(m: &Messages) -> Option<Content> {
-    if let Some(t) = m.test {
-        return Some(Content::Warnings(vec![(t.label().into(), !t.is_caution())]));
+    if let Some(t) = &m.test {
+        return Some(Content::Warnings(vec![t.clone()]));
     }
-    let list: Vec<_> = m
-        .active
-        .iter()
-        .take(WARNINGS)
-        .map(|a| (a.label.clone(), !a.caution))
-        .collect();
+    let list: Vec<_> = m.active.iter().take(WARNINGS).cloned().collect();
     (!list.is_empty()).then_some(Content::Warnings(list))
 }
 
@@ -362,9 +359,13 @@ fn demo() -> bool {
 fn sample(e: Element, editing: bool, tr: impl Fn(&str) -> String) -> Content {
     match e {
         Element::Warnings => Content::Warnings(
-            [Message::PullUp, Message::ShieldsLow]
-                .map(|m| (m.label().into(), !m.is_caution()))
-                .into(),
+            [
+                Message::PullUp,
+                Message::ShieldsLow,
+                Message::QuantumArrived,
+            ]
+            .map(ActiveMessage::new)
+            .into(),
         ),
         Element::Scan => Content::Scan {
             found: vec!["Lindinium x3".into()],

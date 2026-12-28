@@ -163,14 +163,14 @@ impl sc_voice::Play for Player {
     }
 
     /// Starts a clip over the one before.
-    fn clip(&mut self, wav: &'static [u8]) -> bool {
+    fn clip(&mut self, wav: std::sync::Arc<[u8]>) -> bool {
         // android.media: STREAM_MUSIC (the volume keys set it), CHANNEL_OUT_MONO,
         // ENCODING_PCM_16BIT, MODE_STATIC.
         const MUSIC: i32 = 3;
         const MONO: i32 = 4;
         const PCM_16: i32 = 2;
         const STATIC: i32 = 1;
-        let (Some(app), Some((rate, data))) = (APP.get(), sc_voice::pcm(wav)) else {
+        let (Some(app), Some((rate, data))) = (APP.get(), sc_voice::pcm(&wav)) else {
             return false;
         };
         let before = self.0.take();

@@ -1,19 +1,23 @@
 //! The spoken messages: ready-made clips in a female and a male voice (assets, made by
 //! tools/voice), clean in a human ship and half synthetic in an alien one, or the user's own
 //! from a `sounds` folder. One line at a time, the most urgent. ScMon speaks on its computer,
-//! ScCoPilot on another one or a phone.
+//! ScCoPilot on another one or a phone. What is said when comes with each message (`Speech`):
+//! only the clips are here, and tones for a message that has none.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use scmon_model::Message;
+use scmon_model::{ActiveMessage, MessageStyle, Speech};
 
 mod platform;
+mod shelf;
 
 pub use platform::{Player, SOUND};
+pub use shelf::{MAX_CLIP, Shelf, built_in_tag, offered, own_mark, tag};
 
 /// Who speaks.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Speaker {
     pub male: bool,
     /// The computer of an alien ship.
@@ -34,53 +38,80 @@ macro_rules! clip {
     };
 }
 
-/// Said over whatever else is being said.
-fn cuts_in(m: Message) -> bool {
-    matches!(m, Message::PullUp | Message::Missile)
+/// One thing to say.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Line {
+    clip: String,
+    style: MessageStyle,
+    who: Speaker,
 }
 
-/// Seconds from one callout to the next while it lasts; `None`: said once.
-fn repeat_s(m: Message) -> Option<f64> {
-    match m {
-        Message::PullUp => Some(1.9),
-        Message::Missile => Some(5.0),
-        Message::Terrain | Message::TooLowTerrain => Some(4.0),
-        Message::HullCritical | Message::ShieldsCritical => Some(15.0),
-        Message::HullLow | Message::ShieldsLow | Message::Proximity => None,
+impl Line {
+    pub fn who(&self) -> Speaker {
+        self.who
+    }
+
+    /// Its recording's name.
+    pub fn clip(&self) -> &str {
+        &self.clip
+    }
+
+    /// How `who` says a message; `None` for one that is only shown.
+    pub fn of(m: &ActiveMessage, who: Speaker) -> Option<Self> {
+        Some(Self {
+            clip: m.speech.as_ref()?.clip.clone(),
+            style: m.style,
+            who,
+        })
     }
 }
 
-/// A message that goes and comes back is not said again sooner than this: shields come and go
-/// in a fight.
-fn quiet_s(m: Message) -> f64 {
-    match m {
-        Message::PullUp | Message::Missile | Message::Terrain | Message::TooLowTerrain => 0.0,
-        _ => 10.0,
+/// The built-in clips of a name: female, then male, each human and alien.
+fn clips(name: &str) -> Option<[&'static [u8]; 4]> {
+    Some(match name {
+        "pull_up" => clip!("pull_up"),
+        "missile" => clip!("missile"),
+        "terrain" => clip!("terrain"),
+        "too_low_terrain" => clip!("too_low_terrain"),
+        "hull_critical" => clip!("hull_critical"),
+        "shields_critical" => clip!("shields_critical"),
+        "hit" => clip!("hit"),
+        "fuel_critical" => clip!("fuel_critical"),
+        "hull_low" => clip!("hull_low"),
+        "shields_low" => clip!("shields_low"),
+        "proximity" => clip!("proximity"),
+        "power" => clip!("power"),
+        "thrusters" => clip!("thrusters"),
+        "shield_generator" => clip!("shield_generator"),
+        "weapons" => clip!("weapons"),
+        "cooling" => clip!("cooling"),
+        "radar" => clip!("radar"),
+        "quantum_drive" => clip!("quantum_drive"),
+        "fuel_low" => clip!("fuel_low"),
+        "boost_low" => clip!("boost_low"),
+        "quantum_interrupted" => clip!("quantum_interrupted"),
+        "quantum_arrived" => clip!("quantum_arrived"),
+        "contract" => clip!("contract"),
+        "objective" => clip!("objective"),
+        _ => return None,
+    })
+}
+
+/// What is said without a clip of the user's: ours, or the tones of the style.
+fn built_in(l: &Line) -> &'static [u8] {
+    match clips(&l.clip) {
+        Some(c) => shelf::pick(c, l.who),
+        None => match l.style {
+            MessageStyle::Warning => clip!("tones/", "warning"),
+            MessageStyle::Caution => clip!("tones/", "caution"),
+            MessageStyle::Notice => clip!("tones/", "notice"),
+        },
     }
 }
 
-/// The built-in clips: female, then male, each human and alien.
-fn clips(m: Message) -> [&'static [u8]; 4] {
-    match m {
-        Message::PullUp => clip!("pull_up"),
-        Message::Missile => clip!("missile"),
-        Message::Terrain => clip!("terrain"),
-        Message::TooLowTerrain => clip!("too_low_terrain"),
-        Message::HullCritical => clip!("hull_critical"),
-        Message::ShieldsCritical => clip!("shields_critical"),
-        Message::HullLow => clip!("hull_low"),
-        Message::ShieldsLow => clip!("shields_low"),
-        Message::Proximity => clip!("proximity"),
-    }
-}
-
-fn built_in(m: Message, who: Speaker) -> &'static [u8] {
-    clips(m)[usize::from(who.male) * 2 + usize::from(who.alien)]
-}
-
-/// How long it takes to say, s.
-fn seconds(m: Message, who: Speaker) -> f64 {
-    pcm(built_in(m, who)).map_or(1.5, |(rate, data)| {
+/// How long a clip of ours or ScMon's plays, s.
+fn seconds(wav: &[u8]) -> f64 {
+    pcm(wav).map_or(1.5, |(rate, data)| {
         data.len() as f64 / 2.0 / f64::from(rate)
     })
 }
@@ -121,73 +152,94 @@ fn wav_seconds(wav: &[u8]) -> Option<f64> {
     }
 }
 
-/// The user's own clip of a message, if there is one.
-fn own_clip(dirs: &[PathBuf], m: Message) -> Option<PathBuf> {
-    let name = format!("{}.wav", m.id());
+/// The user's own clip of that name, if there is one. The name may come over the network: only a
+/// plain one is looked for.
+fn own_clip(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    if name.is_empty() || !name.chars().all(plain) {
+        return None;
+    }
+    let name = format!("{name}.wav");
     dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file())
 }
 
-/// Decides what is said when.
-#[derive(Debug, Default)]
+/// Decides what is said when. A copy tells what would be said.
+#[derive(Debug, Clone, Default)]
 pub struct Script {
-    /// The messages of the last look that were said, and when each was said last.
-    said: Vec<Message>,
-    times: Vec<(Message, f64)>,
-    /// What is being said, and until when.
-    now: Option<(Message, f64)>,
-    /// Where the user's own clips may be.
-    dirs: Vec<PathBuf>,
+    /// The messages (their ids) of the last look that were said, and when each was said last.
+    said: Vec<String>,
+    times: Vec<(String, f64)>,
+    /// How much worse (`ActiveMessage::worse`) each was when it was said last.
+    worse: Vec<(String, u32)>,
+    /// How urgent what is being said is, and until when.
+    now: Option<(u8, f64)>,
+    shelf: Shelf,
 }
 
 impl Script {
-    /// `dirs`: where the user's own clips may be.
-    pub fn new(dirs: Vec<PathBuf>) -> Self {
+    pub fn new(shelf: Shelf) -> Self {
         Self {
-            dirs,
+            shelf,
             ..Self::default()
         }
     }
 
-    /// The message to say now of those in force (`active`, the most urgent first). One waits for
-    /// the end of another, but PULL UP and MISSILE cut into milder ones; during PULL UP nothing
-    /// else is said.
-    pub fn next(&mut self, t: f64, active: &[Message], who: Speaker) -> Option<Message> {
-        // The milder message counts as said while the worse one lasts: getting better is no news.
-        self.said
-            .retain(|s| active.contains(s) || active.iter().any(|a| a.milder() == Some(*s)));
-        let current = self.now.filter(|(_, end)| t < *end).map(|(m, _)| m);
-        let next = active
+    /// What to say now of the messages in force (`active`, the most urgent first). One waits for
+    /// the end of another, but some cut into milder ones, and while one that is said alone lasts
+    /// (PULL UP) nothing else is.
+    pub fn next(&mut self, t: f64, active: &[ActiveMessage], who: Speaker) -> Option<Line> {
+        let spoken: Vec<(&ActiveMessage, &Speech)> = active
             .iter()
-            .copied()
-            .filter(|m| *m == Message::PullUp || !active.contains(&Message::PullUp))
-            .find(|m| self.due(t, *m, current))?;
-        self.times.retain(|(m, _)| *m != next);
-        self.times.push((next, t));
-        for m in [Some(next), next.milder()].into_iter().flatten() {
-            if !self.said.contains(&m) {
-                self.said.push(m);
+            .filter_map(|m| Some((m, m.speech.as_ref()?)))
+            .collect();
+        // The milder message counts as said while the worse one lasts: getting better is no news.
+        self.said.retain(|s| {
+            spoken
+                .iter()
+                .any(|(m, how)| m.id == *s || how.covers.as_ref() == Some(s))
+        });
+        let current = self.now.filter(|(_, end)| t < *end).map(|(u, _)| u);
+        let alone = spoken.iter().any(|(_, how)| how.alone);
+        let (next, how) = *spoken
+            .iter()
+            .filter(|(_, how)| how.alone || !alone)
+            .find(|(m, how)| self.due(t, m, how, current))?;
+        self.times.retain(|(id, _)| *id != next.id);
+        self.times.push((next.id.clone(), t));
+        self.worse.retain(|(id, _)| *id != next.id);
+        self.worse.push((next.id.clone(), next.worse));
+        for id in [Some(&next.id), how.covers.as_ref()].into_iter().flatten() {
+            if !self.said.contains(id) {
+                self.said.push(id.clone());
             }
         }
-        let own = own_clip(&self.dirs, next).and_then(|p| std::fs::read(p).ok());
+        let line = Line::of(next, who)?;
+        let own = self.shelf.own(&line).and_then(|p| std::fs::read(p).ok());
         let own_s = own.and_then(|wav| wav_seconds(&wav));
-        self.now = Some((next, t + own_s.unwrap_or_else(|| seconds(next, who))));
-        Some(next)
+        self.now = Some((
+            next.urgency,
+            t + own_s.unwrap_or_else(|| seconds(&self.shelf.wav(&line))),
+        ));
+        Some(line)
     }
 
-    fn due(&self, t: f64, m: Message, current: Option<Message>) -> bool {
+    fn due(&self, t: f64, m: &ActiveMessage, how: &Speech, current: Option<u8>) -> bool {
         let since = self
             .times
             .iter()
-            .find(|(s, _)| *s == m)
+            .find(|(id, _)| *id == m.id)
             .map(|(_, at)| t - at);
-        let new = !self.said.contains(&m);
+        let new = !self.said.contains(&m.id);
         let due = if new {
-            since.is_none_or(|s| s >= quiet_s(m))
+            since.is_none_or(|s| s >= how.quiet_s)
         } else {
+            let said = self.worse.iter().find(|(id, _)| *id == m.id);
             // Not said itself: the worse one was.
-            repeat_s(m).is_some_and(|r| since.is_none_or(|s| s >= r))
+            how.repeat_s
+                .is_some_and(|r| since.is_none_or(|s| s >= r.max(1.0)))
+                || said.is_some_and(|(_, worse)| m.worse > *worse)
         };
-        due && current.is_none_or(|c| new && cuts_in(m) && m.more_urgent(c))
+        due && current.is_none_or(|c| new && how.cuts_in && m.urgency < c)
     }
 }
 
@@ -195,27 +247,24 @@ impl Script {
 pub trait Play {
     /// A wav file of the user's; `false` when it cannot be played.
     fn file(&mut self, path: &Path) -> bool;
-    /// One of the built-in clips.
-    fn clip(&mut self, wav: &'static [u8]) -> bool;
+    /// A clip of ours or ScMon's: 16-bit mono.
+    fn clip(&mut self, wav: Arc<[u8]>) -> bool;
 }
 
 /// The voice thread, with the player made on it: starts each line at once, over the one before.
-pub fn speaker<P: Play>(
-    dirs: Vec<PathBuf>,
-    player: impl FnOnce() -> P + Send + 'static,
-) -> Sender<(Message, Speaker)> {
+pub fn speaker<P: Play>(shelf: Shelf, player: impl FnOnce() -> P + Send + 'static) -> Sender<Line> {
     let (tx, rx) = mpsc::channel();
     let _ = std::thread::Builder::new()
         .name("voice".into())
-        .spawn(move || speak(rx, &dirs, player()));
+        .spawn(move || speak(rx, &shelf, player()));
     tx
 }
 
-fn speak(rx: Receiver<(Message, Speaker)>, dirs: &[PathBuf], mut player: impl Play) {
-    while let Ok((message, who)) = rx.recv() {
-        let own = own_clip(dirs, message);
+fn speak(rx: Receiver<Line>, shelf: &Shelf, mut player: impl Play) {
+    while let Ok(line) = rx.recv() {
+        let own = shelf.own(&line);
         if !own.is_some_and(|p| player.file(&p)) {
-            let _ = player.clip(built_in(message, who));
+            let _ = player.clip(shelf.wav(&line));
         }
     }
 }
@@ -223,20 +272,27 @@ fn speak(rx: Receiver<(Message, Speaker)>, dirs: &[PathBuf], mut player: impl Pl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scmon_model::Message;
+
+    fn line(m: Message, who: Speaker) -> Line {
+        Line::of(&ActiveMessage::new(m), who).unwrap()
+    }
 
     #[test]
     fn clips_are_whole_and_short() {
         for l in Message::ALL {
             for (male, alien) in [(false, false), (false, true), (true, false), (true, true)] {
                 let who = Speaker { male, alien };
-                let (rate, data) = pcm(built_in(l, who)).expect("a wav file");
+                let own = line(l, who);
+                assert!(clips(&own.clip).is_some(), "{l:?} has no clips");
+                let (rate, data) = pcm(built_in(&own)).expect("a wav file");
                 assert_eq!(rate, 24000);
                 assert_eq!(data.len() % 2, 0);
-                let s = seconds(l, who);
-                assert_eq!(wav_seconds(built_in(l, who)), Some(s));
+                let s = seconds(built_in(&own));
+                assert_eq!(wav_seconds(built_in(&own)), Some(s));
                 assert!((0.8..3.2).contains(&s), "{l:?}: {s} s");
                 if l == Message::PullUp {
-                    assert!(Some(s) < repeat_s(l), "{s} s");
+                    assert!(s < 1.85, "{s} s");
                 }
             }
         }
@@ -253,20 +309,26 @@ mod tests {
     #[ignore = "makes sound"]
     #[cfg(windows)]
     fn voice_is_heard() {
-        let mut player = Player;
+        let mut player = Player::default();
         for alien in [false, true] {
             let who = Speaker { male: false, alien };
-            let line = Message::HullLow;
-            assert!(player.clip(built_in(line, who)));
-            std::thread::sleep(std::time::Duration::from_secs_f64(seconds(line, who)));
+            let line = line(Message::HullLow, who);
+            assert!(player.clip(built_in(&line).into()));
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds(built_in(&line))));
         }
+    }
+
+    fn next(s: &mut Script, t: f64, active: &[Message]) -> Option<Message> {
+        let list: Vec<_> = active.iter().map(|m| ActiveMessage::new(*m)).collect();
+        let said = s.next(t, &list, WHO)?;
+        active.iter().copied().find(|m| m.id() == said.clip)
     }
 
     /// What is said in `secs` from `from`, with the times.
     fn run(s: &mut Script, from: f64, secs: f64, active: &[Message]) -> Vec<(f64, Message)> {
         (0..(secs * 10.0) as u32)
             .map(|i| from + f64::from(i) / 10.0)
-            .filter_map(|t| s.next(t, active, WHO).map(|m| (t, m)))
+            .filter_map(|t| next(s, t, active).map(|m| (t, m)))
             .collect()
     }
 
@@ -280,6 +342,44 @@ mod tests {
         assert_eq!(run(&mut s, 91.0, 5.0, &[HullLow]), []);
         assert_eq!(run(&mut s, 96.0, 1.0, &[]), []);
         assert_eq!(run(&mut s, 97.0, 5.0, &[HullLow]), [(97.0, HullLow)]);
+    }
+
+    /// As the FAA has it (TSO-C151b).
+    #[test]
+    fn terrain_is_repeated_by_the_standard() {
+        use Message::{PullUp, Terrain, TooLowTerrain};
+        let times = |m| -> Vec<f64> {
+            let said = run(&mut Script::default(), 0.0, 20.0, &[m]);
+            said.iter().map(|(t, _)| *t).collect()
+        };
+        for pair in times(PullUp).windows(2) {
+            assert!((1.4..=2.0).contains(&(pair[1] - pair[0])), "{pair:?}");
+        }
+        assert_eq!(times(Terrain), [0.0, 7.0, 14.0]);
+        assert_eq!(times(TooLowTerrain), [0.0]);
+    }
+
+    #[test]
+    fn worse_is_said_again() {
+        let mut m = ActiveMessage::new(Message::TooLowTerrain);
+        let mut s = Script::default();
+        let mut said = Vec::new();
+        for i in 0..100 {
+            let t = f64::from(i) / 10.0;
+            // Worse while it is being said: after its end.
+            m.worse = if t < 1.0 {
+                0
+            } else if t < 6.0 {
+                1
+            } else {
+                2
+            };
+            if s.next(t, std::slice::from_ref(&m), WHO).is_some() {
+                said.push(t);
+            }
+        }
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(said[1] < 4.0 && said[2] == 6.0, "{said:?}");
     }
 
     #[test]
@@ -298,7 +398,7 @@ mod tests {
     fn pull_up_cuts_in_and_the_rest_waits() {
         use Message::{HullCritical, PullUp};
         let mut s = Script::default();
-        assert_eq!(s.next(0.0, &[HullCritical], WHO), Some(HullCritical));
+        assert_eq!(next(&mut s, 0.0, &[HullCritical]), Some(HullCritical));
         let said = run(&mut s, 0.5, 20.0, &[PullUp, HullCritical]);
         assert_eq!(said[0], (0.5, PullUp));
         assert!(said.len() > 10 && said.iter().all(|(_, m)| *m == PullUp));
@@ -311,9 +411,9 @@ mod tests {
     fn pull_up_cuts_into_missile_and_not_the_other_way() {
         use Message::{Missile, PullUp, Terrain};
         let mut s = Script::default();
-        assert_eq!(s.next(0.0, &[Terrain], WHO), Some(Terrain));
-        assert_eq!(s.next(0.2, &[Missile, Terrain], WHO), Some(Missile));
-        assert_eq!(s.next(0.4, &[PullUp, Missile], WHO), Some(PullUp));
+        assert_eq!(next(&mut s, 0.0, &[Terrain]), Some(Terrain));
+        assert_eq!(next(&mut s, 0.2, &[Missile, Terrain]), Some(Missile));
+        assert_eq!(next(&mut s, 0.4, &[PullUp, Missile]), Some(PullUp));
         let said = run(&mut s, 0.5, 10.0, &[PullUp, Missile]);
         assert!(said.iter().all(|(_, m)| *m == PullUp));
         assert_eq!(run(&mut s, 10.5, 2.0, &[Missile]).len(), 1);
@@ -333,7 +433,7 @@ mod tests {
         wav.resize(wav.len() + 24000, 128);
         std::fs::write(dir.join("pull_up.wav"), &wav).unwrap();
         let mut s = Script {
-            dirs: vec![dir.clone()],
+            shelf: Shelf::new(vec![dir.clone()]),
             ..Script::default()
         };
         let said = run(&mut s, 0.0, 7.0, &[Message::PullUp]);
@@ -348,10 +448,39 @@ mod tests {
         let mut s = Script::default();
         let said = run(&mut s, 0.0, 10.0, &[Terrain, ShieldsCritical, HullLow]);
         for pair in said.windows(2) {
-            assert!(pair[1].0 >= pair[0].0 + seconds(pair[0].1, WHO), "{pair:?}");
+            assert!(
+                pair[1].0 >= pair[0].0 + seconds(built_in(&line(pair[0].1, WHO))),
+                "{pair:?}"
+            );
         }
         for m in [Terrain, ShieldsCritical, HullLow] {
             assert!(said.iter().any(|(_, s)| *s == m), "{m:?} in {said:?}");
         }
+    }
+
+    /// ScMon may know messages this program has no clip for.
+    #[test]
+    fn tones_for_a_message_without_a_clip() {
+        let mut m = ActiveMessage::new(Message::Contract);
+        m.id = "tea_ready".into();
+        m.speech.as_mut().unwrap().clip = "tea_ready".into();
+        let said = Script::default().next(0.0, &[m.clone()], WHO).unwrap();
+        assert_eq!(built_in(&said), clip!("tones/", "notice"));
+        assert!(pcm(built_in(&said)).is_some());
+        // Shown only.
+        m.speech = None;
+        assert_eq!(Script::default().next(0.0, &[m], WHO), None);
+    }
+
+    #[test]
+    fn a_clip_name_is_no_path() {
+        let dir = std::env::temp_dir().join(format!("sc-voice-name-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sounds")).unwrap();
+        std::fs::write(dir.join("secret.wav"), b"x").unwrap();
+        std::fs::write(dir.join("sounds/hit.wav"), b"x").unwrap();
+        let dirs = [dir.join("sounds")];
+        let (up, own) = (own_clip(&dirs, "../secret"), own_clip(&dirs, "hit"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(up.is_none() && own.is_some());
     }
 }

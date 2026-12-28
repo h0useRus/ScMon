@@ -20,18 +20,40 @@ TERRAIN = "/tˌɛɹˈeɪn!"
 
 # line id -> (text, speed, tones before it). The ids are the files' names (messages.rs `id`).
 # A list: said one by one with pauses (seconds) between; a text with `|` is said as one and cut
-# there; one that starts with `/` is phonemes. The speed by voice where one
-# does not suit both: slow, the female PULL UP sounds soft, not like a warning.
+# there; one that ends with `^` gets its last "p" hard (`hard_p`); one that starts with `/` is
+# phonemes. The text or the speed by voice where one does not suit both: slow, the female PULL UP sounds soft, not like a warning.
 LINES = {
     "too_low_terrain": (["Too low.", 0.22, TERRAIN], 0.92, None),
     "terrain": ([TERRAIN, 0.18, TERRAIN], 0.92, None),
-    "pull_up": (["Pull!| Up!", 0.25], {"female": 1.15, "male": 0.85}, None),
+    # As an airliner's: two rising sweeps and the words, over in the 2 s that the FAA gives one
+    # cycle (TSO-C151b, appendix 1, 3.3 e: "Whoop-Whoop").
+    # The male voice runs the words together after "Pull!": a dash makes it part them itself.
+    "pull_up": (
+        {"female": ["Pull!| Up!", 0.1], "male": ["Pull —| up!^", 0.08]},
+        {"female": 1.1, "male": 1.0},
+        "warning",
+    ),
     "hull_low": ("Caution. Hull integrity low.", 1.0, "caution"),
     "hull_critical": ("Warning. Hull integrity critical.", 1.05, "warning"),
     "shields_low": ("Caution. Shields low.", 1.0, "caution"),
     "shields_critical": ("Warning. Shields critical.", 1.05, "warning"),
     "missile": ("Missile detected!", 1.0, "warning"),
     "proximity": ("Proximity alert!", 1.0, "warning"),
+    "hit": ("Taking hits!", 1.0, "warning"),
+    "power": ("Power plant fault.", 1.0, "caution"),
+    "thrusters": ("Caution. Thruster fault.", 1.0, "caution"),
+    "shield_generator": ("Shield generator fault.", 0.85, "caution"),
+    "weapons": ("Weapons fault.", 1.0, "caution"),
+    "cooling": ("Cooling fault.", 0.85, "caution"),
+    "radar": ("Radar fault.", {"female": 0.85, "male": 1.0}, "caution"),
+    "quantum_drive": ("Quantum drive fault.", 1.0, "caution"),
+    "fuel_low": ("Caution. Fuel low.", 1.0, "caution"),
+    "fuel_critical": ("Warning. Fuel critical.", 1.05, "warning"),
+    "boost_low": ("Boost low.", 1.0, "caution"),
+    "quantum_interrupted": ("Warning. Quantum travel interrupted.", 1.05, "warning"),
+    "quantum_arrived": ("Quantum travel complete.", 1.0, "notice"),
+    "contract": ("New contract.", 1.0, "notice"),
+    "objective": ("New objective.", 1.0, "notice"),
 }
 
 # The app's voices: Kokoro voice, pitch of the synthetic tone in Hz.
@@ -62,9 +84,30 @@ def cut(x):
     """Two words said as one phrase, apart: at the quietest point between them."""
     x = trim(x)
     env = np.sqrt(np.convolve(x**2, np.ones(360) / 360, "same"))
-    a, b = int(0.3 * len(x)), int(0.75 * len(x))
+    # Not later: the stop before the last "p" of "up" is as quiet.
+    a, b = int(0.25 * len(x)), int(0.6 * len(x))
     at = a + int(np.argmin(env[a:b]))
+    assert env[at] < 0.15 * rms(x), "no pause between the words: say it another way"
     return trim(x[:at]), trim(x[at:])
+
+
+def hard_p(x):
+    """The last "p" short and hard: a long breath after it is heard as a soft one."""
+    env = np.sqrt(np.convolve(x**2, np.ones(120) / 120, "same")) / rms(x)
+    lo = int(0.3 * len(x))
+    shut = lo + int(np.argmin(env[lo : int(0.85 * len(x))]))
+    end, burst = shut, shut
+    while env[end] < 0.12:
+        end -= 1
+    while burst < len(x) - 1 and env[burst] < 0.06:
+        burst += 1
+    vowel = x[:end].copy()
+    n = int(0.008 * RATE)
+    vowel[-n:] *= np.linspace(1, 0, n)
+    p = x[burst : burst + int(0.03 * RATE)]
+    p = signal.sosfilt(signal.butter(3, 2500, fs=RATE, output="sos"), p)
+    p = p * 1.3 * np.linspace(1, 0, len(p)) ** 0.7
+    return np.concatenate([vowel, np.zeros(int(0.055 * RATE)), p, np.zeros(int(0.01 * RATE))])
 
 
 def speak(tts, voice, text, speed):
@@ -72,7 +115,7 @@ def speak(tts, voice, text, speed):
 
     def say(t):
         raw, rate = tts.create(
-            t.lstrip("/").replace("|", ""), voice=voice, speed=speed, lang="en-us", is_phonemes=t[0] == "/"
+            t.lstrip("/").rstrip("^").replace("|", ""), voice=voice, speed=speed, lang="en-us", is_phonemes=t[0] == "/"
         )
         assert rate == RATE
         return np.asarray(raw, float)
@@ -89,6 +132,8 @@ def speak(tts, voice, text, speed):
         gap = np.zeros(int(pause * RATE))
         if "|" in part:
             a, b = cut(say(part))
+            if part.endswith("^"):
+                b = hard_p(b)
             out += [even(a), gap, even(b)]
         else:
             out += [even(trim(say(part))), gap]
@@ -157,8 +202,13 @@ def treat(x, style, pitch):
 
 
 def tones(kind):
-    """Two soft tones for a caution, three quick ones for a warning."""
-    notes = {"caution": [(740, 0.11), (988, 0.17)], "warning": [(1175, 0.075)] * 3}[kind]
+    """Two rising sweeps for a warning, two soft tones for a caution, one for a notice."""
+    if kind == "warning":
+        return sweeps()
+    notes = {
+        "caution": [(740, 0.11), (988, 0.17)],
+        "notice": [(1319, 0.2)],
+    }[kind]
     out = []
     for hz, secs in notes:
         t = np.arange(int(secs * RATE)) / RATE
@@ -168,11 +218,22 @@ def tones(kind):
     return room(np.concatenate(out), 0.25, 0.2)
 
 
+def sweeps(lo=400, hi=2000, secs=0.34, gap=0.08):
+    """Two rising sweeps with a few overtones."""
+    t = np.arange(int(secs * RATE)) / RATE
+    # Evenly in pitch: the phase of an exponential sweep.
+    k = np.log(hi / lo) / secs
+    phase = 2 * np.pi * lo * (np.exp(k * t) - 1) / k
+    y = sum(np.sin(n * phase) / n**1.2 for n in (1, 2, 3, 4))
+    y *= np.minimum(1, np.minimum(t / 0.02, (secs - t) / 0.03))
+    return room(np.concatenate([y, np.zeros(int(gap * RATE)), y]), 0.15, 0.15)
+
+
 def finish(x, kind):
     x = x / rms(x) * 0.16
     if kind:
         y = tones(kind)
-        y = y / rms(y) * 0.09
+        y = y / rms(y) * (0.1 if kind == "warning" else 0.09)
         # The words start in the tail of the tones.
         at = len(y) - int(0.12 * RATE)
         out = np.zeros(at + len(x))
@@ -187,6 +248,16 @@ def finish(x, kind):
     return (x * 32767).astype("<i2")
 
 
+def save(to, pcm):
+    to.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(to), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(pcm.tobytes())
+    print(f"{to.parent.parent.name}/{to.parent.name}/{to.stem}: {len(pcm) / RATE:.2f} s")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -196,22 +267,18 @@ def main():
     o = ap.parse_args()
     from kokoro_onnx import Kokoro
 
+    # A message without a clip gets the tones of its style alone.
+    for kind in ("warning", "caution", "notice"):
+        save(o.out / "tones" / f"{kind}.wav", finish(tones(kind), None))
     tts = Kokoro(o.model, o.voices)
     for name, (voice, pitch) in VOICES.items():
         for line, (text, speed, kind) in LINES.items():
             if o.only and line not in o.only:
                 continue
-            raw = speak(tts, voice, text, speed[name] if isinstance(speed, dict) else speed)
+            text, speed = (x[name] if isinstance(x, dict) else x for x in (text, speed))
+            raw = speak(tts, voice, text, speed)
             for style in STYLES:
-                to = o.out / name / style
-                to.mkdir(parents=True, exist_ok=True)
-                pcm = finish(treat(raw, style, pitch), kind)
-                with wave.open(str(to / f"{line}.wav"), "wb") as w:
-                    w.setnchannels(1)
-                    w.setsampwidth(2)
-                    w.setframerate(RATE)
-                    w.writeframes(pcm.tobytes())
-                print(f"{name}/{style}/{line}: {len(pcm) / RATE:.2f} s")
+                save(o.out / name / style / f"{line}.wav", finish(treat(raw, style, pitch), kind))
 
 
 if __name__ == "__main__":

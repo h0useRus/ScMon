@@ -21,6 +21,8 @@ pub struct OverlaySettings {
     pub warnings: OverlayElement,
     /// Where the ship shows the scan signature: it is read there, and the result is under it.
     pub scan: OverlayElement,
+    /// How large that place is; the scale of `scan` is only the result's.
+    pub scan_area: ScanArea,
     /// The side panel with its tabs.
     pub panel: OverlayElement,
 }
@@ -33,7 +35,45 @@ impl Default for OverlaySettings {
             skin: "auto".into(),
             warnings: OverlayElement::at(0.5, 0.2),
             scan: OverlayElement::at(0.5, 0.355),
+            scan_area: ScanArea::default(),
             panel: OverlayElement::at(0.99, 0.4),
+        }
+    }
+}
+
+/// The place of the scan signature, in pixels of a screen 1080 pixels high.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct ScanArea {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Default for ScanArea {
+    /// Room for the number to wander as the pilot looks around, and for the different ships.
+    fn default() -> Self {
+        Self {
+            width: 415.0,
+            height: 184.0,
+        }
+    }
+}
+
+impl ScanArea {
+    /// The nearest one that can be used: a number fits in, and it is not half the screen.
+    pub fn checked(self) -> Self {
+        let d = Self::default();
+        let within = |v: f32, min: f32, max: f32, other: f32| {
+            if v.is_finite() {
+                v.clamp(min, max)
+            } else {
+                other
+            }
+        };
+        Self {
+            width: within(self.width, 100.0, 1000.0, d.width),
+            height: within(self.height, 40.0, 600.0, d.height),
         }
     }
 }
@@ -88,6 +128,7 @@ impl OverlaySettings {
                 other
             }
         };
+        self.scan_area = self.scan_area.checked();
         for e in [&mut self.warnings, &mut self.scan, &mut self.panel] {
             e.x = within(e.x, 0.0..=1.0, 0.5);
             e.y = within(e.y, 0.0..=1.0, 0.5);
@@ -194,9 +235,14 @@ mod tests {
         s.scan.y = 7.0;
         s.panel.scale = 100.0;
         s.panel.opacity = 0.0;
+        s.scan_area = ScanArea {
+            width: 3.0,
+            height: f32::NAN,
+        };
         let s = s.checked().unwrap();
         assert_eq!((s.warnings.x, s.scan.y), (0.5, 1.0));
         assert_eq!((s.panel.scale, s.panel.opacity), (3.0, 0.2));
+        assert_eq!((s.scan_area.width, s.scan_area.height), (100.0, 184.0));
         let s = OverlaySettings {
             hotkey: "O".into(),
             ..Default::default()

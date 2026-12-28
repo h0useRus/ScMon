@@ -91,6 +91,7 @@ fn copilot_messages(text: &str) -> Option<MessageSettings> {
         sound: old.sound,
         voice: old.voice,
         list,
+        ..Default::default()
     })
 }
 
@@ -108,6 +109,22 @@ fn checked_overlay(mut o: OverlaySettings) -> OverlaySettings {
         .unwrap_or_default()
 }
 
+/// Up to 0.4.0-alpha.22 the place of the number grew with the scan element's scale.
+fn with_scan_area(text: &str, mut o: OverlaySettings) -> OverlaySettings {
+    let saved = toml::from_str::<toml::Table>(text).unwrap_or_default();
+    let known = saved
+        .get("overlay")
+        .and_then(|o| o.as_table())
+        .is_none_or(|o| o.contains_key("scan_area"));
+    if !known {
+        let by = o.scan.scale.max(1.0);
+        o.scan_area.width *= by;
+        o.scan_area.height *= by;
+        o.scan_area = o.scan_area.checked();
+    }
+    o
+}
+
 /// The saved settings; defaults when there are none or they do not parse (the bad file is
 /// kept as `settings.bad.toml`).
 pub fn load() -> (Settings, Option<String>) {
@@ -119,7 +136,7 @@ pub fn load() -> (Settings, Option<String>) {
     };
     match toml::from_str::<Settings>(&text) {
         Ok(mut s) => {
-            s.overlay = checked_overlay(s.overlay);
+            s.overlay = with_scan_area(&text, checked_overlay(s.overlay));
             (with_messages(&text, s), None)
         }
         Err(e) => {
@@ -174,6 +191,22 @@ mod tests {
         let mut old = OverlaySettings::default();
         (old.scan.x, old.scan.y) = (0.5, 0.65);
         assert_eq!(checked_overlay(old), OverlaySettings::default());
+    }
+
+    #[test]
+    fn a_larger_scan_element_keeps_its_area() {
+        let read = |text: &str| {
+            let s: Settings = toml::from_str(text).unwrap();
+            let area = with_scan_area(text, checked_overlay(s.overlay)).scan_area;
+            (area.width, area.height)
+        };
+        assert_eq!(read("[overlay.scan]\nscale = 1.5\n"), (622.5, 276.0));
+        assert_eq!(read("[overlay.scan]\nscale = 0.5\n"), (415.0, 184.0));
+        assert_eq!(read(""), (415.0, 184.0));
+        // Set since then: the scale is only the result's.
+        let now =
+            "[overlay.scan]\nscale = 1.5\n[overlay.scan_area]\nwidth = 200.0\nheight = 80.0\n";
+        assert_eq!(read(now), (200.0, 80.0));
     }
 
     #[test]
