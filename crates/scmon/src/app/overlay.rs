@@ -159,6 +159,7 @@ impl ScMonApp {
         if !on {
             let layout = self.draft.overlay.clone();
             self.save_now(|s| {
+                s.overlay.skin.clone_from(&layout.skin);
                 for e in Element::ALL {
                     *e.settings_mut(&mut s.overlay) = *e.settings(&layout);
                 }
@@ -238,7 +239,8 @@ impl ScMonApp {
             self.hub.settings.borrow().overlay.skin.clone()
         };
         let seat = seat(&self.hub);
-        let now = ctx.input(|i| i.time);
+        // Not egui's time: that stands still while the window is minimized.
+        let now = self.hub.started.elapsed().as_secs_f64();
         if self.overlay_look.step(&choice, seat, now).is_some() {
             // Fading.
             ctx.request_repaint();
