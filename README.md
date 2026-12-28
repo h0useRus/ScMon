@@ -68,6 +68,8 @@ lights, landing gear, power, IFCS assists, quantum drive.
     arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
     (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
     journal) and WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches).
+  - **Messages, shown and spoken**: terrain, pull up, hull and shields low or critical, missile, proximity. Switch each
+    one on or off, set where it begins, and have a female or male ship's computer say it.
   - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
@@ -129,7 +131,9 @@ the community projects [verse-data-gateway](https://github.com/zolij/verse-data-
 [sc-telemetry-deck](https://github.com/Sokren/sc-telemetry-deck). The UI is built on
 [gobloon-common-ui](https://github.com/h0useRus/gobloon-common-ui) and [egui](https://github.com/emilk/egui).
 
-<a href="https://robertsspaceindustries.com"><img src="site/img/made-by-the-community.png" width="96" alt="Made by the Community"></a>
+<a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R"><img src="site/img/made-by-the-community.png" width="96" alt="Made by the Community"></a>
+
+New to Star Citizen? [Enlist with the author's referral link](https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R).
 
 ScMon is a fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen® is
 a registered trademark of Cloud Imperium Rights LLC. The "Made by the Community" logo is CIG's, from the
