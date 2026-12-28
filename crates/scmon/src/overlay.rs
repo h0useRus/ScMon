@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2,
 };
@@ -429,20 +430,17 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
             for (i, (name, value)) in rows.iter().enumerate() {
                 let y = min.y + tab + 6.0 * unit + row * (i as f32 + 0.5);
                 let (l, r) = (rect.left() + 14.0 * unit, rect.right() - 14.0 * unit);
-                clip.text(
-                    pos2(l, y),
-                    Align2::LEFT_CENTER,
-                    name,
-                    font(16.0),
-                    sc_ui::TEXT,
-                );
-                clip.text(
+                let value = clip.text(
                     pos2(r, y),
                     Align2::RIGHT_CENTER,
                     value,
                     font(15.0),
                     sc_ui::MUTED,
                 );
+                let mut job = LayoutJob::simple_singleline(name.clone(), font(16.0), sc_ui::TEXT);
+                job.wrap = TextWrapping::truncate_at_width(value.left() - l - 10.0 * unit);
+                let name = p.layout_job(job);
+                clip.galley(pos2(l, y - name.size().y / 2.0), name, sc_ui::TEXT);
             }
             size
         }

@@ -162,6 +162,8 @@ pub struct Hub {
     pub controls: RwLock<Option<scmon_model::Controls>>,
     /// The messages in force ([`crate::messages`]).
     pub messages: crate::messages::State,
+    /// What the scanner found, read off the screen ([`crate::scan`]).
+    pub scan: crate::scan::State,
     /// Access tokens and the OAuth requests waiting for the player.
     pub access: crate::access::Access,
     pub started: Instant,
@@ -187,6 +189,7 @@ impl Hub {
             heading_marker: RwLock::default(),
             controls: RwLock::default(),
             messages: Default::default(),
+            scan: Default::default(),
             access: Default::default(),
             started: Instant::now(),
         }

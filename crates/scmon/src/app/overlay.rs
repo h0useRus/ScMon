@@ -10,6 +10,7 @@ use scmon_model::{
 use super::{BAD, MUTED, Page, ScMonApp};
 use crate::overlay::{Content, Element};
 use crate::platform::{self, Screen};
+use crate::scan::Reading;
 
 fn name_key(e: Element) -> &'static str {
     match e {
@@ -82,6 +83,8 @@ impl ScMonApp {
                     ui.end_row();
                 }
             });
+        ui.add_space(4.0);
+        self.help(ui, "overlay-scan-help");
     }
 
     /// The key combination: a click, then the keys; Backspace takes it away, Escape keeps it.
@@ -182,6 +185,10 @@ impl ScMonApp {
             None
         };
         let samples = editing || demo();
+        // The screen is read only while there is a place to show what is found.
+        let look = &saved.overlay;
+        let scanning = !samples && !testing && (look.scan.show || look.panel.show);
+        self.hub.scan.look_at(screen.filter(|_| scanning));
         let i18n = &self.i18n;
         let content = |e: Element| {
             if samples {
@@ -189,8 +196,8 @@ impl ScMonApp {
             }
             match e {
                 Element::Warnings => warnings(&messages),
-                // Nothing finds these yet.
-                Element::Scan | Element::Panel => None,
+                Element::Scan => self.hub.scan.now().map(|r| scan(&r, |key| i18n.tr(key))),
+                Element::Panel => results(&self.hub.scan.recent(), |key| i18n.tr(key)),
             }
         };
         if editing {
@@ -242,6 +249,45 @@ fn warnings(m: &Messages) -> Option<Content> {
     (!list.is_empty()).then_some(Content::Warnings(list))
 }
 
+/// `10,200`, as the game writes it.
+fn number(v: u32) -> String {
+    match v / 1000 {
+        0 => v.to_string(),
+        k => format!("{k},{:03}", v % 1000),
+    }
+}
+
+/// What a scan signature can be, each as `3 × Lindinium`.
+fn names(r: &Reading, tr: impl Fn(&str) -> String) -> Vec<String> {
+    r.found
+        .iter()
+        .map(|(count, d)| format!("{count} × {}", tr(&format!("scan-{}", d.id()))))
+        .collect()
+}
+
+fn scan(r: &Reading, tr: impl Fn(&str) -> String) -> Content {
+    let mut found = names(r, &tr);
+    if found.is_empty() {
+        found.push(tr("scan-unknown"));
+    }
+    Content::Scan {
+        value: number(r.value),
+        found,
+    }
+}
+
+/// The side panel with the last results, once there is one.
+fn results(recent: &[Reading], tr: impl Fn(&str) -> String) -> Option<Content> {
+    (!recent.is_empty()).then(|| Content::Panel {
+        tabs: vec![tr("overlay-tab-scans")],
+        open: 0,
+        rows: recent
+            .iter()
+            .map(|r| (names(r, &tr).join(" / "), number(r.value)))
+            .collect(),
+    })
+}
+
 /// Debug builds: the elements with sample content without editing, to see them over the game.
 fn demo() -> bool {
     cfg!(debug_assertions) && std::env::var_os("SCMON_OVERLAY_DEMO").is_some()
@@ -260,8 +306,8 @@ fn sample(e: Element, tr: impl Fn(&str) -> String) -> Content {
             found: vec!["3 × Lindinium".into()],
         },
         Element::Panel => Content::Panel {
-            tabs: vec![tr("overlay-tab-blueprints"), tr("overlay-tab-scans")],
-            open: 1,
+            tabs: vec![tr("overlay-tab-scans")],
+            open: 0,
             rows: vec![
                 ("3 × Lindinium".into(), "10,200".into()),
                 ("2 × Gold".into(), "7,170".into()),
@@ -303,6 +349,32 @@ fn combination(key: egui::Key, m: egui::Modifiers) -> Option<Hotkey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scan_results_in_words() {
+        use crate::scan::Deposit::{Ore, Salvage};
+        let tr = |key: &str| key.to_owned();
+        assert_eq!([number(650), number(3_005)], ["650", "3,005"]);
+        let found = Reading {
+            value: 12_000,
+            found: vec![(6, Salvage), (3, Ore("gold"))],
+        };
+        let words = ["6 × scan-salvage", "3 × scan-gold"];
+        assert_eq!(names(&found, tr), words);
+        assert!(results(&[], tr).is_none());
+        let Some(Content::Panel { rows, .. }) = results(&[found], tr) else {
+            panic!("no panel");
+        };
+        assert_eq!(rows, [(words.join(" / "), "12,000".to_owned())]);
+        let unknown = Reading {
+            value: 9_999,
+            found: vec![],
+        };
+        let Content::Scan { found, .. } = scan(&unknown, tr) else {
+            panic!("no scan");
+        };
+        assert_eq!(found, ["scan-unknown"]);
+    }
 
     #[test]
     fn pressed_keys() {

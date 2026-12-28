@@ -97,6 +97,11 @@ pub fn window_screen(_window: Window) -> Option<super::Screen> {
     None
 }
 
+/// Reading the screen is only on Windows so far, as the overlay.
+pub fn capture(_area: super::Screen) -> Option<crate::scan::Picture> {
+    None
+}
+
 pub struct HotkeyThread;
 
 pub fn hotkey(_pressed: Box<dyn Fn() + Send>) -> Option<HotkeyThread> {

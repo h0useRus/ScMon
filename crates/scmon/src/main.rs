@@ -23,6 +23,7 @@ mod osc;
 mod overlay;
 mod platform;
 mod resources;
+mod scan;
 mod settings;
 mod status;
 mod sticks;
@@ -176,6 +177,7 @@ fn main() -> eframe::Result {
     let link = Arc::new(GameLink::new());
     start_core(hub.clone(), link);
     messages::start(hub.clone());
+    scan::start(hub.clone());
 
     if args.iter().any(|a| a == "--headless") {
         // No window, no tray: for servers and tests.

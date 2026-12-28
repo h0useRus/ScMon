@@ -65,6 +65,8 @@ lights, landing gear, power, IFCS assists, quantum drive.
 - **Warnings, shown and spoken**: terrain, pull up, hull and shields low or critical, missile, proximity, on an overlay
   in the game (Windows) and in ScCoPilot. Switch each one on or off, set where it begins, and have a female or male
   ship's computer say it.
+- **Scan results** on the overlay (Windows): ScMon reads the signature at the scanner's ping off the screen and names the
+  mineral, gems or salvage and how many; a side panel keeps the last results.
 - **ScCoPilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
   - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
     ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
@@ -132,6 +134,9 @@ the community projects [verse-data-gateway](https://github.com/zolij/verse-data-
 [sc-telemetry-deck](https://github.com/Sokren/sc-telemetry-deck). The UI is built on
 [gobloon-common-ui](https://github.com/h0useRus/gobloon-common-ui) and [egui](https://github.com/emilk/egui).
 
+The scan signatures are read with the table and the digit reader of Smart Citizen (Copyright 2026 Osiris DevWorks,
+LLC, Apache License 2.0), ported to Rust: see [NOTICE](NOTICE).
+
 <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R"><img src="site/img/made-by-the-community.png" width="96" alt="Made by the Community"></a>
 
 New to Star Citizen? [Enlist with the author's referral link](https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R).
@@ -147,4 +152,4 @@ ScMon is free, with no ads and no tracking. If it made your cockpit better, a
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE); the scan reader is under the Apache License 2.0 ([NOTICE](NOTICE)).

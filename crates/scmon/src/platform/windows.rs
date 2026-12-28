@@ -201,6 +201,115 @@ pub fn front_window() -> Option<(u32, super::Screen)> {
     (pid != 0).then(|| Some((pid, screen_of(hwnd)?)))?
 }
 
+/// The picture in `area` of the desktop, without what this program itself shows on top there.
+pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC, SRCCOPY, SelectObject,
+    };
+    let (width, height) = (area.width, area.height);
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let size = width as usize * height as usize;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            // Negative: the first row is the top one.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: everything made here is freed here, in the opposite order; `bits` points to
+    // `size` pixels of 4 bytes as long as `bitmap` lives, and GDI is done with them after
+    // GdiFlush.
+    let bgrx = unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let memory = CreateCompatibleDC(Some(screen));
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+        let mut pixels = None;
+        if let Ok(bitmap) = bitmap {
+            let before = SelectObject(memory, bitmap.into());
+            let copied = BitBlt(
+                memory,
+                0,
+                0,
+                width,
+                height,
+                Some(screen),
+                area.x,
+                area.y,
+                SRCCOPY,
+            );
+            let _ = GdiFlush();
+            if copied.is_ok() && !bits.is_null() {
+                pixels = Some(std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), size).to_vec());
+            }
+            SelectObject(memory, before);
+            let _ = DeleteObject(bitmap.into());
+        }
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        pixels
+    };
+    let mut bgrx = bgrx?;
+    for r in own_overlays() {
+        let across = |v: i32| (v - area.x).clamp(0, width) as usize;
+        let down = |v: i32| (v - area.y).clamp(0, height) as usize;
+        for y in down(r.top)..down(r.bottom) {
+            let row = y * width as usize;
+            bgrx[row + across(r.left)..row + across(r.right)].fill([0; 4]);
+        }
+    }
+    let channel = |c: usize| bgrx.iter().map(|p| p[c]).collect();
+    Some(crate::scan::Picture {
+        width: width as usize,
+        height: height as usize,
+        red: channel(2),
+        green: channel(1),
+        blue: channel(0),
+    })
+}
+
+/// Where this program's windows on top of everything are: the overlay's.
+fn own_overlays() -> Vec<windows::Win32::Foundation::RECT> {
+    use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+        IsWindowVisible, WS_EX_TOPMOST,
+    };
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `found` is the vector below, alive during EnumWindows and used by nothing
+        // else meanwhile; the rest are queries.
+        unsafe {
+            let (mut pid, mut r) = (0, RECT::default());
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let on_top = || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+            if pid == std::process::id()
+                && IsWindowVisible(hwnd).as_bool()
+                && on_top()
+                && GetWindowRect(hwnd, &mut r).is_ok()
+            {
+                (*(found.0 as *mut Vec<RECT>)).push(r);
+            }
+        }
+        TRUE
+    }
+    let mut found = Vec::new();
+    // SAFETY: the callback only runs during this call, with the pointer to `found`.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut found as isize)) };
+    found
+}
+
 /// The screen with the process's window (its largest visible one).
 pub fn process_screen(pid: u32) -> Option<super::Screen> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
