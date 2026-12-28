@@ -40,6 +40,11 @@ impl JournalType {
         }
     }
 
+    /// Whether the filter (the ids of the types not shown) hides it.
+    pub fn hidden(self, filter: &std::collections::BTreeSet<String>) -> bool {
+        filter.contains(self.id())
+    }
+
     pub fn of(k: EventKind) -> Self {
         use EventKind::*;
         match k {
@@ -71,7 +76,7 @@ impl CoPilot {
     /// while ticking. Lit while something is hidden.
     fn journal_filter(&self, ui: &mut egui::Ui, z: f32, todo: &mut Vec<Do>) {
         let hidden = &self.settings.journal_hidden;
-        let filtering = JournalType::ALL.iter().any(|t| hidden.contains(t.id()));
+        let filtering = JournalType::ALL.iter().any(|t| t.hidden(hidden));
         let color = if filtering {
             col::accent()
         } else {
@@ -89,7 +94,7 @@ impl CoPilot {
             .ui(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = if crate::MOBILE { 16.0 } else { 8.0 };
                 for t in JournalType::ALL {
-                    let mut on = !hidden.contains(t.id());
+                    let mut on = !t.hidden(hidden);
                     let caption = self.tr(&format!("journal-type-{}", t.id()));
                     if sc_ui::tick(ui, &mut on, &caption, col::text()).changed() {
                         todo.push(Do::ShowJournal(t, on));
@@ -121,7 +126,7 @@ impl CoPilot {
         let hidden = &self.settings.journal_hidden;
         let shown: Vec<GameEvent> = left
             .iter()
-            .filter(|e| !hidden.contains(JournalType::of(e.kind).id()))
+            .filter(|e| !JournalType::of(e.kind).hidden(hidden))
             .map(|e| (*e).clone())
             .collect();
         // The last five.

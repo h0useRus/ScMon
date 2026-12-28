@@ -25,7 +25,7 @@ pub(crate) enum Do {
     Action(Action),
     /// Journal entries closed (seq, time).
     Dismiss(Vec<(u64, i64)>),
-    /// The journal's CLEAR: everything so far.
+    /// The journal's CLEAR: everything so far but what the filter hides.
     ClearJournal,
     /// A type of journal entries shown or not (the journal's filter).
     ShowJournal(JournalType, bool),
@@ -242,7 +242,18 @@ impl CoPilot {
                     crate::settings::save(&self.settings);
                 }
                 Do::ClearJournal => {
-                    self.cleared_at_ms = self.live.events.front().map_or(0, |e| e.at_unix_ms);
+                    let hidden = &self.settings.journal_hidden;
+                    let (kept, shown): (Vec<_>, Vec<_>) = self
+                        .live
+                        .events
+                        .iter()
+                        .partition(|e| JournalType::of(e.kind).hidden(hidden));
+                    if kept.is_empty() {
+                        self.cleared_at_ms = shown.first().map_or(0, |e| e.at_unix_ms);
+                    } else {
+                        self.dismissed
+                            .extend(shown.iter().map(|e| (e.seq, e.at_unix_ms)));
+                    }
                 }
             }
         }
