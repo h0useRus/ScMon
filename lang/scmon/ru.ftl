@@ -148,6 +148,7 @@ about-website = Сайт
 about-releases = Выпуски
 about-license = Бесплатно и с открытым кодом, лицензия MIT.
 about-scan-license = Чтение сканов — из Smart Citizen, лицензия Apache 2.0 (NOTICE).
+about-font-license = Шрифты оверлея на основе Chakra Petch и Exo 2, лицензия SIL Open Font License 1.1 (NOTICE).
 
 button-save = Сохранить
 button-cancel = Отмена

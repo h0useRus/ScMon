@@ -434,22 +434,67 @@ fn pulled(scale: f32, ratio: f32) -> f32 {
     ((new * 100.0).round() / 100.0).clamp(*OVERLAY_SCALE.start(), *OVERLAY_SCALE.end())
 }
 
-/// Text as on the ship's own HUD, right over the game's picture: no box, only a soft dark edge,
-/// which keeps it readable in front of a bright sky.
-fn hud_text(p: &egui::Painter, at: egui::Pos2, g: Arc<egui::Galley>, color: Color32, unit: f32) {
-    for (radius, alpha) in [(3.0, 16), (2.0, 32), (1.0, 64)] {
-        for i in 0..8 {
-            let around = Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4) * radius * unit;
-            let dark = Color32::from_black_alpha(alpha);
-            p.galley_with_override_text_color(at + around, g.clone(), dark);
-        }
+/// The overlay's font family, see [`add_fonts`].
+const HUD_FONT: &str = "hud";
+
+/// The overlay's lettering, like the game's own notices: ScMon HUD, made from Chakra Petch by
+/// tools/font/make.py, and Exo 2 for the Russian letters it lacks (both SIL Open Font License, see
+/// NOTICE).
+pub fn add_fonts(fonts: &mut egui::FontDefinitions) {
+    let mut family = Vec::new();
+    for (name, data) in [
+        (
+            "scmon-hud",
+            &include_bytes!("../assets/fonts/ScMonHud.ttf")[..],
+        ),
+        (
+            "exo2",
+            &include_bytes!("../assets/fonts/Exo2-SemiBold.ttf")[..],
+        ),
+    ] {
+        let data = Arc::new(egui::FontData::from_static(data));
+        fonts.font_data.insert(name.into(), data);
+        family.push(name.to_owned());
     }
-    p.galley(at, g, color);
+    let rest = fonts.families.get(&egui::FontFamily::Proportional);
+    family.extend(rest.into_iter().flatten().cloned());
+    let hud = egui::FontFamily::Name(HUD_FONT.into());
+    fonts.families.insert(hud, family);
+}
+
+fn hud_font(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(HUD_FONT.into()))
+}
+
+/// Text as on the ship's own HUD, right over the game's picture: no box, only a soft dark edge,
+/// which keeps it readable in front of a bright sky, and over it a faint glow like the game's.
+fn hud_text(
+    p: &egui::Painter,
+    at: egui::Pos2,
+    g: Arc<egui::Galley>,
+    color: Color32,
+    glow: Color32,
+    unit: f32,
+) {
+    let ring = |radius: f32, steps: usize, color: Color32| {
+        for i in 0..steps {
+            let angle = i as f32 * std::f32::consts::TAU / steps as f32;
+            let around = Vec2::angled(angle) * radius * unit;
+            p.galley_with_override_text_color(at + around, g.clone(), color);
+        }
+    };
+    for (radius, alpha) in [(3.0, 16), (2.0, 32), (1.0, 64)] {
+        ring(radius, 8, Color32::from_black_alpha(alpha));
+    }
+    for (radius, alpha) in [(4.0, 0.025), (3.0, 0.03), (2.0, 0.035)] {
+        ring(radius, 12, glow.gamma_multiply(alpha));
+    }
+    p.galley_with_override_text_color(at, g.clone(), color);
 }
 
 /// Draws the content from `min` on, `unit` points to a design pixel, and returns its size.
 fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, frame: &Frame) -> Vec2 {
-    let font = |size: f32| FontId::proportional(size * unit);
+    let font = |size: f32| hud_font(size * unit);
     let text = |s: &str, size: f32, color| p.layout_no_wrap(s.to_owned(), font(size), color);
     let back = |rect: Rect, line: Color32| {
         let radius = 4.0 * unit;
@@ -479,22 +524,24 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, frame: &Frame) -> Vec2 {
             for (g, color) in lines {
                 let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
                 y += g.size().y;
-                hud_text(p, at, g, color, unit);
+                hud_text(p, at, g, color, color, unit);
             }
             size
         }
         Content::Scan { found, hint } => {
+            // Pale in the middle, the color around it, as the game writes its notices.
+            let pale = col::glow().lerp_to_gamma(Color32::WHITE, 0.6);
             let lines: Vec<_> = found.iter().map(|f| text(f, 26.0, col::glow())).collect();
             let list = |min: egui::Pos2, width: f32| {
                 let mut y = min.y;
                 for g in &lines {
                     let at = pos2(min.x + (width - g.size().x) / 2.0, y);
                     y += g.size().y;
-                    hud_text(p, at, g.clone(), col::glow(), unit);
+                    hud_text(p, at, g.clone(), pale, col::glow(), unit);
                 }
             };
             let Some(hint) = hint else {
-                // Around it room for the dark edge.
+                // Around it room for the dark edge and the glow.
                 let width = lines.iter().map(|g| g.size().x).fold(0.0, f32::max);
                 let height: f32 = lines.iter().map(|g| g.size().y).sum();
                 list(min + Vec2::splat(4.0 * unit), width);
@@ -506,15 +553,11 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, frame: &Frame) -> Vec2 {
             p.skin_fill(zone, 0.0, col::deep().gamma_multiply(0.4));
             let line = Stroke::new(1.5 * unit, col::accent());
             p.skin_frame(zone, 0.0, line, StrokeKind::Inside);
-            let job = LayoutJob::simple(
-                hint.clone(),
-                FontId::proportional(17.0 * one),
-                col::text(),
-                380.0 * one,
-            );
+            let job =
+                LayoutJob::simple(hint.clone(), hud_font(17.0 * one), col::text(), 380.0 * one);
             let hint = p.layout_job(job);
             let at = zone.center() - hint.size() / 2.0;
-            hud_text(p, at, hint, col::text(), one);
+            hud_text(p, at, hint, col::text(), col::accent(), one);
             list(zone.left_bottom() + vec2(0.0, 4.0 * unit), zone.width());
             scan_size(scale) * one
         }

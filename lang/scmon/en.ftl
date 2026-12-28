@@ -148,6 +148,7 @@ about-website = Website
 about-releases = Releases
 about-license = Free and open source under the MIT license.
 about-scan-license = Scan reading from Smart Citizen, Apache License 2.0 (NOTICE).
+about-font-license = Overlay fonts based on Chakra Petch and Exo 2, SIL Open Font License 1.1 (NOTICE).
 
 button-save = Save
 button-cancel = Cancel

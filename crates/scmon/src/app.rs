@@ -113,7 +113,7 @@ impl ScMonApp {
         instance: platform::InstanceEvent,
         minimized: bool,
     ) -> Self {
-        sc_ui::install(&cc.egui_ctx);
+        sc_ui::install_with(&cc.egui_ctx, crate::overlay::add_fonts);
 
         let settings = hub.settings();
         let mut i18n = I18n::new(crate::LANGUAGES, None);

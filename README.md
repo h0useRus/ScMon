@@ -137,6 +137,9 @@ the community projects [verse-data-gateway](https://github.com/zolij/verse-data-
 The scan signatures are read with the table and the digit reader of Smart Citizen (Copyright 2026 Osiris DevWorks,
 LLC, Apache License 2.0), ported to Rust: see [NOTICE](NOTICE).
 
+The overlay's fonts are ScMon HUD, made from Chakra Petch (`tools/font/make.py`), and Exo 2, both under the SIL Open Font
+License 1.1 (see [NOTICE](NOTICE)).
+
 <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R"><img src="site/img/made-by-the-community.png" width="96" alt="Made by the Community"></a>
 
 New to Star Citizen? [Enlist with the author's referral link](https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R).

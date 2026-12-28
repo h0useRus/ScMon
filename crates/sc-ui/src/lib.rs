@@ -57,8 +57,14 @@ pub const PALETTES: Palettes = Palettes {
 /// Fonts (with Phosphor icons), gob-ui's styles with the launcher palette, always dark, and
 /// widget fills in the launcher's blues instead of egui's greys.
 pub fn install(ctx: &egui::Context) {
+    install_with(ctx, |_| {});
+}
+
+/// [`install`] with fonts of the app's own, which `more` adds.
+pub fn install_with(ctx: &egui::Context, more: impl FnOnce(&mut egui::FontDefinitions)) {
     let mut fonts = egui::FontDefinitions::default();
     gob_ui::add_icon_font(&mut fonts);
+    more(&mut fonts);
     ctx.set_fonts(fonts);
     apply(ctx, &skin::DEFAULT);
 }
