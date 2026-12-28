@@ -27,8 +27,8 @@ const SCALE_STEP: f32 = 0.05;
 /// Where the ship shows the scan signature, in design pixels: wide enough for the number to wander
 /// as the pilot looks around, and for the different ships.
 const SCAN_ZONE: Vec2 = vec2(415.0, 184.0);
-/// The scan element: that place, and room for a result under it.
-const SCAN_SIZE: Vec2 = vec2(SCAN_ZONE.x, SCAN_ZONE.y + 44.0);
+/// The room for a result under it.
+const SCAN_RESULT: f32 = 44.0;
 /// The corner that changes the size, in points.
 const GRIP: f32 = 18.0;
 
@@ -179,6 +179,7 @@ impl Overlay {
         screen: Option<Screen>,
         content: impl Fn(Element) -> Option<Content>,
     ) {
+        let panel = settings.panel.show;
         for (element, slot) in Element::ALL.into_iter().zip(&self.slots) {
             let look = element.settings_mut(settings);
             let mut s = lock(slot);
@@ -189,7 +190,9 @@ impl Overlay {
                     f.look = *look;
                 }
             }
-            let frame = screen.filter(|_| look.show).and_then(|screen| {
+            // The panel needs the place of the scanned number too.
+            let show = look.show || (self.editing && panel && element == Element::Scan);
+            let frame = screen.filter(|_| show).and_then(|screen| {
                 Some(Frame {
                     content: content(element)?,
                     look: *look,
@@ -253,14 +256,26 @@ impl Overlay {
 
 /// Where on the desktop the scan signature is expected.
 pub fn scan_zone(look: &OverlayElement, screen: Screen) -> Screen {
-    let unit = screen.height as f32 / DESIGN_HEIGHT * look.scale;
-    let min = min_of(look, SCAN_SIZE * unit, screen);
+    let unit = screen.height as f32 / DESIGN_HEIGHT;
+    let min = min_of(look, scan_size(look.scale) * unit, screen);
+    let zone = SCAN_ZONE * zone_scale(look.scale) * unit;
     Screen {
         x: min.x as i32,
         y: min.y as i32,
-        width: (SCAN_ZONE.x * unit).round() as i32,
-        height: (SCAN_ZONE.y * unit).round() as i32,
+        width: zone.x.round() as i32,
+        height: zone.y.round() as i32,
     }
+}
+
+/// A smaller result does not make the place of the number smaller: it would wander out.
+fn zone_scale(scale: f32) -> f32 {
+    scale.max(1.0)
+}
+
+/// The scan element, in design pixels: the place of the number and the result under it.
+fn scan_size(scale: f32) -> Vec2 {
+    let zone = SCAN_ZONE * zone_scale(scale);
+    vec2(zone.x, zone.y + SCAN_RESULT * scale)
 }
 
 /// Where an element of `size` with its top left at `min` is, as [`OverlayElement::x`] and `y`.
@@ -301,7 +316,7 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
         let mut painter = ui.painter().clone();
         painter.set_opacity(frame.look.opacity);
         let min = ui.max_rect().min;
-        let size = skin::with(frame.skin, || paint(&painter, min, unit, &frame.content));
+        let size = skin::with(frame.skin, || paint(&painter, min, unit, &frame));
         let size = (size * ppp).ceil() / ppp;
         let rect = Rect::from_min_size(min, size);
 
@@ -345,7 +360,12 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
                 return;
             }
         }
-        let scale = edit(ui, rect, frame.look.scale);
+        // What the width stands for.
+        let wide = match frame.content {
+            Content::Scan { .. } => zone_scale(frame.look.scale),
+            _ => frame.look.scale,
+        };
+        let scale = edit(ui, rect, frame.look.scale, wide);
         if let (true, true, Some(at)) = (placed, sized, at) {
             let [x, y] = place_of(at, size * ppp, frame.screen);
             // An untouched element keeps its place to the last digit.
@@ -365,8 +385,9 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
     });
 }
 
-/// The editing marks: a frame to drag it by and a corner that changes its size. Returns the size.
-fn edit(ui: &mut egui::Ui, rect: Rect, scale: f32) -> f32 {
+/// The editing marks: a frame to drag it by and a corner that changes its size. `wide` is the
+/// scale at which it would be as wide as it is. Returns the size.
+fn edit(ui: &mut egui::Ui, rect: Rect, scale: f32, wide: f32) -> f32 {
     let ctx = ui.ctx().clone();
     let painter = ui.painter();
     painter.rect_stroke(
@@ -403,7 +424,7 @@ fn edit(ui: &mut egui::Ui, rect: Rect, scale: f32) -> f32 {
         ui.data_mut(|d| d.insert_temp(id, rect.right() - pressed.x));
     }
     let inside: f32 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    pulled(scale, (at.x + inside - rect.left()) / rect.width())
+    pulled(wide, (at.x + inside - rect.left()) / rect.width())
 }
 
 /// The scale after the corner was pulled to `ratio` of the element's width.
@@ -427,7 +448,7 @@ fn hud_text(p: &egui::Painter, at: egui::Pos2, g: Arc<egui::Galley>, color: Colo
 }
 
 /// Draws the content from `min` on, `unit` points to a design pixel, and returns its size.
-fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Vec2 {
+fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, frame: &Frame) -> Vec2 {
     let font = |size: f32| FontId::proportional(size * unit);
     let text = |s: &str, size: f32, color| p.layout_no_wrap(s.to_owned(), font(size), color);
     let back = |rect: Rect, line: Color32| {
@@ -440,7 +461,7 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
             StrokeKind::Inside,
         );
     };
-    match content {
+    match &frame.content {
         Content::Warnings(list) => {
             let lines: Vec<_> = list
                 .iter()
@@ -479,16 +500,23 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
                 list(min + Vec2::splat(4.0 * unit), width);
                 return vec2(width, height) + Vec2::splat(8.0 * unit);
             };
-            let zone = Rect::from_min_size(min, SCAN_ZONE * unit);
+            let scale = frame.look.scale;
+            let one = unit / scale;
+            let zone = Rect::from_min_size(min, SCAN_ZONE * zone_scale(scale) * one);
             p.skin_fill(zone, 0.0, col::deep().gamma_multiply(0.4));
             let line = Stroke::new(1.5 * unit, col::accent());
             p.skin_frame(zone, 0.0, line, StrokeKind::Inside);
-            let job = LayoutJob::simple(hint.clone(), font(17.0), col::text(), 380.0 * unit);
+            let job = LayoutJob::simple(
+                hint.clone(),
+                FontId::proportional(17.0 * one),
+                col::text(),
+                380.0 * one,
+            );
             let hint = p.layout_job(job);
             let at = zone.center() - hint.size() / 2.0;
-            hud_text(p, at, hint, col::text(), unit);
+            hud_text(p, at, hint, col::text(), one);
             list(zone.left_bottom() + vec2(0.0, 4.0 * unit), zone.width());
-            SCAN_SIZE * unit
+            scan_size(scale) * one
         }
         Content::Panel { tabs, open, rows } => {
             let (width, tab, row) = (360.0 * unit, 36.0 * unit, 30.0 * unit);
@@ -596,6 +624,10 @@ mod tests {
             let top = (z.y - screen.y) as f32 / screen.height as f32;
             let bottom = top + z.height as f32 / screen.height as f32;
             assert!((0.27..0.29).contains(&top) && (0.44..0.46).contains(&bottom));
+            // A smaller result: as much is read.
+            let small = OverlayElement { scale: 0.5, ..look };
+            let s = scan_zone(&small, screen);
+            assert_eq!((s.width, s.height), (z.width, z.height));
         }
     }
 

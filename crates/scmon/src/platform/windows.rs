@@ -188,6 +188,7 @@ fn screen_of(hwnd: HWND) -> Option<super::Screen> {
     })
 }
 
+/// A window without its frame: all of the screen for a borderless one.
 fn inside_of(hwnd: HWND) -> Option<super::Screen> {
     use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -204,9 +205,8 @@ fn inside_of(hwnd: HWND) -> Option<super::Screen> {
     })
 }
 
-/// The program whose window has the focus, the screen that window is on, and the window's inside
-/// (without its frame), all of the screen for a borderless one.
-pub fn front_window() -> Option<(u32, super::Screen, super::Screen)> {
+/// The program whose window has the focus, and where that window's inside is.
+pub fn front_window() -> Option<(u32, super::Screen)> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let mut pid = 0;
     // SAFETY: plain queries; a window that is gone by now gives pid 0.
@@ -215,7 +215,7 @@ pub fn front_window() -> Option<(u32, super::Screen, super::Screen)> {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         hwnd
     };
-    (pid != 0).then(|| Some((pid, screen_of(hwnd)?, inside_of(hwnd)?)))?
+    (pid != 0).then(|| Some((pid, inside_of(hwnd)?)))?
 }
 
 /// The picture in `area` of the desktop, without what this program itself shows on top there.
@@ -356,8 +356,8 @@ pub fn plain_overlays() {
     }
 }
 
-/// The screen with the process's window (its largest visible one).
-pub fn process_screen(pid: u32) -> Option<super::Screen> {
+/// The inside of the process's window (its largest visible one).
+pub fn process_picture(pid: u32) -> Option<super::Screen> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -389,7 +389,7 @@ pub fn process_screen(pid: u32) -> Option<super::Screen> {
     let mut search = Search { pid, best: None };
     // SAFETY: the callback only runs during this call, with the pointer to `search`.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
-    screen_of(search.best?.1)
+    inside_of(search.best?.1)
 }
 
 pub fn window_screen(window: Window) -> Option<super::Screen> {

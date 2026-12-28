@@ -192,22 +192,21 @@ impl ScMonApp {
         let testing = messages.test.is_some();
         // Left on without the developer's switch the simulation does not count (detect.rs).
         let simulated = saved.game.assume_running && saved.general.developer;
-        let place = if editing || testing || (saved.overlay.enabled && !self.overlay.hidden()) {
+        let screen = if editing || testing || (saved.overlay.enabled && !self.overlay.hidden()) {
             self.overlay_screen(editing || testing, simulated)
         } else {
             None
         };
-        let screen = place.map(|(screen, _)| screen);
-        if place.is_some() {
+        if screen.is_some() {
             self.overlay_skin(ctx, editing);
         }
         let samples = editing || demo();
         // The screen is read only while there is a place to show what is found.
         let look = &saved.overlay;
         let scanning = !samples && !testing && (look.scan.show || look.panel.show);
-        let target = place.map(|(screen, picture)| Target {
+        let target = screen.map(|picture| Target {
             picture,
-            zone: overlay::scan_zone(&look.scan, screen),
+            zone: overlay::scan_zone(&look.scan, picture),
         });
         self.hub.scan.look_at(target.filter(|_| scanning));
         let i18n = &self.i18n;
@@ -264,26 +263,21 @@ impl ScMonApp {
         self.overlay.skin = self.overlay_look.shown(now);
     }
 
-    /// The screen to draw on and where the game's picture is: the game's while it is in front.
-    /// While editing it is the game's screen too if it runs, else the one with this window, as
-    /// with the simulated game.
-    fn overlay_screen(&self, editing: bool, simulated: bool) -> Option<(Screen, Screen)> {
-        let here = || {
-            self.window
-                .and_then(platform::window_screen)
-                .map(|s| (s, s))
-        };
+    /// Where to draw: the game's picture, all of its screen when it is borderless, while it is in
+    /// front. While editing that too if the game runs, else the screen with this window, as with
+    /// the simulated game.
+    fn overlay_screen(&self, editing: bool, simulated: bool) -> Option<Screen> {
+        let here = || self.window.and_then(platform::window_screen);
         if simulated {
             return here();
         }
         let pid = self.game_pid();
         if editing {
-            let game = pid.and_then(platform::process_screen);
-            return game.map(|s| (s, s)).or_else(here);
+            return pid.and_then(platform::process_picture).or_else(here);
         }
         platform::front_window()
-            .filter(|(front, ..)| Some(*front) == pid)
-            .map(|(_, screen, picture)| (screen, picture))
+            .filter(|(front, _)| Some(*front) == pid)
+            .map(|(_, picture)| picture)
     }
 }
 

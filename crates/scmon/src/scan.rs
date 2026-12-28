@@ -131,13 +131,22 @@ fn remember(recent: &mut VecDeque<Reading>, r: &Reading) {
 /// The ship is in its scanning mode, or the game does not say which one it is in.
 fn scanning(hub: &Hub) -> bool {
     let player = View::new(hub).player();
-    if !hub.link().connected || player.meta.stale {
+    if !hub.link().connected {
         return true;
     }
-    match player.data.map(|p| p.operator_mode.unwrap_or_default()) {
-        // Connected, but nobody in the world yet: the menu.
-        None => false,
-        Some(mode) => matches!(mode, OperatorMode::Scanning | OperatorMode::Unknown),
+    // Connected, but nobody in the world: the menu, a loading screen.
+    let Some(player) = player.data.filter(|_| !player.meta.stale) else {
+        return false;
+    };
+    match player.operator_mode.unwrap_or_default() {
+        OperatorMode::Scanning => true,
+        // On foot there is no scanner either way.
+        OperatorMode::Unknown => {
+            let snap = hub.snapshot.read().unwrap_or_else(PoisonError::into_inner);
+            snap.vehicle.as_ref().is_some_and(|v| v.fresh())
+                || snap.turret.as_ref().is_some_and(|t| t.fresh())
+        }
+        _ => false,
     }
 }
 
@@ -290,7 +299,7 @@ mod tests {
             (Some(M::Scanning), true),
             (Some(M::Flight), false),
             (Some(M::Inactive), false),
-            (None, true),
+            (None, false),
         ] {
             let state = pb::ActorState {
                 operator_mode: mode.map(|m| m as i32),
@@ -305,5 +314,11 @@ mod tests {
             });
             assert_eq!(scanning(&hub), reads, "{mode:?}");
         }
+        // No mode, but in a ship.
+        hub.push_frame(pb::TelemetryStreamResponse {
+            vehicle: Some(pb::VehicleFrame::default()),
+            ..Default::default()
+        });
+        assert!(scanning(&hub));
     }
 }

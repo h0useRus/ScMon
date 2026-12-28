@@ -95,7 +95,12 @@ fn copilot_messages(text: &str) -> Option<MessageSettings> {
 }
 
 /// The overlay as it can be drawn, whatever was written into the file by hand.
-fn checked_overlay(o: OverlaySettings) -> OverlaySettings {
+fn checked_overlay(mut o: OverlaySettings) -> OverlaySettings {
+    // Up to 0.4.0-alpha.20 the scan element was only the place of the result, by default below the
+    // middle; now the number is read there.
+    if (o.scan.x, o.scan.y) == (0.5, 0.65) {
+        o.scan.y = OverlaySettings::default().scan.y;
+    }
     let hotkey = OverlaySettings::default().hotkey;
     o.clone()
         .checked()
@@ -164,6 +169,11 @@ mod tests {
         let o = checked_overlay(o);
         assert_eq!(o.hotkey, OverlaySettings::default().hotkey);
         assert_eq!((o.scan.scale, o.panel.x), (3.0, 0.5));
+
+        // The place of the scan element before it was where the number is read.
+        let mut old = OverlaySettings::default();
+        (old.scan.x, old.scan.y) = (0.5, 0.65);
+        assert_eq!(checked_overlay(old), OverlaySettings::default());
     }
 
     #[test]
