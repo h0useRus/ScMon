@@ -76,6 +76,35 @@ pub fn state(w: &Weapon) -> (&'static str, Color32) {
     }
 }
 
+/// A weapon's name to read. The game sends its internal one, `KLWE_LaserRepeater_S1_1045540448461`
+/// (maker's code, kind, size, the item's own number): LASER REPEATER S1. Any other name stays.
+fn weapon_name(name: &str) -> String {
+    let mut parts: Vec<&str> = name.split('_').filter(|s| !s.is_empty()).collect();
+    if parts.len() > 1
+        && let Some(n) = parts.last()
+        && n.len() >= 6
+        && n.bytes().all(|b| b.is_ascii_digit())
+    {
+        parts.pop();
+    }
+    if parts.len() > 1
+        && (3..=4).contains(&parts[0].len())
+        && parts[0].bytes().all(|b| b.is_ascii_uppercase())
+    {
+        parts.remove(0);
+    }
+    let mut out = String::new();
+    let mut last = ' ';
+    for c in parts.join(" ").chars() {
+        if last.is_lowercase() && c.is_uppercase() {
+            out.push(' ');
+        }
+        out.extend(c.to_uppercase());
+        last = c;
+    }
+    out
+}
+
 /// `text` in one line, cut with `…` to `w`.
 fn fit(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
@@ -306,7 +335,7 @@ impl CoPilot {
             } else {
                 col::muted()
             };
-            let g = fit(&p, &w.name.to_uppercase(), rfs * 1.1, color, right - nx);
+            let g = fit(&p, &weapon_name(&w.name), rfs * 1.1, color, right - nx);
             p.galley(pos2(nx, cy - g.size().y / 2.0), g, color);
         }
         if shown < wp.weapons.len() {
@@ -468,6 +497,24 @@ mod tests {
         };
         assert!(SETTINGS[0].1(&s));
         assert!(!SETTINGS[1].1(&s));
+    }
+
+    #[test]
+    fn weapon_names_can_be_read() {
+        for (game, shown) in [
+            // As the game sent them (Drake Golem OX, 5.0.205).
+            ("KLWE_LaserRepeater_S1_1045540448461", "LASER REPEATER S1"),
+            ("KLWE_LaserRepeater_S1", "LASER REPEATER S1"),
+            ("GATS_BallisticGatling_S3_12345678", "BALLISTIC GATLING S3"),
+            // Names that are not like that stay whole.
+            ("Omnisky VI Cannon", "OMNISKY VI CANNON"),
+            ("M4A", "M4A"),
+            ("KLWE", "KLWE"),
+            ("1045540448461", "1045540448461"),
+            ("", ""),
+        ] {
+            assert_eq!(weapon_name(game), shown);
+        }
     }
 
     #[test]
