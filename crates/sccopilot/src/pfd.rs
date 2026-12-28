@@ -311,8 +311,6 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         overlay(ui, &p);
         return;
     }
-    // 1: the horizon and the altitude, 0: open space.
-    let air = ctx.animate_bool_with_time(egui::Id::unique("sccopilot-pfd-air"), !space, AIR_FADE_S);
     g_gauge(&p, g_r, f, fs, t);
 
     // Speed tape (km/h on the ground) and trend arrow.
@@ -370,6 +368,8 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         ground_panel(&p, centre, heading_deg, slope, radar, d.kind, fs);
         return;
     }
+    // 1: the horizon and the altitude, 0: open space.
+    let air = air_fade(&ctx, !space, t);
     let last = egui::Id::unique("sccopilot-pfd-last-air");
     let near = if space {
         // On the way out the last of them fade.
@@ -434,7 +434,8 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         Stroke::new(1.0, col::line()),
         StrokeKind::Inside,
     );
-    let stick = f.and_then(|f| f.controls);
+    // Only in space: a landed ship does not follow the stick.
+    let stick = f.and_then(|f| f.controls).filter(|_| space);
     let (at, bank) = stick_symbol(&ctx, stick, d.engines != Some(false), centre);
     if stick.is_some() && air < 1.0 {
         let mut sp = p.with_clip_rect(centre.intersect(p.clip_rect()));
@@ -458,6 +459,26 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
 
 /// How long the change between space and an atmosphere takes, s.
 const AIR_FADE_S: f32 = 1.0;
+
+/// Eases toward 1 near a planet (`near`), 0 in open space. At once when the flight display was
+/// not drawn just before (another page, a quantum jump, another vehicle): what it showed last is
+/// old by then.
+fn air_fade(ctx: &egui::Context, near: bool, t: f64) -> f32 {
+    let id = egui::Id::unique("sccopilot-pfd-air");
+    let to = if near { 1.0 } else { 0.0 };
+    let air = match ctx.data(|d| d.get_temp::<(f32, f64)>(id)) {
+        Some((air, at)) if (0.0..0.5).contains(&(t - at)) => {
+            let step = (t - at) as f32 / AIR_FADE_S;
+            air + (to - air).clamp(-step, step)
+        }
+        _ => to,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, (air, t)));
+    if air != to {
+        ctx.request_repaint();
+    }
+    air
+}
 
 /// What the display shows near a planet or moon.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1711,6 +1732,22 @@ mod tests {
             let (at, bank) = settle(c, live);
             assert!(at.length() < 0.5 && bank.abs() < 0.5, "{at:?} {bank}");
         }
+    }
+
+    #[test]
+    fn space_fades_in_but_never_from_an_old_picture() {
+        let ctx = egui::Context::default();
+        // The first look is not faded.
+        assert_eq!(air_fade(&ctx, true, 10.0), 1.0);
+        let mid = (1..=5).fold(1.0, |_, i| air_fade(&ctx, false, 10.0 + f64::from(i) * 0.1));
+        assert!((mid - 0.5).abs() < 0.01, "{mid}");
+        for i in 6..=11 {
+            air_fade(&ctx, false, 10.0 + f64::from(i) * 0.1);
+        }
+        assert_eq!(air_fade(&ctx, false, 11.2), 0.0);
+        // Near a planet, then a quantum jump or another page, then open space.
+        assert_eq!(air_fade(&ctx, true, 20.0), 1.0);
+        assert_eq!(air_fade(&ctx, false, 25.0), 0.0);
     }
 
     #[test]
