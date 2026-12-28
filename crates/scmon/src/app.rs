@@ -87,7 +87,7 @@ pub struct ScMonApp {
     usage: crate::usage::UsageMeter,
     trimmer: crate::usage::Trimmer,
     updater: crate::update::Updater,
-    /// The community logo of the About section, loaded on first show.
+    /// The logo of the About page.
     logo: about::Logo,
     /// The new token dialog, while open.
     token_editor: Option<access::ScopeChoice>,

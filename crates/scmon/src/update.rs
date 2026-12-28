@@ -217,7 +217,7 @@ impl Updater {
         self.state = State::Failed(e);
     }
 
-    /// The status line and the button (check, or update now) of the General page.
+    /// The status line and the button (check, or update now) of the About page.
     pub fn ui(&mut self, ui: &mut egui::Ui, i18n: &I18n, which: UpdateChannel) {
         let busy = self.job.is_some();
         let status = match &self.state {
