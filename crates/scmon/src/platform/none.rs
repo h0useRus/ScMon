@@ -74,3 +74,12 @@ pub fn wait_for_process(_pid: u32, _timeout: std::time::Duration) {}
 pub fn peer_exe(_client: std::net::SocketAddr, _server_port: u16) -> Option<std::path::PathBuf> {
     None
 }
+
+/// Sticks are read only on Windows so far.
+pub fn sticks() -> Vec<crate::sticks::Stick> {
+    Vec::new()
+}
+
+pub fn stick_axis(_id: u32, _axis: crate::sticks::Axis) -> Option<f32> {
+    None
+}

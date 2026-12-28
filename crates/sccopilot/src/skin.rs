@@ -63,6 +63,14 @@ pub fn of_vehicle(maker: &str, class: &str) -> &'static Skin {
         .unwrap_or(&DEFAULT)
 }
 
+/// Whether the ship is not human-made, or a replica of such a one (Esperia builds nothing else).
+pub fn alien(maker: &str, class: &str) -> bool {
+    matches!(
+        of_vehicle(maker, class).id,
+        "aopoa" | "banu" | "esperia" | "gatac" | "vanduul"
+    )
+}
+
 /// Where the player is, as far as the skin cares.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Seat {
@@ -179,6 +187,17 @@ mod tests {
         for s in &skin::SKINS[1..] {
             assert_eq!(of_vehicle(s.name, "").id, s.id);
         }
+    }
+
+    #[test]
+    fn alien_ships() {
+        assert!(alien("Gatac Manufacture", "GAMA_Syulen"));
+        assert!(alien("", "XIAN_Nox"));
+        assert!(alien("Esperia", "ESPR_Prowler"));
+        assert!(alien("", "VNCL_Scythe"));
+        assert!(alien("Banu", "BANU_Defender"));
+        assert!(!alien("Drake Interplanetary", "DRAK_Corsair"));
+        assert!(!alien("", ""));
     }
 
     #[test]

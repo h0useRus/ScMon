@@ -11,17 +11,7 @@
 //! With the landing gear (or the VTOL) out the ship is landing: no warning at all.
 //!
 //! A warning starts after it held 0.4 s (radar altitude jumps over cliffs and buildings) and steps
-//! down after 1.5 s below it. It runs on its own thread with its own stream from ScMon, so it
-//! speaks whatever page is shown and while the window is minimized.
-
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-use scmon_client::{Client, Live};
-use scmon_model::{Flight, LandingGear, Vehicle, VehicleKind};
+//! down after 1.5 s below it. messages.rs feeds it, shows it and says it.
 
 /// Warnings by rising priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,46 +19,6 @@ pub enum Callout {
     TooLowTerrain,
     Terrain,
     PullUp,
-}
-
-impl Callout {
-    /// Shown on the flight display (aviation English, like the voice).
-    pub fn label(self) -> &'static str {
-        match self {
-            Callout::TooLowTerrain => "TOO LOW TERRAIN",
-            Callout::Terrain => "TERRAIN",
-            Callout::PullUp => "PULL UP",
-        }
-    }
-
-    /// Red warning, else amber caution.
-    pub fn is_warning(self) -> bool {
-        self == Callout::PullUp
-    }
-
-    fn clip(self) -> &'static str {
-        match self {
-            Callout::TooLowTerrain => "too_low_terrain.wav",
-            Callout::Terrain => "terrain.wav",
-            Callout::PullUp => "pull_up.wav",
-        }
-    }
-
-    fn speech(self) -> &'static str {
-        match self {
-            Callout::TooLowTerrain => "Too low. Terrain.",
-            Callout::Terrain => "Terrain. Terrain.",
-            Callout::PullUp => "Pull up. Pull up.",
-        }
-    }
-
-    /// Seconds from one callout to the next while it lasts.
-    fn repeat_s(self) -> f64 {
-        match self {
-            Callout::PullUp => 1.6,
-            _ => 4.0,
-        }
-    }
 }
 
 pub const TERRAIN_S: f32 = 30.0;
@@ -115,7 +65,8 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    pub fn active(&self) -> Option<Callout> {
+    #[cfg(test)]
+    fn active(&self) -> Option<Callout> {
         self.active
     }
 
@@ -176,147 +127,6 @@ impl Monitor {
         (radar < TOO_LOW_M && s.speed_mps > TOO_LOW_SPEED_MPS && s.vertical_mps <= 0.5)
             .then_some(Callout::TooLowTerrain)
     }
-}
-
-/// What the flight display reads; dropping it stops the thread.
-pub struct Gpws {
-    pub state: Arc<Mutex<Option<Callout>>>,
-    pub enabled: Arc<AtomicBool>,
-    /// The callouts spoken (the sound setting); off, they only show.
-    pub sound: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Gpws {
-    pub fn start(client: &Client, enabled: bool, sound: bool, ctx: egui::Context) -> Self {
-        let state = Arc::new(Mutex::new(None));
-        let enabled = Arc::new(AtomicBool::new(enabled));
-        let sound = Arc::new(AtomicBool::new(sound));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (client, st, en, so, sp) = (
-            client.clone(),
-            state.clone(),
-            enabled.clone(),
-            sound.clone(),
-            stop.clone(),
-        );
-        let _ = std::thread::Builder::new()
-            .name("gpws".into())
-            .spawn(move || watch(client, st, en, so, sp, ctx));
-        Self {
-            state,
-            enabled,
-            sound,
-            stop,
-        }
-    }
-
-    pub fn active(&self) -> Option<Callout> {
-        if !self.enabled.load(Ordering::Relaxed) {
-            return None;
-        }
-        self.state.lock().ok().and_then(|s| *s)
-    }
-}
-
-impl Drop for Gpws {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-}
-
-const RESOURCES: &[&str] = &["vehicle", "vehicle/flight", "vehicle/landing-gear"];
-
-fn watch(
-    client: Client,
-    state: Arc<Mutex<Option<Callout>>>,
-    enabled: Arc<AtomicBool>,
-    sound: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
-    ctx: egui::Context,
-) {
-    let mut live = Live::start(&client, RESOURCES, 20.0, || {});
-    let speaker = speaker();
-    let start = Instant::now();
-    let mut monitor = Monitor::default();
-    let mut last_said: Option<(Callout, f64)> = None;
-    while !stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(100));
-        live.drain();
-        let t = start.elapsed().as_secs_f64();
-        let flight = live.get::<Flight>("vehicle/flight");
-        let veh = live.data::<Vehicle>("vehicle");
-        let gear = live.data::<LandingGear>("vehicle/landing-gear");
-        let fresh = flight.meta.available && !flight.meta.stale;
-        let f = flight.data.filter(|_| fresh);
-        let sample = Sample {
-            t,
-            radar_m: f.as_ref().and_then(|f| f.radar_altitude_m),
-            vertical_mps: f.as_ref().map_or(0.0, |f| f.vertical_speed_mps),
-            speed_mps: f.as_ref().map_or(0.0, |f| f.speed_mps),
-            gear_out: gear.is_some_and(|g| {
-                [g.gear, g.vtol]
-                    .iter()
-                    .any(|d| d.and_then(|d| d.is_out()) == Some(true))
-            }),
-            landed: veh.as_ref().and_then(|v| v.is_landed).unwrap_or(false),
-            flying: f.is_some() && veh.as_ref().map(|v| v.kind) == Some(VehicleKind::Spaceship),
-        };
-        let before = monitor.active();
-        let now = monitor.update(&sample);
-        if now != before {
-            if let Ok(mut s) = state.lock() {
-                *s = now;
-            }
-            ctx.request_repaint();
-        }
-        let Some(c) =
-            now.filter(|_| enabled.load(Ordering::Relaxed) && sound.load(Ordering::Relaxed))
-        else {
-            last_said = None;
-            continue;
-        };
-        let due = match last_said {
-            Some((said, at)) => said != c || t - at >= c.repeat_s(),
-            None => true,
-        };
-        if due {
-            let _ = speaker.send(c);
-            last_said = Some((c, t));
-        }
-    }
-}
-
-/// The voice thread: plays the newest callout asked for, the clip if there is one, else speech.
-fn speaker() -> Sender<Callout> {
-    let (tx, rx) = mpsc::channel::<Callout>();
-    let _ = std::thread::Builder::new()
-        .name("gpws-voice".into())
-        .spawn(move || speak(rx));
-    tx
-}
-
-fn speak(rx: Receiver<Callout>) {
-    let dirs = crate::settings::sound_dirs();
-    let mut voice: Option<Option<crate::platform::Voice>> = None;
-    while let Ok(mut c) = rx.recv() {
-        // Skip what queued up while the last one played: only the newest counts.
-        while let Ok(next) = rx.try_recv() {
-            c = next;
-        }
-        if let Some(path) = clip(&dirs, c)
-            && crate::platform::play_wav(&path)
-        {
-            continue;
-        }
-        if let Some(v) = voice.get_or_insert_with(crate::platform::Voice::new) {
-            v.say(c.speech());
-        }
-    }
-}
-
-fn clip(dirs: &[PathBuf], c: Callout) -> Option<PathBuf> {
-    dirs.iter().map(|d| d.join(c.clip())).find(|p| p.is_file())
 }
 
 #[cfg(test)]

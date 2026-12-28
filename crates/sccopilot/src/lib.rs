@@ -15,6 +15,8 @@ mod flight;
 mod gpws;
 mod interaction;
 mod layout;
+mod level;
+mod messages;
 mod mobile;
 mod pfd;
 mod platform;
@@ -28,6 +30,7 @@ mod ship;
 mod shipview;
 mod skin;
 mod telemetry;
+mod voice;
 mod weaponsview;
 mod widgets;
 

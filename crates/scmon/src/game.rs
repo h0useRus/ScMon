@@ -304,6 +304,7 @@ async fn stream(
     tokio::spawn(probe(hub.clone(), client));
 
     let mut got = false;
+    let mut sticks = crate::sticks::Sticks::default();
     let mut ended = Ended::Nothing;
     let mut pass_checked = Instant::now();
     let mut pass_differs = false;
@@ -312,6 +313,19 @@ async fn stream(
         match next {
             Ok(Ok(Some(frame))) => {
                 got = true;
+                let wanted = hub.settings().game.joystick;
+                // A partial frame without the vehicle leaves the stick as it was, like the
+                // vehicle's own section (they are served together).
+                if !wanted || frame.vehicle.is_some() {
+                    let controls = wanted.then(|| {
+                        let dir = hub
+                            .client()
+                            .exe_path
+                            .and_then(|e| crate::detect::channel_of(std::path::Path::new(&e)));
+                        sticks.read(dir.as_ref().map(|(_, dir)| dir.as_path()))
+                    });
+                    *hub.controls.write().unwrap_or_else(|e| e.into_inner()) = controls.flatten();
+                }
                 hub.push_frame(frame);
             }
             Ok(Ok(None)) => {

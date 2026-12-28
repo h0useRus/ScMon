@@ -38,10 +38,13 @@ pub struct Settings {
     /// UI language code; empty: the system's.
     pub language: String,
     pub always_on_top: bool,
-    /// Ground proximity warnings (TERRAIN, PULL UP) on the flight display.
-    pub terrain_warning: bool,
-    /// Sounds (the spoken warnings); off by default.
+    /// The switch of the terrain messages before each had its own; only read.
+    #[serde(skip_serializing)]
+    pub terrain_warning: Option<bool>,
+    /// The messages spoken; off by default.
     pub sound: bool,
+    /// The voice: `female` or `male`.
+    pub voice: String,
     /// The skin: `auto` (by the vehicle's manufacturer) or a skin's id (`default`, `drake`...).
     pub skin: String,
     /// UI zoom (1.0 = 100 %).
@@ -55,6 +58,8 @@ pub struct Settings {
     /// The ScMons used before this one, latest first, each with the token it gave.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub known: Vec<Known>,
+    /// Which messages are shown and spoken.
+    pub messages: crate::messages::Choice,
     /// The screens and their blocks.
     pub layout: crate::layout::Layout,
 }
@@ -68,14 +73,16 @@ impl Default for Settings {
             identity_key: String::new(),
             language: String::new(),
             always_on_top: false,
-            terrain_warning: true,
+            terrain_warning: None,
             sound: false,
+            voice: crate::voice::FEMALE.into(),
             skin: crate::skin::AUTO.into(),
             zoom: 1.0,
             window: None,
             page: "mfds".into(),
             device_id: String::new(),
             known: Vec::new(),
+            messages: Default::default(),
             layout: crate::layout::Layout::default(),
         }
     }
@@ -177,8 +184,20 @@ fn path() -> Option<PathBuf> {
 pub fn load() -> Settings {
     path()
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| toml::from_str(&t).ok())
+        .and_then(|t| parse(&t))
         .unwrap_or_default()
+}
+
+fn parse(text: &str) -> Option<Settings> {
+    let mut s: Settings = toml::from_str(text).ok()?;
+    if s.terrain_warning.take() == Some(false) {
+        for m in crate::messages::Message::ALL {
+            if m.is_terrain() {
+                s.messages.entry(m.id().into()).or_default().show = false;
+            }
+        }
+    }
+    Some(s)
 }
 
 pub fn save(s: &Settings) {
@@ -227,6 +246,17 @@ mod tests {
             s.use_scmon("http://192.168.1.21:8740".into(), host);
             assert_eq!(s, paired());
         }
+    }
+
+    #[test]
+    fn the_old_terrain_switch_is_kept() {
+        let s = parse("terrain_warning = false\nsound = true\n").unwrap();
+        assert!(!s.messages["pull_up"].show && !s.messages["terrain"].show);
+        assert!(!s.messages.contains_key("hull_low"));
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(!text.contains("terrain_warning"));
+        assert_eq!(parse(&text), Some(s));
+        assert!(parse("terrain_warning = true").unwrap().messages.is_empty());
     }
 
     #[test]
