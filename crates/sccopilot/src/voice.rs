@@ -39,7 +39,7 @@ fn cuts_in(m: Message) -> bool {
 /// Seconds from one callout to the next while it lasts; `None`: said once.
 fn repeat_s(m: Message) -> Option<f64> {
     match m {
-        Message::PullUp => Some(1.6),
+        Message::PullUp => Some(1.9),
         Message::Missile => Some(5.0),
         Message::Terrain | Message::TooLowTerrain => Some(4.0),
         Message::HullCritical | Message::ShieldsCritical => Some(15.0),
