@@ -12,6 +12,10 @@ mod connect;
 #[cfg(debug_assertions)]
 mod film;
 mod flight;
+// Kept for later, in no release (Cargo.toml).
+#[cfg(any(test, feature = "globe"))]
+#[cfg_attr(not(feature = "globe"), allow(dead_code))]
+mod globe;
 mod gpws;
 mod interaction;
 mod layout;
