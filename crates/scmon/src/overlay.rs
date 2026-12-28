@@ -58,8 +58,9 @@ impl Element {
 /// What an element shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
-    /// The most urgent message, red when it is critical.
-    Warning { text: String, critical: bool },
+    /// The messages in force, the most urgent first and largest: its text and whether it is a
+    /// red warning, not an amber caution.
+    Warnings(Vec<(String, bool)>),
     /// The number read and what it can be.
     Scan { value: String, found: Vec<String> },
     /// The side panel: its tabs, the open one and that one's rows.
@@ -356,12 +357,31 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
         );
     };
     match content {
-        Content::Warning { text: t, critical } => {
-            let color = if *critical { sc_ui::BAD } else { sc_ui::WARN };
-            let g = text(&sc_ui::spaced(t), 34.0, color);
-            let size = g.size() + vec2(48.0, 20.0) * unit;
-            back(Rect::from_min_size(min, size), color);
-            p.galley(min + (size - g.size()) / 2.0, g, color);
+        Content::Warnings(list) => {
+            let lines: Vec<_> = list
+                .iter()
+                .enumerate()
+                .map(|(i, (t, critical))| {
+                    let color = if *critical { sc_ui::BAD } else { sc_ui::WARN };
+                    let size = if i == 0 { 34.0 } else { 22.0 };
+                    (text(&sc_ui::spaced(t), size, color), color)
+                })
+                .collect();
+            let width = lines.iter().map(|(g, _)| g.size().x).fold(0.0, f32::max);
+            let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
+            let size = vec2(width, height) + vec2(48.0, 20.0) * unit;
+            let line = if list.iter().any(|(_, critical)| *critical) {
+                sc_ui::BAD
+            } else {
+                sc_ui::WARN
+            };
+            back(Rect::from_min_size(min, size), line);
+            let mut y = min.y + 10.0 * unit;
+            for (g, color) in lines {
+                let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
+                y += g.size().y;
+                p.galley(at, g, color);
+            }
             size
         }
         Content::Scan { value, found } => {

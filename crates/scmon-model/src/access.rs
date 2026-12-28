@@ -207,7 +207,7 @@ pub fn read_scope(resource: &str) -> &'static str {
         "player/location" => "player.location.read",
         "wallet" => "wallet.read",
         "contracts/tracked" => "contracts.read",
-        "vehicle" | "ship" | "vehicle/warnings" => "vehicle.status.read",
+        "vehicle" | "ship" | "vehicle/warnings" | "vehicle/messages" => "vehicle.status.read",
         "vehicle/power" => "vehicle.power.read",
         "vehicle/shields" => "vehicle.shields.read",
         "vehicle/quantum" => "vehicle.quantum.read",

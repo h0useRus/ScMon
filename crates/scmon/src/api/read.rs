@@ -83,6 +83,8 @@ reads! {
         "Quantum drive: state, spool, calibration, destination, ETA, distance.";
     warnings: "/vehicle/warnings", "Vehicle", Warnings, warnings,
         "Cockpit annunciators: nominal, off, minor, major (and flashing).";
+    messages: "/vehicle/messages", "Vehicle", Messages, messages,
+        "What ScMon warns of, the most urgent first: missile, proximity, terrain, hull and shields. Only what the player switched on; the thresholds are in the settings.";
     hud: "/vehicle/hud", "Vehicle", Hud, hud, "Advanced HUD, labels, course prediction, night vision.";
     weapons: "/vehicle/weapons", "Weapons", Weapons, weapons,
         "Weapon preset, weapons (powered, ready, in preset), weapon settings.";

@@ -62,14 +62,15 @@ lights, landing gear, power, IFCS assists, quantum drive.
   extra headers and a resource filter.
 - **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
   read them as an OSC device) or Bitfocus Companion, commands in from any OSC button.
+- **Warnings, shown and spoken**: terrain, pull up, hull and shields low or critical, missile, proximity, on an overlay
+  in the game (Windows) and in ScCoPilot. Switch each one on or off, set where it begins, and have a female or male
+  ship's computer say it.
 - **ScCoPilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
   - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
     ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
     arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
     (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
     journal) and WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches).
-  - **Messages, shown and spoken**: terrain, pull up, hull and shields low or critical, missile, proximity. Switch each
-    one on or off, set where it begins, and have a female or male ship's computer say it.
   - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.

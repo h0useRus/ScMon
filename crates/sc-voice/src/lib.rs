@@ -1,13 +1,16 @@
-//! The spoken warnings: ready-made clips in a female and a male voice (assets/voice, made by
-//! tools/voice), clean in a human ship and half synthetic in an alien one, or the user's own from a `sounds` folder. One line at a time, the most urgent.
+//! The spoken messages: ready-made clips in a female and a male voice (assets, made by
+//! tools/voice), clean in a human ship and half synthetic in an alien one, or the user's own
+//! from a `sounds` folder. One line at a time, the most urgent. ScMon speaks on its computer,
+//! ScCoPilot on another one or a phone.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use crate::messages::Message;
+use scmon_model::Message;
 
-pub const FEMALE: &str = "female";
-pub const MALE: &str = "male";
+mod platform;
+
+pub use platform::{Player, SOUND};
 
 /// Who speaks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -27,7 +30,7 @@ macro_rules! clip {
         ]
     };
     ($dir:literal, $name:literal) => {
-        include_bytes!(concat!("../assets/voice/", $dir, $name, ".wav")).as_slice()
+        include_bytes!(concat!("../assets/", $dir, $name, ".wav")).as_slice()
     };
 }
 
@@ -56,32 +59,30 @@ fn quiet_s(m: Message) -> f64 {
     }
 }
 
-impl Message {
-    /// The built-in clips: female, then male, each human and alien.
-    fn clips(self) -> [&'static [u8]; 4] {
-        match self {
-            Message::PullUp => clip!("pull_up"),
-            Message::Missile => clip!("missile"),
-            Message::Terrain => clip!("terrain"),
-            Message::TooLowTerrain => clip!("too_low_terrain"),
-            Message::HullCritical => clip!("hull_critical"),
-            Message::ShieldsCritical => clip!("shields_critical"),
-            Message::HullLow => clip!("hull_low"),
-            Message::ShieldsLow => clip!("shields_low"),
-            Message::Proximity => clip!("proximity"),
-        }
+/// The built-in clips: female, then male, each human and alien.
+fn clips(m: Message) -> [&'static [u8]; 4] {
+    match m {
+        Message::PullUp => clip!("pull_up"),
+        Message::Missile => clip!("missile"),
+        Message::Terrain => clip!("terrain"),
+        Message::TooLowTerrain => clip!("too_low_terrain"),
+        Message::HullCritical => clip!("hull_critical"),
+        Message::ShieldsCritical => clip!("shields_critical"),
+        Message::HullLow => clip!("hull_low"),
+        Message::ShieldsLow => clip!("shields_low"),
+        Message::Proximity => clip!("proximity"),
     }
+}
 
-    fn built_in(self, who: Speaker) -> &'static [u8] {
-        self.clips()[usize::from(who.male) * 2 + usize::from(who.alien)]
-    }
+fn built_in(m: Message, who: Speaker) -> &'static [u8] {
+    clips(m)[usize::from(who.male) * 2 + usize::from(who.alien)]
+}
 
-    /// How long it takes to say, s.
-    fn seconds(self, who: Speaker) -> f64 {
-        pcm(self.built_in(who)).map_or(1.5, |(rate, data)| {
-            data.len() as f64 / 2.0 / f64::from(rate)
-        })
-    }
+/// How long it takes to say, s.
+fn seconds(m: Message, who: Speaker) -> f64 {
+    pcm(built_in(m, who)).map_or(1.5, |(rate, data)| {
+        data.len() as f64 / 2.0 / f64::from(rate)
+    })
 }
 
 /// Sample rate and samples of one of our clips (16-bit mono).
@@ -139,9 +140,10 @@ pub struct Script {
 }
 
 impl Script {
-    pub fn new() -> Self {
+    /// `dirs`: where the user's own clips may be.
+    pub fn new(dirs: Vec<PathBuf>) -> Self {
         Self {
-            dirs: crate::settings::sound_dirs(),
+            dirs,
             ..Self::default()
         }
     }
@@ -167,8 +169,8 @@ impl Script {
             }
         }
         let own = own_clip(&self.dirs, next).and_then(|p| std::fs::read(p).ok());
-        let seconds = own.and_then(|wav| wav_seconds(&wav));
-        self.now = Some((next, t + seconds.unwrap_or_else(|| next.seconds(who))));
+        let own_s = own.and_then(|wav| wav_seconds(&wav));
+        self.now = Some((next, t + own_s.unwrap_or_else(|| seconds(next, who))));
         Some(next)
     }
 
@@ -189,22 +191,31 @@ impl Script {
     }
 }
 
-/// The voice thread: starts each line at once, over the one before.
-pub fn speaker() -> Sender<(Message, Speaker)> {
+/// What makes the sound: at once, over the one before, without waiting for the end.
+pub trait Play {
+    /// A wav file of the user's; `false` when it cannot be played.
+    fn file(&mut self, path: &Path) -> bool;
+    /// One of the built-in clips.
+    fn clip(&mut self, wav: &'static [u8]) -> bool;
+}
+
+/// The voice thread, with the player made on it: starts each line at once, over the one before.
+pub fn speaker<P: Play>(
+    dirs: Vec<PathBuf>,
+    player: impl FnOnce() -> P + Send + 'static,
+) -> Sender<(Message, Speaker)> {
     let (tx, rx) = mpsc::channel();
     let _ = std::thread::Builder::new()
         .name("voice".into())
-        .spawn(move || speak(rx));
+        .spawn(move || speak(rx, &dirs, player()));
     tx
 }
 
-fn speak(rx: Receiver<(Message, Speaker)>) {
-    let dirs = crate::settings::sound_dirs();
-    let mut player = crate::platform::Player::new();
+fn speak(rx: Receiver<(Message, Speaker)>, dirs: &[PathBuf], mut player: impl Play) {
     while let Ok((message, who)) = rx.recv() {
-        let own = own_clip(&dirs, message);
+        let own = own_clip(dirs, message);
         if !own.is_some_and(|p| player.file(&p)) {
-            let _ = player.clip(message.built_in(who));
+            let _ = player.clip(built_in(message, who));
         }
     }
 }
@@ -218,11 +229,11 @@ mod tests {
         for l in Message::ALL {
             for (male, alien) in [(false, false), (false, true), (true, false), (true, true)] {
                 let who = Speaker { male, alien };
-                let (rate, data) = pcm(l.built_in(who)).expect("a wav file");
+                let (rate, data) = pcm(built_in(l, who)).expect("a wav file");
                 assert_eq!(rate, 24000);
                 assert_eq!(data.len() % 2, 0);
-                let s = l.seconds(who);
-                assert_eq!(wav_seconds(l.built_in(who)), Some(s));
+                let s = seconds(l, who);
+                assert_eq!(wav_seconds(built_in(l, who)), Some(s));
                 assert!((0.8..3.2).contains(&s), "{l:?}: {s} s");
                 if l == Message::PullUp {
                     assert!(Some(s) < repeat_s(l), "{s} s");
@@ -237,17 +248,17 @@ mod tests {
         alien: false,
     };
 
-    /// Heard on this computer: `cargo test -p sccopilot voice_is_heard -- --ignored`.
+    /// Heard on this computer: `cargo test -p sc-voice voice_is_heard -- --ignored`.
     #[test]
     #[ignore = "makes sound"]
     #[cfg(windows)]
     fn voice_is_heard() {
-        let mut player = crate::platform::Player::new();
+        let mut player = Player;
         for alien in [false, true] {
             let who = Speaker { male: false, alien };
             let line = Message::HullLow;
-            assert!(player.clip(line.built_in(who)));
-            std::thread::sleep(std::time::Duration::from_secs_f64(line.seconds(who)));
+            assert!(player.clip(built_in(line, who)));
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds(line, who)));
         }
     }
 
@@ -337,7 +348,7 @@ mod tests {
         let mut s = Script::default();
         let said = run(&mut s, 0.0, 10.0, &[Terrain, ShieldsCritical, HullLow]);
         for pair in said.windows(2) {
-            assert!(pair[1].0 >= pair[0].0 + pair[0].1.seconds(WHO), "{pair:?}");
+            assert!(pair[1].0 >= pair[0].0 + seconds(pair[0].1, WHO), "{pair:?}");
         }
         for m in [Terrain, ShieldsCritical, HullLow] {
             assert!(said.iter().any(|(_, s)| *s == m), "{m:?} in {said:?}");

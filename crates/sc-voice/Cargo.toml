@@ -1,0 +1,16 @@
+[package]
+name = "sc-voice"
+description = "The spoken messages of ScMon and ScCoPilot: the clips and what is said when."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+scmon-model.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Media",
+    "Win32_Media_Audio",
+] }

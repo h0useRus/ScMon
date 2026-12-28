@@ -20,11 +20,11 @@ use egui::{
 };
 use sc_ui::{Skinned as _, col};
 use scmon_model::{
-    Assist, Assists, Boost, Controls, CrewRole, Flight, HeadingMarker, Quantum, Shields,
+    Assist, Assists, Boost, Controls, CrewRole, Flight, HeadingMarker, Message, Quantum, Shields,
     VehicleKind,
 };
 
-use crate::messages::{Message, Shown};
+use crate::messages::Shown;
 
 use crate::flight::fmt_dist;
 

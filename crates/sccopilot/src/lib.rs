@@ -16,10 +16,8 @@ mod flight;
 #[cfg(any(test, feature = "globe"))]
 #[cfg_attr(not(feature = "globe"), allow(dead_code))]
 mod globe;
-mod gpws;
 mod interaction;
 mod layout;
-mod level;
 mod messages;
 mod mobile;
 mod pfd;
@@ -34,7 +32,6 @@ mod ship;
 mod shipview;
 mod skin;
 mod telemetry;
-mod voice;
 mod weaponsview;
 mod widgets;
 

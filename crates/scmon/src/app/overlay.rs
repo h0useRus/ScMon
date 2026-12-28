@@ -3,7 +3,9 @@
 
 use eframe::egui::{self, RichText};
 use sc_ui::icon;
-use scmon_model::{Hotkey, HotkeyKey, OVERLAY_OPACITY, OVERLAY_SCALE, OverlaySettings};
+use scmon_model::{
+    Hotkey, HotkeyKey, Message, Messages, OVERLAY_OPACITY, OVERLAY_SCALE, OverlaySettings,
+};
 
 use super::{BAD, MUTED, Page, ScMonApp};
 use crate::overlay::{Content, Element};
@@ -171,14 +173,26 @@ impl ScMonApp {
         }
 
         let editing = self.overlay.editing;
-        let screen = if editing || (saved.overlay.enabled && !self.overlay.hidden()) {
-            self.overlay_screen(editing, saved.game.assume_running)
+        // A message tried out is shown even without the game, to see what it looks like.
+        let messages = self.hub.messages.now();
+        let testing = messages.test.is_some();
+        let screen = if editing || testing || (saved.overlay.enabled && !self.overlay.hidden()) {
+            self.overlay_screen(editing || testing, saved.game.assume_running)
         } else {
             None
         };
         let samples = editing || demo();
         let i18n = &self.i18n;
-        let content = |e: Element| samples.then(|| sample(e, |key| i18n.tr(key)));
+        let content = |e: Element| {
+            if samples {
+                return Some(sample(e, |key| i18n.tr(key)));
+            }
+            match e {
+                Element::Warnings => warnings(&messages),
+                // Nothing finds these yet.
+                Element::Scan | Element::Panel => None,
+            }
+        };
         if editing {
             self.overlay
                 .update(ctx, &mut self.draft.overlay, screen, content);
@@ -186,7 +200,7 @@ impl ScMonApp {
             self.overlay
                 .update(ctx, &mut saved.overlay.clone(), screen, content);
         }
-        editing || saved.overlay.enabled
+        editing || testing || saved.overlay.enabled
     }
 
     /// The screen to draw on: the game's while it is in front. While editing it is the game's
@@ -211,6 +225,23 @@ impl ScMonApp {
     }
 }
 
+/// How many messages at once.
+const WARNINGS: usize = 3;
+
+/// The messages in force, or the one tried out.
+fn warnings(m: &Messages) -> Option<Content> {
+    if let Some(t) = m.test {
+        return Some(Content::Warnings(vec![(t.label().into(), !t.is_caution())]));
+    }
+    let list: Vec<_> = m
+        .active
+        .iter()
+        .take(WARNINGS)
+        .map(|a| (a.label.clone(), !a.caution))
+        .collect();
+    (!list.is_empty()).then_some(Content::Warnings(list))
+}
+
 /// Debug builds: the elements with sample content without editing, to see them over the game.
 fn demo() -> bool {
     cfg!(debug_assertions) && std::env::var_os("SCMON_OVERLAY_DEMO").is_some()
@@ -219,10 +250,11 @@ fn demo() -> bool {
 /// What an element looks like while it is placed.
 fn sample(e: Element, tr: impl Fn(&str) -> String) -> Content {
     match e {
-        Element::Warnings => Content::Warning {
-            text: tr("overlay-sample-warning"),
-            critical: true,
-        },
+        Element::Warnings => Content::Warnings(
+            [Message::PullUp, Message::ShieldsLow]
+                .map(|m| (m.label().into(), !m.is_caution()))
+                .into(),
+        ),
         Element::Scan => Content::Scan {
             value: "10,200".into(),
             found: vec!["3 × Lindinium".into()],

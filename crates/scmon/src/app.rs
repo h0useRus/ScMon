@@ -3,6 +3,7 @@
 
 mod about;
 mod access;
+mod messages;
 mod overlay;
 
 use std::sync::Arc;
@@ -49,6 +50,7 @@ enum Page {
     Game,
     Api,
     Access,
+    Messages,
     Overlay,
     Forwarding,
     Osc,
@@ -158,6 +160,11 @@ impl ScMonApp {
             .access
             .wake
             .set(Box::new(move || crate::tray::WindowControl::show(&shower)));
+        let ctx = cc.egui_ctx.clone();
+        let _ = hub
+            .messages
+            .wake
+            .set(Box::new(move || ctx.request_repaint()));
 
         let mut app = Self {
             hub,
@@ -267,12 +274,13 @@ impl ScMonApp {
 
     // ---------------------------------------------------------------- pages
 
-    const PAGES: [(Page, &'static str, &'static str); 9] = [
+    const PAGES: [(Page, &'static str, &'static str); 10] = [
         (Page::Status, icon::PULSE, "nav-status"),
         (Page::General, icon::GEAR_SIX, "nav-general"),
         (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
         (Page::Api, icon::PLUGS_CONNECTED, "nav-api"),
         (Page::Access, icon::SHIELD_CHECK, "nav-access"),
+        (Page::Messages, icon::WARNING, "nav-messages"),
         (Page::Overlay, icon::STACK, "nav-overlay"),
         (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
         (Page::Osc, icon::BROADCAST, "nav-osc"),
@@ -1078,6 +1086,7 @@ impl eframe::App for ScMonApp {
                 Page::Game => self.game_page(ui),
                 Page::Api => self.api_page(ui),
                 Page::Access => self.access_page(ui),
+                Page::Messages => self.messages_page(ui),
                 Page::Overlay => self.overlay_page(ui),
                 Page::Forwarding => self.forwarding_page(ui),
                 Page::Osc => self.osc_page(ui),

@@ -16,6 +16,7 @@ path = "src/bin/mock.rs"
 [dependencies]
 scmon-model = { workspace = true, features = ["openapi"] }
 sc-ui.workspace = true
+sc-voice.workspace = true
 gob-i18n.workspace = true
 eframe = { workspace = true, features = ["accesskit", "wayland", "x11"] }
 tray-icon.workspace = true

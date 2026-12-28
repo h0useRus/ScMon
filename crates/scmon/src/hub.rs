@@ -160,6 +160,8 @@ pub struct Hub {
     pub heading_marker: RwLock<Option<(scmon_model::HeadingMarker, i64)>>,
     /// The pilot's stick at the last frame ([`crate::sticks`]).
     pub controls: RwLock<Option<scmon_model::Controls>>,
+    /// The messages in force ([`crate::messages`]).
+    pub messages: crate::messages::State,
     /// Access tokens and the OAuth requests waiting for the player.
     pub access: crate::access::Access,
     pub started: Instant,
@@ -184,6 +186,7 @@ impl Hub {
             forwarding_paused: AtomicBool::new(false),
             heading_marker: RwLock::default(),
             controls: RwLock::default(),
+            messages: Default::default(),
             access: Default::default(),
             started: Instant::now(),
         }

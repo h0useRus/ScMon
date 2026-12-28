@@ -18,6 +18,7 @@ mod hub;
 mod icon_art;
 mod logfile;
 mod map;
+mod messages;
 mod osc;
 mod overlay;
 mod platform;
@@ -174,6 +175,7 @@ fn main() -> eframe::Result {
     }
     let link = Arc::new(GameLink::new());
     start_core(hub.clone(), link);
+    messages::start(hub.clone());
 
     if args.iter().any(|a| a == "--headless") {
         // No window, no tray: for servers and tests.
@@ -229,6 +231,7 @@ mod tests {
         let text = [
             include_str!("app.rs"),
             include_str!("app/access.rs"),
+            include_str!("app/messages.rs"),
             include_str!("app/overlay.rs"),
             include_str!("update.rs"),
         ]

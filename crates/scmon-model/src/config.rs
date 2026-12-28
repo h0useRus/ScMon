@@ -11,6 +11,8 @@ pub struct Settings {
     pub forwarding: ForwardingSettings,
     pub osc: OscSettings,
     pub general: GeneralSettings,
+    /// The messages (missile, terrain, hull...): shown, spoken, where they begin.
+    pub messages: crate::MessageSettings,
     /// The overlay on top of the game.
     pub overlay: crate::OverlaySettings,
     /// Access tokens and what programs on this computer get without one.
