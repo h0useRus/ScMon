@@ -442,18 +442,25 @@ const HUD_FONT: &str = "hud";
 /// NOTICE).
 pub fn add_fonts(fonts: &mut egui::FontDefinitions) {
     let mut family = Vec::new();
-    for (name, data) in [
+    // egui centres the second font's rows in the first one's: without the shift its letters would
+    // stand lower.
+    for (name, data, y_offset_factor) in [
         (
             "scmon-hud",
             &include_bytes!("../assets/fonts/ScMonHud.ttf")[..],
+            0.0,
         ),
         (
             "exo2",
             &include_bytes!("../assets/fonts/Exo2-SemiBold.ttf")[..],
+            -0.057,
         ),
     ] {
-        let data = Arc::new(egui::FontData::from_static(data));
-        fonts.font_data.insert(name.into(), data);
+        let data = egui::FontData::from_static(data).tweak(egui::FontTweak {
+            y_offset_factor,
+            ..Default::default()
+        });
+        fonts.font_data.insert(name.into(), Arc::new(data));
         family.push(name.to_owned());
     }
     let rest = fonts.families.get(&egui::FontFamily::Proportional);
@@ -653,6 +660,30 @@ mod tests {
         assert_eq!(place_of(vec2(-500.0, 5000.0), size, SCREENS[0]), [0.0, 1.0]);
         // Larger than the screen: centred, not infinite.
         assert_eq!(place_of(Vec2::ZERO, vec2(9999.0, 10.0), SCREENS[0])[0], 0.5);
+    }
+
+    /// Russian words and Latin letters or digits in one line stand on the same baseline, though
+    /// they come from two fonts.
+    #[test]
+    fn both_fonts_on_one_baseline() {
+        let ctx = egui::Context::default();
+        sc_ui::install_with(&ctx, add_fonts);
+        let mut foot = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let g = ui
+                .painter()
+                .layout_no_wrap("НxН3".into(), hud_font(100.0), Color32::WHITE);
+            foot = g.rows[0]
+                .glyphs
+                .iter()
+                .map(|l| l.pos.y + l.uv_rect.offset.y + l.uv_rect.size.y)
+                .collect();
+        });
+        out.textures_delta.clear();
+        assert_eq!(foot.len(), 4);
+        for y in &foot {
+            assert!((y - foot[1]).abs() <= 1.5, "{foot:?}");
+        }
     }
 
     /// By default the scan signature is looked for where most ships show it, whatever the shape
