@@ -116,8 +116,8 @@ impl Clips {
         }
     }
 
-    /// Whether these lines can be said now; asks for what is not known yet.
-    fn ready(&mut self, client: &Client, lines: impl Iterator<Item = Line>) -> bool {
+    /// Asks for the recordings of these lines that are not known yet.
+    fn ask(&mut self, client: &Client, lines: impl Iterator<Item = Line>) {
         for (line, answer) in self.answers.1.try_iter() {
             let good = match answer {
                 Ok(Some(wav)) => self.shelf.put(&line, wav),
@@ -126,27 +126,33 @@ impl Clips {
             };
             self.known.insert(line.clip().to_string(), good);
         }
-        let mut ready = true;
         for line in lines.filter(|l| self.shelf.wants(l)) {
             let since = self.asked.get(line.clip()).map(Instant::elapsed);
             match (self.known.get(line.clip()), since) {
-                (Some(true), _) => {}
+                (Some(true), _) | (None, Some(_)) => {}
                 (Some(false), Some(s)) if s < Self::AGAIN => {}
-                (None, Some(s)) => ready &= s > Self::WAIT,
                 _ => {
                     self.asked.insert(line.clip().to_string(), Instant::now());
-                    self.known.remove(line.clip());
                     let (client, tx) = (client.clone(), self.answers.0.clone());
                     let asking = std::thread::Builder::new().name("clip".into());
                     let _ = asking.spawn(move || {
                         let answer = fetch(&client, &line);
                         let _ = tx.send((line, answer));
                     });
-                    ready = false;
                 }
             }
         }
-        ready
+    }
+
+    /// Whether a line can be said now: its recording is known, or was waited for long enough.
+    /// One that failed is asked for again without waiting.
+    fn ready(&self, line: &Line) -> bool {
+        !self.shelf.wants(line)
+            || self.known.contains_key(line.clip())
+            || self
+                .asked
+                .get(line.clip())
+                .is_none_or(|at| at.elapsed() > Self::WAIT)
     }
 }
 
@@ -208,14 +214,20 @@ fn watch(client: &Client, state: &Mutex<State>, speaks: bool, ctx: &egui::Contex
         trial = tested.and_then(|m| Line::of(&m, who)).or(trial);
         let lines = now.active.iter().filter_map(|m| Line::of(m, who));
         // An older ScMon has none to give.
-        if !how.clips.is_empty() && !clips.ready(client, lines.chain(trial.clone())) {
-            continue;
+        if !how.clips.is_empty() {
+            clips.ask(client, lines.chain(trial.clone()));
         }
-        if let Some(line) = trial.take() {
+        if let Some(line) = trial.take_if(|l| clips.ready(l)) {
             let _ = speaker.send(line);
         }
-        if let Some(line) = script.next(start.elapsed().as_secs_f64(), &now.active, who) {
-            let _ = speaker.send(line);
+        // Only the line that is next waits for its recording, not PULL UP for another one's.
+        let mut then = script.clone();
+        let line = then.next(start.elapsed().as_secs_f64(), &now.active, who);
+        if line.as_ref().is_none_or(|l| clips.ready(l)) {
+            script = then;
+            if let Some(line) = line {
+                let _ = speaker.send(line);
+            }
         }
     }
 }
@@ -224,6 +236,21 @@ fn watch(client: &Client, state: &Mutex<State>, speaks: bool, ctx: &egui::Contex
 mod tests {
     use super::*;
     use scmon_model::Message;
+
+    #[test]
+    fn a_line_waits_only_for_its_own_recording() {
+        let who = Speaker::default();
+        let line = |m| Line::of(&ActiveMessage::new(m), who).unwrap();
+        let (hit, pull_up) = (line(Message::Hit), line(Message::PullUp));
+        let mut clips = Clips::new(Shelf::default());
+        clips.follow("a", who);
+        clips.known.insert("pull_up".into(), true);
+        clips.asked.insert("hit".into(), Instant::now());
+        assert!(clips.ready(&pull_up) && !clips.ready(&hit));
+        // It failed: the built-in one, also while it is asked for again.
+        clips.known.insert("hit".into(), false);
+        assert!(clips.ready(&hit));
+    }
 
     /// Against a running ScMon with a `hit.wav` of its own: `SCMON_URL=http://127.0.0.1:8740
     /// cargo test -p sccopilot recordings_of_a_running -- --ignored --nocapture`.
@@ -239,7 +266,9 @@ mod tests {
         for m in [Message::Hit, Message::PullUp] {
             let line = Line::of(&ActiveMessage::new(m), who).unwrap();
             let t = Instant::now();
-            while !clips.ready(&client, std::iter::once(line.clone())) {
+            clips.ask(&client, std::iter::once(line.clone()));
+            while !clips.ready(&line) {
+                clips.ask(&client, std::iter::once(line.clone()));
                 std::thread::sleep(Duration::from_millis(1));
             }
             assert!(t.elapsed() < Clips::WAIT);

@@ -20,8 +20,8 @@ TERRAIN = "/tˌɛɹˈeɪn!"
 
 # line id -> (text, speed, tones before it). The ids are the files' names (messages.rs `id`).
 # A list: said one by one with pauses (seconds) between; a text with `|` is said as one and cut
-# there; one that ends with `^` gets its last "p" hard (`hard_p`); one that starts with `/` is phonemes. The text or the speed by voice where one
-# does not suit both: slow, the female PULL UP sounds soft, not like a warning.
+# there; one that ends with `^` gets its last "p" hard (`hard_p`); one that starts with `/` is
+# phonemes. The text or the speed by voice where one does not suit both: slow, the female PULL UP sounds soft, not like a warning.
 LINES = {
     "too_low_terrain": (["Too low.", 0.22, TERRAIN], 0.92, None),
     "terrain": ([TERRAIN, 0.18, TERRAIN], 0.92, None),

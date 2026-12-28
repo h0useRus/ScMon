@@ -37,8 +37,10 @@ impl crate::Play for Player {
             )
             .as_bool()
         };
-        // The one before has ended with the call.
-        self.0 = Some(wav);
+        // The one before has ended with the call, unless it failed: then it may still be read.
+        if ok {
+            self.0 = Some(wav);
+        }
         ok
     }
 }

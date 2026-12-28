@@ -163,8 +163,8 @@ fn own_clip(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file())
 }
 
-/// Decides what is said when.
-#[derive(Debug, Default)]
+/// Decides what is said when. A copy tells what would be said.
+#[derive(Debug, Clone, Default)]
 pub struct Script {
     /// The messages (their ids) of the last look that were said, and when each was said last.
     said: Vec<String>,

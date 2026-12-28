@@ -113,18 +113,23 @@ impl State {
 fn wanted(found: &[Found], s: &MessageSettings) -> Vec<ActiveMessage> {
     let on = || found.iter().filter(|f| s.switches(f.message).show);
     let milder: Vec<_> = on().filter_map(|f| f.message.milder()).collect();
-    let mut list: Vec<_> = on()
-        .filter(|f| !milder.contains(&f.message))
+    let raised =
+        |f: &Found| f.style == MessageStyle::Warning && f.message.style() != MessageStyle::Warning;
+    let mut list: Vec<_> = on().filter(|f| !milder.contains(&f.message)).collect();
+    // After what is a warning by itself.
+    list.sort_by_key(|f| raised(f));
+    let mut list: Vec<_> = list
+        .into_iter()
         .map(|f| {
             let mut m = ActiveMessage::new(f.message);
             m.flashing = f.flashing;
             m.worse = f.worse;
             m.style = f.style;
             // A system the game says is badly broken goes before every caution.
-            if f.style == MessageStyle::Warning {
+            if raised(f) {
                 m.urgency = m
                     .urgency
-                    .min(ActiveMessage::new(Message::FuelCritical).urgency);
+                    .min(ActiveMessage::new(Message::QuantumInterrupted).urgency);
             }
             if let Some(detail) = &f.detail {
                 m.text = format!("{}: {detail}", m.text);
@@ -161,9 +166,13 @@ impl News {
                 _ => continue,
             };
             let detail = e.detail.as_deref().map(short).filter(|d| !d.is_empty());
+            // Another one while the last is still shown: said again.
+            let before = self.shown.iter().find(|(f, _)| f.message == message);
+            let worse = before.map_or(0, |(f, _)| f.worse + 1);
             self.shown.retain(|(f, _)| f.message != message);
             let found = Found {
                 detail,
+                worse,
                 ..Found::new(message)
             };
             self.shown.push((found, t + NEWS_S));
@@ -297,8 +306,8 @@ impl Finder {
         );
         // Off by the pilot, or down for the quantum drive: that is no damage.
         let power = fresh(view.power());
-        let on = power.is_none_or(|p| p.shield_generators && p.shield_emitters)
-            && fresh(view.master_mode()).is_none_or(|m| m.mode != MasterModeKind::Nav);
+        let nav = fresh(view.master_mode()).is_some_and(|m| m.mode == MasterModeKind::Nav);
+        let on = power.is_none_or(|p| p.shield_generators && p.shield_emitters) && !nav;
         let shield_limits = limits(s, Message::ShieldsCritical, Message::ShieldsLow);
         let shields = fresh(view.shields()).map(|s| s.level_ratio);
         let shields = self.guard.level(ship, shields, on, shield_limits.low);
@@ -330,8 +339,8 @@ impl Finder {
                 found.push(Found::new(m).flashing(l.is_flashing()));
             }
         }
-        // What the pilot switched off is no fault.
-        let weapons = engines && power.is_some_and(|p| p.weapons);
+        // What the pilot switched off, or what is down to travel, is no fault.
+        let weapons = engines && !nav && power.is_some_and(|p| p.weapons);
         found.extend(self.lamps.update(
             t,
             &[
@@ -344,7 +353,7 @@ impl Finder {
                 (Message::QuantumDrive, w.qdrv, engines),
             ],
         ));
-        if fresh(view.boost()).is_some_and(|b| b.critical) {
+        if engines && fresh(view.boost()).is_some_and(|b| b.critical) {
             found.push(Found::new(Message::BoostLow));
         }
         for (level, critical) in [
@@ -547,7 +556,7 @@ mod tests {
         assert!(text.starts_with("NEW CONTRACT: Deliver the goods"));
         assert!(text.ends_with('\u{2026}') && text.chars().count() <= 14 + DETAIL);
         let second = news.update(3.0, vec![event(6, EventKind::ContractChanged, "B")]);
-        assert_eq!(second.len(), 1);
+        assert_eq!((second.len(), found[0].worse, second[0].worse), (1, 0, 1));
         assert_eq!(second[0].detail.as_deref(), Some("B"));
         assert_eq!(news.update(8.0, Vec::new()).len(), 1);
         assert!(news.update(9.0, Vec::new()).is_empty());
@@ -573,10 +582,31 @@ mod tests {
         };
         let found = [Message::HullLow, Message::Cooling].map(Found::new);
         let list = wanted(
-            &[&found[..], &[radar]].concat(),
+            &[&found[..], std::slice::from_ref(&radar)].concat(),
             &MessageSettings::default(),
         );
         let ids: Vec<_> = list.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["radar", "hull_low", "cooling"]);
+
+        // And after the warnings; what is one by itself keeps its place.
+        let found = [
+            Found::new(Message::Proximity),
+            radar,
+            Found::new(Message::HullLow),
+            Found::new(Message::QuantumInterrupted),
+            Found::new(Message::FuelCritical),
+        ];
+        let list = wanted(&found, &MessageSettings::default());
+        let ids: Vec<_> = list.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "fuel_critical",
+                "quantum_interrupted",
+                "radar",
+                "hull_low",
+                "proximity"
+            ]
+        );
     }
 }
