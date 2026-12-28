@@ -15,6 +15,10 @@ path = "src/lib.rs"
 name = "ScCoPilot"
 path = "src/main.rs"
 
+# The nav ball in space (globe.rs), kept for later: not in any release.
+[features]
+globe = []
+
 [dependencies]
 scmon-model.workspace = true
 scmon-client.workspace = true

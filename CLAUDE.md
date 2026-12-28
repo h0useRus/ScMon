@@ -69,8 +69,9 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   picture of the website (`-Site`) and Reddit again after a skin changed; its ships are in tools/promo/ships.txt.
   actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
-  the telemetry; in space the ball turns by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game] joystick`,
-  Windows) and sends only where the game has no rotation; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  the telemetry; in space the aircraft symbol moves by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game]
+  joystick`, Windows) and sends only where the game has no rotation, and fades into the horizon; globe.rs, the nav ball it
+  replaced, is kept for later behind the feature `globe`, in no release; ground vehicles get a drive display); only that page has the operator mode and the warnings.
   messages.rs every message of the flight display (`Message`, order = urgency) and the thread that finds them: gpws.rs
   terrain, level.rs hull and shields (under 30 % and 15 %, the user's `Switches::threshold`), the missile and proximity lamps; each with its show and voice
   switch (`Settings::messages`, the Messages tab with a Test button). voice.rs says them: clips in

@@ -3,8 +3,9 @@
 //! its trend arrow, the attitude, the altitude tape with the ground and the vertical speed scale;
 //! the heading tape below.
 //!
-//! The telemetry has no pitch or roll. In space the ball turns by the pilot's stick when ScMon
-//! sends it (its `joystick` option). The horizon follows the flight path angle (the climb or
+//! The telemetry has no pitch or roll. In space, where there is no horizon, the aircraft symbol
+//! moves with the pilot's stick when ScMon sends it (its `joystick` option), and boost and shields
+//! take the place of the altitude and the vertical speed. The horizon follows the flight path angle (the climb or
 //! descent against the horizontal speed) and stays wings level; it is labeled FPA. A missing value
 //! holds the last horizon 3 s, then a level one (FPA —). Without any flight data the page shows
 //! the player's seat (role, vehicle, seat) instead.
@@ -86,18 +87,18 @@ pub fn mode_box(p: &Painter, at: egui::Pos2, label: &str, fs: f32) -> Rect {
 }
 
 /// The horizon's sky and ground in the skin's tones.
-fn sky() -> Color32 {
+pub(crate) fn sky() -> Color32 {
     sc_ui::skin::current().sky_fill()
 }
 
-fn earth() -> Color32 {
+pub(crate) fn earth() -> Color32 {
     sc_ui::skin::current().earth_fill()
 }
 
 /// The mode row's background.
 pub(crate) const ROW_FILL: Color32 = Color32::from_black_alpha(80);
 
-fn font(size: f32) -> FontId {
+pub(crate) fn font(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
@@ -299,39 +300,19 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         .and_then(|f| f.altitude_m)
         .filter(|a| a.is_finite())
         .map(|v| smooth(&ctx, "alt", v, false));
-    // In space (no altitude, flying): the nav ball with readouts round it instead of the tapes.
+    // In space (no altitude, flying) the aircraft symbol moves with the pilot's stick, and boost
+    // and shields take the place of the altitude; the two fade into each other.
     let space = !ground_view && f.is_some() && altitude.is_none() && d.landed != Some(true);
+    #[cfg(feature = "globe")]
     if space {
-        // The climb or descent (against the nearest body, when the game gives one) tilts the
-        // ball; level without it.
-        let vs = f
-            .map(|f| f.vertical_speed_mps)
-            .filter(|v| v.is_finite())
-            .map(|v| smooth(&ctx, "vs", v, false));
-        let pitch = speed.zip(vs).map_or(0.0, |(s, v)| path_angle_deg(s, v));
-        let level = Attitude::level(heading_deg.unwrap_or(0.0), pitch.clamp(-89.0, 89.0));
-        // Without engines the ship does not follow the stick.
-        let ball = match f.and_then(|f| f.controls) {
-            Some(_) if d.engines == Some(false) => {
-                (stick_attitude(&ctx, &Controls::default(), level, t), true)
-            }
-            Some(c) => (stick_attitude(&ctx, &c, level, t), true),
-            None => (level, false),
-        };
-        navball(&p, mid, d, speed, heading_deg, ball, fs);
-        if let Some(q) = d
-            .quantum
-            .filter(|q| crate::qtd::spooling(Some(q), d.qt_mode))
-        {
-            let rad = (mid.height() * 0.5 - fs * 0.9).min(mid.width() * 0.5 - fs);
-            let ball = Rect::from_center_size(mid.center(), vec2(rad * 2.0, rad * 2.0));
-            crate::qtd::spool_rings(&p, mid, ball, q, false, true, fs, t);
-        }
+        crate::globe::space(&ctx, &p, mid, d, speed, heading_deg, fs, t);
         heading(&p, hdg, heading_deg, d.marker, fs);
         fuel_readout(&p, fuel_r, d, fs);
         overlay(ui, &p);
         return;
     }
+    // 1: the horizon and the altitude, 0: open space.
+    let air = ctx.animate_bool_with_time(egui::Id::unique("sccopilot-pfd-air"), !space, AIR_FADE_S);
     g_gauge(&p, g_r, f, fs, t);
 
     // Speed tape (km/h on the ground) and trend arrow.
@@ -374,56 +355,93 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         }
     }
 
-    // Altitude tape with the ground under it (elevation on the ground).
+    // Altitude with the ground under it (elevation on the ground), vertical speed, horizon.
     let radar = f
         .and_then(|f| f.radar_altitude_m)
         .filter(|a| a.is_finite() && *a >= 0.0)
         .map(|v| smooth(&ctx, "radar", v, false));
-    let terrain = if ground_view {
-        None
-    } else {
-        altitude.zip(radar).map(|(a, r)| a - r)
-    };
-    let alt_title = if ground_view { "ELEV m" } else { "ALT m" };
-    tape(
-        &p,
-        alt,
-        altitude,
-        Side::Altitude,
-        fs,
-        terrain,
-        alt_title,
-        20.0,
-    );
-
     let vs = f
         .map(|f| f.vertical_speed_mps)
         .filter(|v| v.is_finite())
         .map(|v| smooth(&ctx, "vs", v, false));
     if ground_view {
+        tape(&p, alt, altitude, Side::Altitude, fs, None, "ELEV m", 20.0);
         let slope = speed.zip(vs).map(|(s, v)| path_angle_deg(s, v));
         ground_panel(&p, centre, heading_deg, slope, radar, d.kind, fs);
         return;
     }
-    vertical_speed(&p, vsi, vs, radar, fs);
-    let raw = match (speed, vs, altitude) {
-        (Some(s), Some(v), Some(_)) => Some(path_angle_deg(s, v)),
-        _ => None,
-    };
-    // Landed without a flight path: LANDED, or STANDBY with the engines off. Flying, a missing
-    // value keeps the last horizon a moment, then a level one with the angle unknown.
-    let landed = d.landed == Some(true);
-    let (pitch, known) = if landed && raw.is_none() {
-        (None, true)
+    let last = egui::Id::unique("sccopilot-pfd-last-air");
+    let near = if space {
+        // On the way out the last of them fade.
+        ctx.data(|m| m.get_temp::<Near>(last)).unwrap_or_default()
     } else {
-        held_pitch(&ctx, raw, t)
+        let raw = match (speed, vs, altitude) {
+            (Some(s), Some(v), Some(_)) => Some(path_angle_deg(s, v)),
+            _ => None,
+        };
+        // Landed without a flight path: LANDED, or STANDBY with the engines off. Flying, a
+        // missing value keeps the last horizon a moment, then a level one with the angle unknown.
+        let (pitch, known) = if d.landed == Some(true) && raw.is_none() {
+            (None, true)
+        } else {
+            held_pitch(&ctx, raw, t)
+        };
+        let now = Near {
+            altitude,
+            radar,
+            vs,
+            pitch,
+            known,
+        };
+        ctx.data_mut(|m| m.insert_temp(last, now));
+        now
     };
-    let label = if d.engines == Some(false) {
-        "STANDBY"
+    p.rect_filled(centre, 0.0, col::deep());
+    // One is gone before the other comes where they share a place.
+    if air > 0.5 {
+        let mut ap = p.clone();
+        ap.multiply_opacity(air * 2.0 - 1.0);
+        let terrain = near.altitude.zip(near.radar).map(|(a, r)| a - r);
+        tape(
+            &ap,
+            alt,
+            near.altitude,
+            Side::Altitude,
+            fs,
+            terrain,
+            "ALT m",
+            20.0,
+        );
+        vertical_speed(&ap, vsi, near.vs, near.radar, fs);
     } else {
-        "LANDED"
-    };
-    attitude(&p, centre, pitch, known, radar, fs, label);
+        let mut sp = p.clone();
+        sp.multiply_opacity(1.0 - air * 2.0);
+        reserves(&sp, Rect::from_min_max(alt.min, vsi.max), gap, d, fs);
+    }
+    if air > 0.0 {
+        let label = if d.engines == Some(false) {
+            "STANDBY"
+        } else {
+            "LANDED"
+        };
+        let mut ap = p.clone();
+        ap.multiply_opacity(air);
+        attitude(&ap, centre, near.pitch, near.known, near.radar, fs, label);
+    }
+    p.skin_frame(
+        centre,
+        2.0,
+        Stroke::new(1.0, col::line()),
+        StrokeKind::Inside,
+    );
+    let stick = f.and_then(|f| f.controls);
+    let (at, bank) = stick_symbol(&ctx, stick, d.engines != Some(false), centre);
+    if stick.is_some() && air < 1.0 {
+        let mut sp = p.with_clip_rect(centre.intersect(p.clip_rect()));
+        sp.multiply_opacity(1.0 - air);
+        stick_rings(&sp, centre, at, fs);
+    }
+    wings(&p, centre, fs, at, bank);
     if let Some(q) = d
         .quantum
         .filter(|q| crate::qtd::spooling(Some(q), d.qt_mode))
@@ -438,10 +456,167 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     overlay(ui, &p);
 }
 
+/// How long the change between space and an atmosphere takes, s.
+const AIR_FADE_S: f32 = 1.0;
+
+/// What the display shows near a planet or moon.
+#[derive(Debug, Clone, Copy, Default)]
+struct Near {
+    altitude: Option<f32>,
+    radar: Option<f32>,
+    vs: Option<f32>,
+    /// The flight path angle; `None`: landed.
+    pitch: Option<f32>,
+    known: bool,
+}
+
+/// The aircraft symbol at a full stick: this far from the middle (of the attitude's width) and
+/// banked this much, degrees.
+const STICK_TRAVEL: f32 = 0.27;
+const STICK_BANK: f32 = 50.0;
+
+/// Where the aircraft symbol is, from the middle of `r`, and its bank (degrees, positive to the
+/// right): where the pilot's stick is now. Not how the ship lies: the game does not send that in
+/// space, and adding up guessed turns drifts away from it. In the middle without a stick, or when
+/// the ship does not follow it (`live`: the engines are on).
+fn stick_symbol(
+    ctx: &egui::Context,
+    c: Option<Controls>,
+    live: bool,
+    r: Rect,
+) -> (egui::Vec2, f32) {
+    let c = c.filter(|_| live).unwrap_or_default();
+    let ease = |key: &str, v: f32| {
+        let v = if v.is_finite() {
+            v.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let now = smooth(ctx, key, v, false);
+        if (now - v).abs() > 0.002 {
+            ctx.request_repaint();
+        }
+        now
+    };
+    let travel = r.width() * STICK_TRAVEL;
+    (
+        vec2(ease("stick-yaw", c.yaw), -ease("stick-pitch", c.pitch)) * travel,
+        ease("stick-roll", c.roll) * STICK_BANK,
+    )
+}
+
+/// The scale of the stick in space: a cross in the middle, dotted rings at half and full stick
+/// and a line to the aircraft symbol. It is what the pilot asks for, so it is marked EST.
+fn stick_rings(p: &Painter, r: Rect, at: egui::Vec2, fs: f32) {
+    let c = r.center();
+    let dim = col::muted().gamma_multiply(0.7);
+    let arm = fs * 0.7;
+    p.line_segment(
+        [c - vec2(arm, 0.0), c + vec2(arm, 0.0)],
+        Stroke::new(1.2, dim),
+    );
+    p.line_segment(
+        [c - vec2(0.0, arm), c + vec2(0.0, arm)],
+        Stroke::new(1.2, dim),
+    );
+    for k in [0.5, 1.0] {
+        let rad = r.width() * STICK_TRAVEL * k;
+        let dots = (rad * 0.8) as usize;
+        for i in 0..dots {
+            let a = std::f32::consts::TAU * i as f32 / dots as f32;
+            p.circle_filled(c + vec2(a.cos(), a.sin()) * rad, 0.8, dim);
+        }
+    }
+    if at.length() > 2.0 {
+        p.extend(Shape::dashed_line(
+            &[c, c + at],
+            Stroke::new(1.2, col::warn()),
+            2.0,
+            4.0,
+        ));
+    }
+    p.text(
+        r.right_bottom() - vec2(6.0, 6.0),
+        Align2::RIGHT_BOTTOM,
+        "EST",
+        font(fs * 0.8),
+        col::muted(),
+    );
+}
+
+/// Boost reserve and shields as two columns, where the altitude and the vertical speed are near
+/// a planet.
+fn reserves(p: &Painter, r: Rect, gap: f32, d: &PfdData, fs: f32) {
+    let w = (r.width() - gap) / 2.0;
+    let boost = d.boost.map(|b| {
+        let color = if b.critical {
+            col::bad()
+        } else if b.engaged {
+            col::glow()
+        } else {
+            col::accent()
+        };
+        (b.reserves_ratio, color)
+    });
+    let shields = d
+        .shields
+        .map(|s| (s.level_ratio, fuel_color(s.level_ratio * 0.5)));
+    for (x, title, value) in [
+        (r.left(), "BOOST", boost),
+        (r.left() + w + gap, "SHLD", shields),
+    ] {
+        let r = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+        p.skin_fill(r, 2.0, Color32::from_black_alpha(90));
+        p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+        title_band(p, r, title, fs);
+        let Some((v, color)) = value.filter(|(v, _)| v.is_finite()) else {
+            p.text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                "—",
+                font(fs * 1.6),
+                col::muted(),
+            );
+            continue;
+        };
+        let v = v.clamp(0.0, 1.0);
+        let scale = Rect::from_min_max(
+            pos2(r.left() + 4.0, r.top() + fs * 1.5 + 4.0),
+            r.max - vec2(4.0, 4.0),
+        );
+        let y = scale.bottom() - v * scale.height();
+        p.rect_filled(
+            Rect::from_min_max(pos2(scale.left(), y), scale.max),
+            0.0,
+            color.gamma_multiply(0.55),
+        );
+        for k in 1..4 {
+            let y = scale.bottom() - scale.height() * k as f32 / 4.0;
+            p.line_segment(
+                [pos2(r.left(), y), pos2(r.left() + w * 0.2, y)],
+                Stroke::new(1.0, col::text()),
+            );
+        }
+        // The value rides on the top of the column.
+        let h = fs * 1.7;
+        let y = (y + h / 2.0).clamp(scale.top() + h / 2.0, scale.bottom() - h / 2.0);
+        let b = Rect::from_center_size(pos2(r.center().x, y), vec2(w, h));
+        p.skin_fill(b, 2.0, col::deep());
+        p.skin_frame(b, 2.0, Stroke::new(1.5, color), StrokeKind::Inside);
+        p.text(
+            b.center(),
+            Align2::CENTER_CENTER,
+            format!("{:.0}", v * 100.0),
+            font(fs * 1.1),
+            col::text(),
+        );
+    }
+}
+
 /// A readout eased toward the latest telemetry value (time constant 60 ms), kept in egui's
 /// memory per `key`. `wrap`: degrees, eased the short way round. Jumps (a new vehicle, a
 /// teleport) are taken at once.
-fn smooth(ctx: &egui::Context, key: &str, target: f32, wrap: bool) -> f32 {
+pub(crate) fn smooth(ctx: &egui::Context, key: &str, target: f32, wrap: bool) -> f32 {
     let id = egui::Id::unique(("sccopilot-pfd-smooth", key));
     let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
     let prev = ctx.data(|d| d.get_temp::<f32>(id));
@@ -523,6 +698,7 @@ fn mode_strip(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
         }
         cells.push(match d.landed {
             Some(true) => ("LANDED", col::accent()),
+            Some(false) if d.flight.is_some_and(|f| f.altitude_m.is_none()) => ("SPACE", col::ok()),
             Some(false) => ("AIRBORNE", col::ok()),
             None => ("—", col::muted()),
         });
@@ -1286,8 +1462,6 @@ fn attitude(
             p.galley(b.center() - g.size() / 2.0, g, col::warn());
         }
     }
-    p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
-    wings(p, r, fs);
 
     // Radar altitude below 750 m: green, amber below 30 m.
     if let Some(ra) = radar.filter(|a| *a < 750.0) {
@@ -1344,410 +1518,31 @@ pub(crate) fn readout(
     p.galley(at, g, color);
 }
 
-/// Speed and its unit: m/s, km/s from 1 km/s.
-pub fn speed_parts(s: f32) -> (String, &'static str) {
-    if s >= 1000.0 {
-        (format!("{:.2}", s / 1000.0), "km/s")
-    } else {
-        (format!("{s:.0}"), "m/s")
-    }
-}
-
-/// How the ship lies: the rows turn a direction (east, up, north) into the pilot's view (right,
-/// up, ahead).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Attitude([[f32; 3]; 3]);
-
-impl Attitude {
-    /// Wings level, the nose at heading `hdg` and elevation `pitch` (degrees).
-    pub fn level(hdg: f32, pitch: f32) -> Self {
-        Self([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).turned(pitch, 0.0, hdg)
-    }
-
-    /// Turned from there about the ship's own axes (degrees): nose to the right, then up, then
-    /// a roll to the right.
-    pub fn turned(self, pitch: f32, roll: f32, yaw: f32) -> Self {
-        let mix = |a: [f32; 3], x: f32, b: [f32; 3], y: f32| -> [f32; 3] {
-            std::array::from_fn(|i| a[i] * x + b[i] * y)
-        };
-        let [r, u, f] = self.0;
-        let (s, c) = yaw.to_radians().sin_cos();
-        let (r, f) = (mix(r, c, f, -s), mix(r, s, f, c));
-        let (s, c) = pitch.to_radians().sin_cos();
-        let (u, f) = (mix(u, c, f, -s), mix(u, s, f, c));
-        let (s, c) = roll.to_radians().sin_cos();
-        Self([mix(r, c, u, -s), mix(r, s, u, c), f])
-    }
-
-    /// Takes out what rounding adds up to over many turns.
-    fn squared(self) -> Self {
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let unit = |a: [f32; 3]| {
-            let l = dot(a, a).sqrt().max(1e-6);
-            a.map(|x| x / l)
-        };
-        let f = unit(self.0[2]);
-        let k = dot(self.0[1], f);
-        let u = unit(std::array::from_fn(|i| self.0[1][i] - f[i] * k));
-        // Right = up x ahead.
-        let r = [
-            u[1] * f[2] - u[2] * f[1],
-            u[2] * f[0] - u[0] * f[2],
-            u[0] * f[1] - u[1] * f[0],
-        ];
-        Self([r, u, f])
-    }
-
-    /// The heading of the nose, degrees.
-    fn heading(&self) -> f32 {
-        let f = self.0[2];
-        f[0].atan2(f[2]).to_degrees()
-    }
-}
-
-/// The fastest turns a full stick stands for, degrees per second: a middling ship's. The game
-/// does not say what the ship does.
-const PITCH_RATE: f32 = 40.0;
-const YAW_RATE: f32 = 35.0;
-const ROLL_RATE: f32 = 90.0;
-
-/// The attitude in space, from the pilot's stick: the game sends no rotation. It starts level at
-/// `start` and turns as long as the display is seen.
-fn stick_attitude(ctx: &egui::Context, c: &Controls, start: Attitude, t: f64) -> Attitude {
-    let id = egui::Id::unique("sccopilot-pfd-stick");
-    let last = ctx.data(|d| d.get_temp::<(Attitude, [f32; 3], f64)>(id));
-    let (att, rate, at) = last
-        .filter(|(_, _, at)| t - at < 2.0)
-        .unwrap_or((start, [0.0; 3], t));
-    let dt = (t - at).clamp(0.0, 0.1) as f32;
-    // A ship takes a moment to start and stop turning.
-    let k = 1.0 - (-dt / 0.25).exp();
-    let want = [c.pitch * PITCH_RATE, c.roll * ROLL_RATE, c.yaw * YAW_RATE];
-    let rate: [f32; 3] = std::array::from_fn(|i| rate[i] + (want[i] - rate[i]) * k);
-    let att = att
-        .turned(rate[0] * dt, rate[1] * dt, rate[2] * dt)
-        .squared();
-    ctx.data_mut(|d| d.insert_temp(id, (att, rate, t)));
-    if rate.iter().any(|r| r.abs() > 0.05) {
-        ctx.request_repaint();
-    }
-    att
-}
-
-/// Where a point of the ball (heading `lon`, elevation `lat`, degrees) shows with the ship at
-/// `att`: the nose is the middle of the ball, so the ball turns under it. Returns the offset
-/// from the centre and the depth (> 0: the front side).
-pub fn ball_point(lon: f32, lat: f32, att: &Attitude, radius: f32) -> (egui::Vec2, f32) {
-    let (lon, lat) = (lon.to_radians(), lat.to_radians());
-    let w = [lon.sin() * lat.cos(), lat.sin(), lon.cos() * lat.cos()];
-    let [x, y, z] = att.0.map(|r| r[0] * w[0] + r[1] * w[1] + r[2] * w[2]);
-    (vec2(x, -y) * radius, z)
-}
-
-/// A line over the ball through `pts` (heading, elevation), only its front side (broken where
-/// it goes round the back).
-fn ball_line(
-    p: &Painter,
-    c: Pos2,
-    pts: impl Iterator<Item = (f32, f32)>,
-    att: &Attitude,
-    rad: f32,
-    stroke: Stroke,
-) {
-    let mut run: Vec<Pos2> = Vec::new();
-    for (lon, lat) in pts {
-        let (v, z) = ball_point(lon, lat, att, rad);
-        if z > 0.0 {
-            run.push(c + v);
-        } else if run.len() > 1 {
-            p.add(Shape::line(std::mem::take(&mut run), stroke));
-        } else {
-            run.clear();
-        }
-    }
-    if run.len() > 1 {
-        p.add(Shape::line(run, stroke));
-    }
-}
-
-/// Space: a nav ball in the middle that turns under the ship's nose (heading round the
-/// equator, the climb or descent up and down it; the telemetry has no roll), the heading boxed
-/// on top, and speed, G load, boost reserve and shields in the corners. With `by_stick` it
-/// turns by the pilot's stick instead: an estimate, so it is marked EST and has no numbers.
-fn navball(
-    p: &Painter,
-    r: Rect,
-    d: &PfdData,
-    speed: Option<f32>,
-    heading: Option<f32>,
-    (att, by_stick): (Attitude, bool),
-    fs: f32,
-) {
-    let bw = (r.width() * 0.25).max(fs * 6.0);
-    let bh = fs * 3.0;
-    let c = r.center();
-    let rad = (r.height() * 0.5 - fs * 0.9).min(r.width() * 0.5 - fs);
-    let att = &att;
-    let h = att.heading();
-    // Opaque (one is drawn over the other).
-    let sky = col::deep().blend(sky());
-    let ground = col::deep().blend(earth());
-
-    // Sky and ground split by the horizon (the equator seen from the nose): the disk in the
-    // colour below the nose's side, the other side as one convex shape over it.
-    // `up` is the sky's middle in the pilot's view; the horizon runs from rim to rim square to it.
-    let up = [att.0[0][1], att.0[1][1], att.0[2][1]];
-    let tilt = up[0].hypot(up[1]);
-    let nose_up = up[2] >= 0.0;
-    p.circle_filled(c, rad, if nose_up { ground } else { sky });
-    if tilt < 0.01 {
-        // Straight up or down: one colour.
-        p.circle_filled(c, rad, if nose_up { sky } else { ground });
-    } else {
-        // Along the horizon, then back on the rim of the side drawn.
-        let along = vec2(up[1], up[0]) / tilt;
-        let bulge = vec2(-up[0], up[1]) / tilt * up[2];
-        let side = vec2(up[0], -up[1]) / tilt * if nose_up { 1.0 } else { -1.0 };
-        let half = |dir: egui::Vec2, back: f32| {
-            (0..=48).map(move |i| {
-                let (s, co) = (std::f32::consts::PI * i as f32 / 48.0).sin_cos();
-                c + (along * co * back + dir * s) * rad
-            })
-        };
-        let shape: Vec<Pos2> = half(bulge, 1.0).chain(half(side, -1.0)).collect();
-        let color = if nose_up { sky } else { ground };
-        p.add(Shape::convex_polygon(shape, color, Stroke::NONE));
-    }
-    for k in 0..8 {
-        let w = rad * 0.025;
-        p.circle_stroke(
-            c,
-            rad - w * (k as f32 + 0.5),
-            Stroke::new(w, Color32::from_black_alpha(90 - k * 11)),
-        );
-    }
-    // Lines of heading every 10° (stronger every 30°), elevation every 10°.
-    for lon in (0..360).step_by(10) {
-        let lon = lon as f32;
-        let major = lon % 30.0 == 0.0;
-        let stroke = Stroke::new(
-            if major { 1.4 } else { 1.0 },
-            col::text().gamma_multiply(if major { 0.55 } else { 0.22 }),
-        );
-        ball_line(
-            p,
-            c,
-            (-18..=18).map(|j| (lon, j as f32 * 5.0)),
-            att,
-            rad,
-            stroke,
-        );
-        let (v, z) = ball_point(lon, -6.0, att, rad);
-        if major && z > 0.3 && !by_stick {
-            let deg = lon as i32 % 360;
-            let text = match deg {
-                0 => "N".to_string(),
-                90 => "E".into(),
-                180 => "S".into(),
-                270 => "W".into(),
-                _ => format!("{deg:03}"),
-            };
-            p.text(
-                c + v,
-                Align2::CENTER_CENTER,
-                text,
-                font(fs * 0.85),
-                col::text().gamma_multiply(z),
-            );
-        }
-    }
-    for lat in (-80i32..=80).step_by(10) {
-        let lat_f = lat as f32;
-        let stroke = if lat == 0 {
-            Stroke::new(2.0, col::text())
-        } else {
-            Stroke::new(1.0, col::text().gamma_multiply(0.22))
-        };
-        ball_line(
-            p,
-            c,
-            (0..=72).map(|j| (h - 180.0 + j as f32 * 5.0, lat_f)),
-            att,
-            rad,
-            stroke,
-        );
-        // Elevations written a little left of the nose's heading.
-        let (v, z) = ball_point(h - 14.0, lat_f, att, rad);
-        if lat != 0 && z > 0.3 && !by_stick {
-            p.text(
-                c + v,
-                Align2::CENTER_CENTER,
-                format!("{}", lat.abs()),
-                font(fs * 0.7),
-                col::text().gamma_multiply(0.5 * z),
-            );
-        }
-    }
-    p.circle_stroke(c, rad, Stroke::new(2.0, col::line_strong()));
-    // Marks left and right at the nose's level.
-    for s in [-1.0f32, 1.0] {
-        let x = c.x + s * (rad + 2.0);
-        p.add(Shape::convex_polygon(
-            vec![
-                pos2(x, c.y),
-                pos2(x + s * fs * 0.7, c.y - fs * 0.45),
-                pos2(x + s * fs * 0.7, c.y + fs * 0.45),
-            ],
-            col::warn(),
-            Stroke::NONE,
-        ));
-    }
-
-    // The heading marker set through the API: a purple diamond on the horizon at its heading;
-    // behind the ball an outline on the rim, on the side to turn to.
-    if let Some(m) = d.marker.filter(|_| !by_stick) {
-        let off = marker_offset(h, m.heading_deg);
-        let s = fs * 0.6;
-        let (v, z) = ball_point(m.heading_deg, 0.0, att, rad);
-        let (at, filled) = if z > 0.17 {
-            (c + v, true)
-        } else {
-            (c + vec2(off.signum() * (rad - s * 1.5), v.y), false)
-        };
-        let pts = vec![
-            at + vec2(0.0, -s),
-            at + vec2(s, 0.0),
-            at + vec2(0.0, s),
-            at + vec2(-s, 0.0),
-        ];
-        if filled {
-            p.add(Shape::convex_polygon(
-                pts,
-                col::marker(),
-                Stroke::new(1.0, col::deep()),
-            ));
-        } else {
-            p.add(Shape::closed_line(pts, Stroke::new(2.0, col::marker())));
-        }
-    }
-
-    // The ship: wings fixed in the middle, the nose marker on them with the heading and the
-    // elevation under it.
-    wings(p, Rect::from_center_size(c, vec2(rad * 2.0, rad * 2.0)), fs);
-    nose_marker(p, c, fs);
-    if let Some(hd) = heading.filter(|_| !by_stick) {
-        let pitch = att.0[2][1].clamp(-1.0, 1.0).asin().to_degrees();
-        p.text(
-            c + vec2(0.0, fs * 2.2),
-            Align2::CENTER_CENTER,
-            format!("{:03.0}° {pitch:+.0}°", hd.rem_euclid(360.0)),
-            font(fs * 0.9),
-            col::ok(),
-        );
-    }
-
-    // Heading boxed on the top of the ball.
-    let hb = Rect::from_center_size(pos2(c.x, c.y - rad), vec2(fs * 5.2, fs * 1.9));
-    p.skin_fill(hb, 4.0, col::deep());
-    p.skin_frame(hb, 4.0, Stroke::new(1.5, col::text()), StrokeKind::Inside);
-    p.text(
-        hb.center(),
-        Align2::CENTER_CENTER,
-        match (by_stick, heading) {
-            (true, _) => "EST".into(),
-            (false, Some(h)) => format!("{:05.1}°", h.rem_euclid(360.0)),
-            (false, None) => "—".to_string(),
-        },
-        font(fs * 1.2),
-        if by_stick { col::muted() } else { col::ok() },
-    );
-
-    // The corners.
-    let corner = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), vec2(bw, bh));
-    let (left, right, top, bottom) = (r.left(), r.right() - bw, r.top(), r.bottom() - bh);
-    let (spd, spd_unit) = speed.map_or(("—".into(), ""), speed_parts);
-    readout(
-        p,
-        corner(left, top),
-        "SPEED",
-        spd,
-        spd_unit,
-        col::text(),
-        fs,
-    );
-    let g = d.flight.and_then(|f| f.g_load).filter(|g| g.is_finite());
-    readout(
-        p,
-        corner(right, top),
-        "G LOAD",
-        g.map_or("—".into(), |g| format!("{g:.1}")),
-        "g",
-        col::text(),
-        fs,
-    );
-    let (boost, bc) = match d.boost {
-        Some(b) => (
-            format!("{:.0}", b.reserves_ratio * 100.0),
-            if b.critical {
-                col::bad()
-            } else if b.engaged {
-                col::glow()
-            } else {
-                col::text()
-            },
-        ),
-        None => ("—".into(), col::muted()),
-    };
-    readout(p, corner(left, bottom), "BOOST", boost, "%", bc, fs);
-    let (shld, sc) = match d.shields {
-        Some(s) => (
-            format!("{:.0}", s.level_ratio * 100.0),
-            fuel_color(s.level_ratio * 0.5),
-        ),
-        None => ("—".into(), col::muted()),
-    };
-    readout(p, corner(right, bottom), "SHIELDS", shld, "%", sc, fs);
-    // The speed limiter on: SPD boxed in cyan under the speed.
-    if d.assists
-        .and_then(|a| a.speed_limiter)
-        .is_some_and(|x| x.active)
-    {
-        mode_box(p, pos2(left + fs * 0.3, top + bh + fs * 0.4), "SPD", fs);
-    }
-}
-
-/// The nose marker: a green circle with three prongs (up, left, right), outlined in black.
-fn nose_marker(p: &Painter, at: Pos2, fs: f32) {
-    let r = fs * 0.65;
-    let prong = fs * 0.6;
-    for (w, col) in [(4.5, Color32::BLACK), (2.2, col::ok())] {
-        let s = Stroke::new(w, col);
-        p.circle_stroke(at, r, s);
-        p.line_segment([at + vec2(0.0, -r), at + vec2(0.0, -r - prong)], s);
-        p.line_segment([at + vec2(-r, 0.0), at + vec2(-r - prong, 0.0)], s);
-        p.line_segment([at + vec2(r, 0.0), at + vec2(r + prong, 0.0)], s);
-    }
-    p.circle_filled(at, 2.0, col::ok());
-}
-
-/// Aircraft symbol in the middle of `r`: amber wings with a dark outline, centre square.
-fn wings(p: &Painter, r: Rect, fs: f32) {
-    let c = r.center();
+/// Aircraft symbol, `at` from the middle of `r` and banked by `bank` degrees: amber wings with a
+/// dark outline, centre square.
+pub(crate) fn wings(p: &Painter, r: Rect, fs: f32, at: egui::Vec2, bank: f32) {
+    let p = p.with_clip_rect(r.intersect(p.clip_rect()));
+    let turn = egui::emath::Rot2::from_angle(bank.to_radians());
+    let c = r.center() + at;
     let wing = r.width() * 0.2;
     let gap = r.width() * 0.09;
     let drop = fs * 1.1;
     for s in [-1.0f32, 1.0] {
-        let pts = vec![
-            pos2(c.x + s * (gap + wing), c.y),
-            pos2(c.x + s * gap, c.y),
-            pos2(c.x + s * gap, c.y + drop),
-        ];
+        let pts: Vec<Pos2> = [
+            vec2(s * (gap + wing), 0.0),
+            vec2(s * gap, 0.0),
+            vec2(s * gap, drop),
+        ]
+        .map(|v| c + turn * v)
+        .into();
         p.add(Shape::line(pts.clone(), Stroke::new(6.0, Color32::BLACK)));
         p.add(Shape::line(pts, Stroke::new(3.5, col::warn())));
     }
-    let sq = Rect::from_center_size(c, vec2(7.0, 7.0));
-    p.rect_filled(sq.expand(1.5), 0.0, Color32::BLACK);
-    p.rect_filled(sq, 0.0, col::warn());
+    for (half, color) in [(5.0, Color32::BLACK), (3.5, col::warn())] {
+        let square = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y)| c + turn * vec2(x * half, y * half));
+        p.add(Shape::convex_polygon(square.into(), color, Stroke::NONE));
+    }
 }
 
 /// Heading tape: ±35°, labels every 10° (N, E, S, W at the cardinal points); the heading marker
@@ -1890,31 +1685,32 @@ mod tests {
     }
 
     #[test]
-    fn the_ball_turns_with_the_ship() {
-        let near = |p: (egui::Vec2, f32), x: f32, y: f32, z: f32| {
-            assert!(
-                (p.0 - vec2(x, y)).length() < 0.001 && (p.1 - z).abs() < 0.001,
-                "{p:?}"
-            );
+    fn the_symbol_follows_the_stick_and_comes_back() {
+        let ctx = egui::Context::default();
+        let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 300.0));
+        let settle = |c: Option<Controls>, live: bool| {
+            let mut at = (vec2(0.0, 0.0), 0.0);
+            for _ in 0..200 {
+                at = stick_symbol(&ctx, c, live, r);
+            }
+            at
         };
-        // The nose's heading and elevation are the middle of the ball.
-        let att = Attitude::level(120.0, 30.0);
-        near(ball_point(120.0, 30.0, &att, 1.0), 0.0, 0.0, 1.0);
-        assert!((att.heading() - 120.0).abs() < 0.001);
-        let north = Attitude::level(0.0, 0.0);
-        // Nose to the right: north goes left. Nose up: it goes down (screen y down).
-        assert!(ball_point(0.0, 0.0, &north.turned(0.0, 0.0, 10.0), 1.0).0.x < -0.1);
-        assert!(ball_point(0.0, 0.0, &north.turned(10.0, 0.0, 0.0), 1.0).0.y > 0.1);
-        // A quarter roll to the right: the sky's middle goes to the left.
-        near(
-            ball_point(0.0, 90.0, &north.turned(0.0, 90.0, 0.0), 1.0),
-            -1.0,
-            0.0,
-            0.0,
-        );
-        // Many small turns stay a rotation: all round is back at the start.
-        let round = (0..3600).fold(north, |a, _| a.turned(0.1, 0.0, 0.0).squared());
-        near(ball_point(0.0, 0.0, &round, 1.0), 0.0, 0.0, 1.0);
+        let c = Controls {
+            pitch: 1.0,
+            roll: 1.0,
+            yaw: 5.0,
+        };
+        // Nose up: up the screen; to the right: right; a full stick at most.
+        let (at, bank) = settle(Some(c), true);
+        let full = 200.0 * STICK_TRAVEL;
+        assert!((at - vec2(full, -full)).length() < 0.5, "{at:?}");
+        assert!((bank - STICK_BANK).abs() < 0.5, "{bank}");
+        // Engines off, or no stick at all: back in the middle, level.
+        for (c, live) in [(Some(c), false), (None, true)] {
+            settle(Some(Controls::default()), true);
+            let (at, bank) = settle(c, live);
+            assert!(at.length() < 0.5 && bank.abs() < 0.5, "{at:?} {bank}");
+        }
     }
 
     #[test]
