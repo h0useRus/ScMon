@@ -72,7 +72,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   the telemetry; in space the ball turns by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game] joystick`,
   Windows) and sends only where the game has no rotation; ground vehicles get a drive display); only that page has the operator mode and the warnings.
   messages.rs every message of the flight display (`Message`, order = urgency) and the thread that finds them: gpws.rs
-  terrain, level.rs hull and shields (under 30 % and 15 %), the missile and proximity lamps; each with its show and voice
+  terrain, level.rs hull and shields (under 30 % and 15 %, the user's `Switches::threshold`), the missile and proximity lamps; each with its show and voice
   switch (`Settings::messages`, the Messages tab with a Test button). voice.rs says them: clips in
   assets/voice/{female,male}/{human,alien} (alien by the maker, `skin::alien`) made by tools/voice/make.py (Kokoro TTS plus our
   treatment; a new message = `LINES` there, `Message`, `msg-*` in lang), own ones from a `sounds` folder; Windows and

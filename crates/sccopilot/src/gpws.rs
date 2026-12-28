@@ -24,12 +24,12 @@ pub enum Callout {
 pub const TERRAIN_S: f32 = 30.0;
 pub const PULL_UP_S: f32 = 10.0;
 /// Nothing above this radar altitude (descents from orbit) or below this one (touching down).
-const CEILING_M: f32 = 3000.0;
+pub const CEILING_M: f32 = 3000.0;
 const FLOOR_M: f32 = 8.0;
 /// Closing slower than this never warns.
 const MIN_CLOSURE_MPS: f32 = 2.0;
 /// TOO LOW TERRAIN: below this radar altitude, faster than this.
-const TOO_LOW_M: f32 = 25.0;
+pub const TOO_LOW_M: f32 = 25.0;
 const TOO_LOW_SPEED_MPS: f32 = 50.0;
 const RAISE_S: f64 = 0.4;
 const LOWER_S: f64 = 1.5;
@@ -46,6 +46,10 @@ pub struct Sample {
     pub landed: bool,
     /// A spaceship with fresh flight data.
     pub flying: bool,
+    /// TERRAIN only at this radar altitude or lower.
+    pub terrain_m: f32,
+    /// TOO LOW TERRAIN under this one.
+    pub too_low_m: f32,
 }
 
 /// Seconds to impact at `closure` m/s from `radar` m; `None` when not closing.
@@ -120,11 +124,11 @@ impl Monitor {
             if tti < PULL_UP_S {
                 return Some(Callout::PullUp);
             }
-            if tti < TERRAIN_S {
+            if tti < TERRAIN_S && radar <= s.terrain_m {
                 return Some(Callout::Terrain);
             }
         }
-        (radar < TOO_LOW_M && s.speed_mps > TOO_LOW_SPEED_MPS && s.vertical_mps <= 0.5)
+        (radar < s.too_low_m && s.speed_mps > TOO_LOW_SPEED_MPS && s.vertical_mps <= 0.5)
             .then_some(Callout::TooLowTerrain)
     }
 }
@@ -151,6 +155,8 @@ mod tests {
             vertical_mps: vs,
             speed_mps: speed,
             flying: true,
+            terrain_m: CEILING_M,
+            too_low_m: TOO_LOW_M,
             ..Default::default()
         }
     }
@@ -184,6 +190,25 @@ mod tests {
             flying(300.0 - 40.0 * t as f32, 0.0, 200.0)
         });
         assert_eq!(r, Some(Callout::PullUp));
+    }
+
+    #[test]
+    fn altitudes_are_the_users() {
+        // 24 s from the ground, but above the altitude set for TERRAIN.
+        let mut m = Monitor::default();
+        let high = |t: f64| Sample {
+            terrain_m: 1000.0,
+            too_low_m: 100.0,
+            ..flying(1200.0 - 50.0 * t as f32, -50.0, 150.0)
+        };
+        assert_eq!(run(&mut m, 0.0, 1.0, high), None);
+        assert_eq!(run(&mut m, 5.0, 1.0, high), Some(Callout::Terrain));
+        let mut m = Monitor::default();
+        let low = |_| Sample {
+            too_low_m: 100.0,
+            ..flying(80.0, 0.0, 120.0)
+        };
+        assert_eq!(run(&mut m, 0.0, 1.0, low), Some(Callout::TooLowTerrain));
     }
 
     #[test]

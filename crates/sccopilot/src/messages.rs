@@ -48,6 +48,19 @@ impl Message {
         Message::Proximity,
     ];
 
+    /// The same, as the settings list them: what belongs together one under another.
+    pub const LISTED: [Message; 9] = [
+        Message::PullUp,
+        Message::Terrain,
+        Message::TooLowTerrain,
+        Message::HullLow,
+        Message::HullCritical,
+        Message::ShieldsLow,
+        Message::ShieldsCritical,
+        Message::Missile,
+        Message::Proximity,
+    ];
+
     /// Its name in the settings, of its clips and (with `msg-`) of its description.
     pub fn id(self) -> &'static str {
         match self {
@@ -94,6 +107,36 @@ impl Message {
         )
     }
 
+    /// The value it begins at, if the user can set one.
+    pub fn threshold(self) -> Option<Threshold> {
+        let percent = |default| Threshold {
+            default,
+            min: 1.0,
+            max: 95.0,
+            step: 1.0,
+            unit: " %",
+        };
+        Some(match self {
+            Message::HullLow | Message::ShieldsLow => percent(30.0),
+            Message::HullCritical | Message::ShieldsCritical => percent(15.0),
+            Message::Terrain => Threshold {
+                default: gpws::CEILING_M,
+                min: 100.0,
+                max: gpws::CEILING_M,
+                step: 100.0,
+                unit: " m",
+            },
+            Message::TooLowTerrain => Threshold {
+                default: gpws::TOO_LOW_M,
+                min: 10.0,
+                max: 500.0,
+                step: 5.0,
+                unit: " m",
+            },
+            Message::PullUp | Message::Missile | Message::Proximity => return None,
+        })
+    }
+
     pub fn more_urgent(self, than: Message) -> bool {
         let rank = |m| Self::ALL.iter().position(|a| *a == m);
         rank(self) < rank(than)
@@ -109,13 +152,26 @@ impl Message {
     }
 }
 
+/// What the user can set for a message to begin at, in `unit`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Threshold {
+    pub default: f32,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+    pub unit: &'static str,
+}
+
 /// The user's switches of one message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Switches {
     pub show: bool,
     /// Spoken, when shown and the voice is on.
     pub voice: bool,
+    /// Another value than [Message::threshold]'s, in its unit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<f32>,
 }
 
 impl Default for Switches {
@@ -123,6 +179,7 @@ impl Default for Switches {
         Self {
             show: true,
             voice: true,
+            threshold: None,
         }
     }
 }
@@ -132,6 +189,21 @@ pub type Choice = BTreeMap<String, Switches>;
 
 fn switches(choice: &Choice, m: Message) -> Switches {
     choice.get(m.id()).copied().unwrap_or_default()
+}
+
+/// Where a message begins, in the unit of its threshold; 0 when it has none.
+pub fn threshold(choice: &Choice, m: Message) -> f32 {
+    m.threshold().map_or(0.0, |t| {
+        let own = switches(choice, m).threshold.filter(|v| v.is_finite());
+        own.unwrap_or(t.default).clamp(t.min, t.max)
+    })
+}
+
+fn limits(choice: &Choice, critical: Message, low: Message) -> level::Limits {
+    level::Limits {
+        low: threshold(choice, low) / 100.0,
+        critical: threshold(choice, critical) / 100.0,
+    }
 }
 
 /// A message in force.
@@ -270,7 +342,7 @@ struct Finder {
 }
 
 impl Finder {
-    fn find(&mut self, live: &Live, t: f64) -> Vec<Shown> {
+    fn find(&mut self, live: &Live, t: f64, choice: &Choice) -> Vec<Shown> {
         let flight = fresh::<Flight>(live, "vehicle/flight");
         let gear = live.data::<LandingGear>("vehicle/landing-gear");
         let last = live.data::<Vehicle>("vehicle");
@@ -288,9 +360,12 @@ impl Finder {
             }),
             landed: last.as_ref().and_then(|v| v.is_landed).unwrap_or(false),
             flying: f.is_some() && last.as_ref().map(|v| v.kind) == Some(VehicleKind::Spaceship),
+            terrain_m: threshold(choice, Message::Terrain),
+            too_low_m: threshold(choice, Message::TooLowTerrain),
         });
         let hull = fresh::<Vehicle>(live, "vehicle").and_then(|v| v.health_ratio);
-        let hull = self.hull.update(t, ship, hull);
+        let hull_limits = limits(choice, Message::HullCritical, Message::HullLow);
+        let hull = self.hull.update(t, ship, hull, hull_limits);
         // Off by the pilot, or down for the quantum drive: that is no damage.
         let on = live
             .data::<Power>("vehicle/power")
@@ -299,8 +374,9 @@ impl Finder {
                 .data::<MasterMode>("vehicle/master-mode")
                 .is_none_or(|m| m.mode != MasterModeKind::Nav);
         let shields = fresh::<Shields>(live, "vehicle/shields").map(|s| s.level_ratio);
-        let shields = self.guard.level(ship, shields, on);
-        let shields = self.shields.update(t, ship, shields);
+        let shield_limits = limits(choice, Message::ShieldsCritical, Message::ShieldsLow);
+        let shields = self.guard.level(ship, shields, on, shield_limits.low);
+        let shields = self.shields.update(t, ship, shields, shield_limits);
 
         let mut found = Vec::new();
         let mut add = |message, flashing| found.push(Shown { message, flashing });
@@ -347,7 +423,8 @@ fn watch(
         std::thread::sleep(Duration::from_millis(100));
         live.drain();
         let t = start.elapsed().as_secs_f64();
-        let found = finder.find(&live, t);
+        let choice = lock(state).choice.clone();
+        let found = finder.find(&live, t, &choice);
         let (spoken, male, changed) = {
             let mut s = lock(state);
             if s.stop {
@@ -397,7 +474,7 @@ mod tests {
     fn off(ids: &[&str]) -> Choice {
         let switches = Switches {
             show: false,
-            voice: true,
+            ..Switches::default()
         };
         ids.iter().map(|id| (id.to_string(), switches)).collect()
     }
@@ -408,6 +485,32 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), Message::ALL.len());
+    }
+
+    #[test]
+    fn thresholds() {
+        let mut choice = Choice::default();
+        assert_eq!(threshold(&choice, Message::HullLow), 30.0);
+        assert_eq!(threshold(&choice, Message::Missile), 0.0);
+        let mut set = |m: Message, v| {
+            let own = Switches {
+                threshold: Some(v),
+                ..Default::default()
+            };
+            choice.insert(m.id().into(), own);
+        };
+        set(Message::HullLow, 40.0);
+        // Typed into the file by hand.
+        set(Message::TooLowTerrain, -5.0);
+        set(Message::Terrain, f32::NAN);
+        assert_eq!(threshold(&choice, Message::HullLow), 40.0);
+        assert_eq!(threshold(&choice, Message::TooLowTerrain), 10.0);
+        assert_eq!(threshold(&choice, Message::Terrain), gpws::CEILING_M);
+        let mut listed = Message::LISTED.map(Message::id);
+        let mut all = Message::ALL.map(Message::id);
+        listed.sort_unstable();
+        all.sort_unstable();
+        assert_eq!(listed, all);
     }
 
     #[test]
