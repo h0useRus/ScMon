@@ -1,0 +1,173 @@
+"""Makes ScCoPilot's voice lines (crates/sccopilot/assets/voice/<voice>/<human|alien>/<line>.wav).
+
+Speech: Kokoro-82M (Apache 2.0, https://huggingface.co/hexgrad/Kokoro-82M) through kokoro-onnx, all on
+this computer; then our own treatment. See README.md here.
+
+    python make.py --model kokoro-v1.0.onnx --voices voices-v1.0.bin --out ../../crates/sccopilot/assets/voice
+"""
+
+import argparse
+import pathlib
+import wave
+
+import numpy as np
+from scipy import signal
+
+RATE = 24000
+
+# line id -> (text, speed, tones before it). The ids are the files' names (messages.rs `id`).
+LINES = {
+    "too_low_terrain": ("Too low. Terrain.", 1.0, None),
+    "terrain": ("Terrain. Terrain.", 1.0, None),
+    "pull_up": ("Pull up! Pull up!", 1.1, None),
+    "hull_low": ("Caution. Hull integrity low.", 1.0, "caution"),
+    "hull_critical": ("Warning. Hull integrity critical.", 1.05, "warning"),
+    "shields_low": ("Caution. Shields low.", 1.0, "caution"),
+    "shields_critical": ("Warning. Shields critical.", 1.05, "warning"),
+    "missile": ("Warning. Missile alert.", 1.1, "warning"),
+    "proximity": ("Warning. Proximity alert.", 1.05, "warning"),
+}
+
+# The app's voices: Kokoro voice, pitch of the synthetic tone in Hz.
+VOICES = {"female": ("af_bella", 196.0), "male": ("am_michael", 98.0)}
+# The treatment by whose ship it is (voice.rs `alien`): a ship's computer, or half synthetic.
+STYLES = ("human", "alien")
+
+
+def band(x, lo, hi, order=2):
+    return signal.sosfilt(signal.butter(order, [lo, hi], "bandpass", fs=RATE, output="sos"), x)
+
+
+def rms(x):
+    return float(np.sqrt(np.mean(x**2)) + 1e-9)
+
+
+def trim(x):
+    loud = np.flatnonzero(np.abs(x) > 0.012 * np.abs(x).max())
+    a, b = max(loud[0] - 240, 0), min(loud[-1] + 1200, len(x))
+    x = x[a:b].copy()
+    n = 240
+    x[:n] *= np.linspace(0, 1, n)
+    x[-n:] *= np.linspace(1, 0, n)
+    return x
+
+
+def compress(x, ratio=3.0, threshold=0.12):
+    """Even loudness: a machine does not trail off."""
+    sos = signal.butter(1, 18, fs=RATE, output="sos")
+    env = np.sqrt(np.maximum(signal.sosfiltfilt(sos, x**2), 1e-8))
+    gain = np.where(env > threshold, (threshold / env) ** (1 - 1 / ratio), 1.0)
+    return x * gain
+
+
+def chorus(x, ms, depth_ms, hz, phase):
+    """A copy with a slowly moving delay: the second, slightly detuned voice."""
+    t = np.arange(len(x))
+    delay = (ms + depth_ms * np.sin(2 * np.pi * hz * t / RATE + phase)) * RATE / 1000
+    return np.interp(t - delay, t, x, left=0.0)
+
+
+def vocoder(x, pitch):
+    """The words on a steady synthetic tone."""
+    t = np.arange(len(x)) / RATE
+    tone = sum(signal.sawtooth(2 * np.pi * pitch * k * t) for k in (1.0, 1.004, 1.5))
+    noise = np.random.default_rng(7).normal(size=len(x))
+    edges = np.geomspace(120, 9000, 25)
+    smooth = signal.butter(2, 35, fs=RATE, output="sos")
+    out = np.zeros(len(x))
+    for lo, hi in zip(edges[:-1], edges[1:]):
+        env = np.maximum(signal.sosfiltfilt(smooth, np.abs(band(x, lo, hi))), 0)
+        carrier = band(tone if hi < 4000 else noise, lo, hi)
+        out += env * carrier / rms(carrier)
+    return out * rms(x) / rms(out)
+
+
+def room(x, wet, tail_s=0.32):
+    """A small metal room: dense short reflections."""
+    n = int(tail_s * RATE)
+    rng = np.random.default_rng(3)
+    ir = rng.normal(size=n) * np.exp(-6.9 * np.arange(n) / n)
+    ir = band(ir, 500, 6500)
+    ir = np.concatenate([np.zeros(int(0.012 * RATE)), ir / np.sqrt(np.sum(ir**2))])
+    dry = np.concatenate([x, np.zeros(len(ir) - 1)])
+    return dry + wet * signal.fftconvolve(x, ir)
+
+
+def treat(x, style, pitch):
+    x = compress(trim(x))
+    if style == "alien":
+        # The consonants stay the speaker's own, or the words get lost.
+        air = signal.sosfilt(signal.butter(2, 2500, "highpass", fs=RATE, output="sos"), x)
+        x = 0.6 * x + 0.65 * vocoder(x, pitch) + 0.5 * air
+        x += 0.2 * x * np.sin(2 * np.pi * 55 * np.arange(len(x)) / RATE)
+    double = chorus(x, 11, 0.8, 0.7, 0.0) + chorus(x, 17, 1.0, 0.5, 2.0)
+    x = x + 0.32 * double
+    # A faint metallic ring (a 6 ms comb).
+    d = int(0.006 * RATE)
+    a = np.zeros(d + 1)
+    a[0], a[d] = 1.0, -0.28
+    x = signal.lfilter([1.0], a, x)
+    # The speaker: no rumble, clear consonants.
+    x = signal.sosfilt(signal.butter(2, 170, "highpass", fs=RATE, output="sos"), x)
+    x = x + 0.5 * band(x, 2200, 5200, 1)
+    return room(x, 0.2)
+
+
+def tones(kind):
+    """Two soft tones for a caution, three quick ones for a warning."""
+    notes = {"caution": [(740, 0.11), (988, 0.17)], "warning": [(1175, 0.075)] * 3}[kind]
+    out = []
+    for hz, secs in notes:
+        t = np.arange(int(secs * RATE)) / RATE
+        y = np.sin(2 * np.pi * hz * t) + 0.3 * np.sin(4 * np.pi * hz * t)
+        y *= np.minimum(1, np.minimum(t / 0.006, (secs - t) / 0.03))
+        out += [y, np.zeros(int(0.035 * RATE))]
+    return room(np.concatenate(out), 0.25, 0.2)
+
+
+def finish(x, kind):
+    x = x / rms(x) * 0.16
+    if kind:
+        y = tones(kind)
+        y = y / rms(y) * 0.09
+        # The words start in the tail of the tones.
+        at = len(y) - int(0.12 * RATE)
+        out = np.zeros(at + len(x))
+        out[: len(y)] += y
+        out[at:] += x
+        x = out
+    x = np.tanh(x * 1.25)
+    x = x / np.abs(x).max() * 0.89
+    loud = np.flatnonzero(np.abs(x) > 0.002)
+    x = x[: loud[-1] + 1].copy()
+    x[-480:] *= np.linspace(1, 0, 480)
+    return (x * 32767).astype("<i2")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--voices", required=True)
+    ap.add_argument("--out", required=True, type=pathlib.Path)
+    o = ap.parse_args()
+    from kokoro_onnx import Kokoro
+
+    tts = Kokoro(o.model, o.voices)
+    for name, (voice, pitch) in VOICES.items():
+        for line, (text, speed, kind) in LINES.items():
+            raw, rate = tts.create(text, voice=voice, speed=speed, lang="en-us")
+            assert rate == RATE
+            for style in STYLES:
+                to = o.out / name / style
+                to.mkdir(parents=True, exist_ok=True)
+                pcm = finish(treat(np.asarray(raw, float), style, pitch), kind)
+                with wave.open(str(to / f"{line}.wav"), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(RATE)
+                    w.writeframes(pcm.tobytes())
+                print(f"{name}/{style}/{line}: {len(pcm) / RATE:.2f} s")
+
+
+if __name__ == "__main__":
+    main()

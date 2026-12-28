@@ -23,6 +23,8 @@ use scmon_model::{
     VehicleKind,
 };
 
+use crate::messages::{Message, Shown};
+
 use crate::flight::fmt_dist;
 
 /// What the display shows; every part copes with missing data.
@@ -40,8 +42,8 @@ pub struct PfdData<'a> {
     pub qt_mode: bool,
     /// The heading marker set through ScMon's API (purple diamond on the heading tape).
     pub marker: Option<&'a HeadingMarker>,
-    /// Ground proximity warning in force (crate::gpws).
-    pub gpws: Option<crate::gpws::Callout>,
+    /// The terrain message in force.
+    pub terrain: Option<Message>,
     /// The operator mode's short name (QT, FLT, GUN...), the first cell of the mode row.
     pub op_mode: Option<&'static str>,
     /// In space: boost reserve and shields.
@@ -428,8 +430,8 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     {
         crate::qtd::spool_rings(&p, mid, centre, q, d.landed == Some(true), false, fs, t);
     }
-    if let Some(c) = d.gpws {
-        gpws_box(&p, centre, c, fs);
+    if let Some(c) = d.terrain {
+        terrain_box(&p, centre, c, fs);
     }
     heading(&p, hdg, heading_deg, d.marker, fs);
     fuel_readout(&p, fuel_r, d, fs);
@@ -464,14 +466,10 @@ fn smooth(ctx: &egui::Context, key: &str, target: f32, wrap: bool) -> f32 {
 }
 
 /// The ground proximity warning in the lower half of the attitude: red PULL UP, amber caution.
-fn gpws_box(p: &Painter, r: Rect, c: crate::gpws::Callout, fs: f32) {
-    let color = if c.is_warning() {
-        col::bad()
-    } else {
-        col::warn()
-    };
+fn terrain_box(p: &Painter, r: Rect, m: Message, fs: f32) {
+    let color = message_color(m);
     let size = fs * 1.6;
-    let galley = p.layout_no_wrap(c.label().to_string(), font(size), color);
+    let galley = p.layout_no_wrap(m.label().to_string(), font(size), color);
     let at = pos2(r.center().x, r.top() + r.height() * 0.72);
     let b = Rect::from_center_size(at, galley.size() + vec2(size * 0.9, size * 0.45));
     p.skin_fill(b, 3.0, col::deep());
@@ -570,35 +568,39 @@ fn fuel_readout(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
     }
 }
 
-/// The warning area of a display: a bold red border around `display` and the warnings in red
-/// boxes in the top half of `area` (one under another; flashing ones blink). Empty: nothing.
-pub fn warning_area(
-    p: &Painter,
-    display: Rect,
-    area: Rect,
-    warnings: &[(&str, bool)],
-    fs: f32,
-    t: f64,
-) {
+/// Amber for a caution, red for a warning.
+pub fn message_color(m: Message) -> Color32 {
+    if m.is_caution() {
+        col::warn()
+    } else {
+        col::bad()
+    }
+}
+
+/// The warning area of a display: a bold border around `display` (red, or amber when there are
+/// only cautions) and the warnings in boxes in the top half of `area` (one under another; flashing ones blink). Empty: nothing.
+pub fn warning_area(p: &Painter, display: Rect, area: Rect, warnings: &[Shown], fs: f32, t: f64) {
     if warnings.is_empty() {
         return;
     }
+    let worst = warnings.iter().find(|w| !w.message.is_caution());
     p.skin_frame(
         display,
         4.0,
-        Stroke::new(3.0, col::bad()),
+        Stroke::new(3.0, message_color(worst.unwrap_or(&warnings[0]).message)),
         StrokeKind::Outside,
     );
     let blink_off = (t * 2.5).fract() > 0.6;
     let size = fs * 1.4;
     let mut y = area.top() + area.height() * 0.22;
-    for (text, flashing) in warnings {
-        let g = p.layout_no_wrap(text.to_string(), font(size), col::bad());
+    for w in warnings {
+        let c = message_color(w.message);
+        let g = p.layout_no_wrap(w.message.label().to_string(), font(size), c);
         let b = Rect::from_center_size(pos2(area.center().x, y), g.size() + vec2(size, size * 0.5));
-        if !(*flashing && blink_off) {
+        if !(w.flashing && blink_off) {
             p.skin_fill(b, 3.0, Color32::from_black_alpha(200));
-            p.skin_frame(b, 3.0, Stroke::new(2.0, col::bad()), StrokeKind::Inside);
-            p.galley(b.center() - g.size() / 2.0, g, col::bad());
+            p.skin_frame(b, 3.0, Stroke::new(2.0, c), StrokeKind::Inside);
+            p.galley(b.center() - g.size() / 2.0, g, c);
         }
         y += b.height() + size * 0.4;
     }

@@ -3,7 +3,7 @@
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
-//!            [--from SECONDS] [--loading SECONDS] [--space]
+//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -17,6 +17,8 @@
 //! display. `--loading N` is the loading screen for the first N seconds: no player yet, no vehicle.
 //! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
 //! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
+//! `--hull 0.2` is a damaged ship; `--hull cycle` loses its hull in 60 s and is whole again, in a loop;
+//! `--shields` the same.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -97,6 +99,29 @@ const QT_ALIGN_END: f32 = 7.0;
 const QT_TRAVEL_END: f32 = 27.0;
 const QT_COOLDOWN_END: f32 = 32.0;
 
+#[derive(Clone, Copy)]
+enum Level {
+    Fixed(f32),
+    Cycle,
+}
+
+impl Level {
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "cycle" => Some(Self::Cycle),
+            n => n.parse().ok().map(Self::Fixed),
+        }
+    }
+
+    /// The level `t` seconds in.
+    fn at(level: Option<Self>, t: f32) -> Option<f32> {
+        level.map(|l| match l {
+            Self::Fixed(r) => r,
+            Self::Cycle => 1.0 - (t / 60.0).fract(),
+        })
+    }
+}
+
 struct Mock {
     rate: f32,
     walk: Option<u64>,
@@ -108,6 +133,10 @@ struct Mock {
     from: f32,
     /// `--space`: open space, where the game sends no rotation.
     space: bool,
+    /// `--hull`: the hull instead of a nearly whole one.
+    hull: Option<Level>,
+    /// `--shields`, likewise.
+    shields: Option<Level>,
     /// `--loading`: seconds of the loading screen at the start.
     loading: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
@@ -670,7 +699,11 @@ impl Mock {
                         shield_emitters: s.power && s.shields,
                     }),
                     shields: Some(pb::VehicleShields {
-                        level: if s.shields { wave(30.0, 0.7, 1.0) } else { 0.0 },
+                        level: if s.shields {
+                            Level::at(self.shields, t).unwrap_or_else(|| wave(30.0, 0.7, 1.0))
+                        } else {
+                            0.0
+                        },
                         faces: vec![
                             shield_face(11.0),
                             shield_face(13.0),
@@ -678,7 +711,7 @@ impl Mock {
                             shield_face(19.0),
                         ],
                     }),
-                    health: Some(wave(400.0, 0.8, 1.0)),
+                    health: Some(Level::at(self.hull, t).unwrap_or_else(|| wave(400.0, 0.8, 1.0))),
                     master_mode: Some(pb::VehicleMasterModeState {
                         mode: if s.nav {
                             pb::VehicleMasterMode::Navigation
@@ -1468,6 +1501,8 @@ async fn main() {
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),
         space: args.iter().any(|a| a == "--space"),
+        hull: arg(&args, "--hull").and_then(|v| Level::parse(&v)),
+        shields: arg(&args, "--shields").and_then(|v| Level::parse(&v)),
         loading: arg(&args, "--loading")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),

@@ -70,6 +70,12 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
   the telemetry; in space the ball turns by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game] joystick`,
   Windows) and sends only where the game has no rotation; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  messages.rs every message of the flight display (`Message`, order = urgency) and the thread that finds them: gpws.rs
+  terrain, level.rs hull and shields (under 30 % and 15 %), the missile and proximity lamps; each with its show and voice
+  switch (`Settings::messages`, the Messages tab with a Test button). voice.rs says them: clips in
+  assets/voice/{female,male}/{human,alien} (alien by the maker, `skin::alien`) made by tools/voice/make.py (Kokoro TTS plus our
+  treatment; a new message = `LINES` there, `Message`, `msg-*` in lang), own ones from a `sounds` folder; Windows and
+  Android, no sound on Linux yet.
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
   playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,

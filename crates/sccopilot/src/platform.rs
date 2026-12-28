@@ -166,63 +166,65 @@ pub fn borderless(_title: &str, _on: bool) -> bool {
     true
 }
 
+/// Plays the spoken warnings: at once, over the one before, without waiting for the end.
 #[cfg(windows)]
-pub fn play_wav(path: &std::path::Path) -> bool {
-    use windows::Win32::Media::Audio::{PlaySoundW, SND_FILENAME, SND_NODEFAULT, SND_SYNC};
-    use windows::core::HSTRING;
-    let p = HSTRING::from(path.as_os_str());
-    // SAFETY: the path string lives through the (synchronous) call.
-    unsafe { PlaySoundW(&p, None, SND_FILENAME | SND_NODEFAULT | SND_SYNC).as_bool() }
-}
-
-#[cfg(not(windows))]
-pub fn play_wav(_path: &std::path::Path) -> bool {
-    false
-}
-
-/// A Windows text-to-speech voice, made and used on one thread.
-#[cfg(windows)]
-pub struct Voice(windows::Win32::Media::Speech::ISpVoice);
+pub struct Player;
 
 #[cfg(windows)]
-impl Voice {
-    /// The user's default voice; `None` without speech support.
-    pub fn new() -> Option<Self> {
-        use windows::Win32::Media::Speech::SpVoice;
-        use windows::Win32::System::Com::{
-            CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-        };
-        // SAFETY: COM set up on this thread before the voice is made; the voice stays on it.
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            CoCreateInstance(&SpVoice, None, CLSCTX_ALL).ok().map(Self)
-        }
+impl Player {
+    pub fn new() -> Self {
+        Self
     }
 
-    /// Says `text` and returns when done.
-    pub fn say(&self, text: &str) {
-        use windows::Win32::Media::Speech::SPF_DEFAULT;
+    /// A wav file; `false` when it cannot be played.
+    pub fn file(&mut self, path: &std::path::Path) -> bool {
+        use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
         use windows::core::HSTRING;
-        let t = HSTRING::from(text);
-        // SAFETY: synchronous call on the thread that made the voice.
+        let p = HSTRING::from(path.as_os_str());
+        // SAFETY: a null-terminated path that lives through the call, which loads the file.
+        unsafe { PlaySoundW(&p, None, SND_FILENAME | SND_NODEFAULT | SND_ASYNC).as_bool() }
+    }
+
+    /// One of the built-in clips.
+    pub fn clip(&mut self, wav: &'static [u8]) -> bool {
+        use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+        use windows::core::PCWSTR;
+        // SAFETY: a whole wav file (tested) that lives as long as the program, as SND_ASYNC needs.
         unsafe {
-            let _ = self.0.SetRate(2);
-            let _ = self.0.Speak(&t, SPF_DEFAULT.0 as u32, None);
+            PlaySoundW(
+                PCWSTR(wav.as_ptr().cast()),
+                None,
+                SND_MEMORY | SND_NODEFAULT | SND_ASYNC,
+            )
+            .as_bool()
         }
     }
 }
 
-#[cfg(not(windows))]
-pub struct Voice;
+#[cfg(target_os = "android")]
+pub use crate::android::Player;
 
-#[cfg(not(windows))]
-impl Voice {
-    pub fn new() -> Option<Self> {
-        None
+/// Linux: no sound yet.
+#[cfg(not(any(windows, target_os = "android")))]
+pub struct Player;
+
+#[cfg(not(any(windows, target_os = "android")))]
+impl Player {
+    pub fn new() -> Self {
+        Self
     }
 
-    pub fn say(&self, _text: &str) {}
+    pub fn file(&mut self, _path: &std::path::Path) -> bool {
+        false
+    }
+
+    pub fn clip(&mut self, _wav: &'static [u8]) -> bool {
+        false
+    }
 }
+
+/// Whether [Player] makes sound here.
+pub const SOUND: bool = cfg!(any(windows, target_os = "android"));
 
 /// ScMon next to ScCoPilot, if installed.
 pub fn scmon_exe() -> Option<std::path::PathBuf> {

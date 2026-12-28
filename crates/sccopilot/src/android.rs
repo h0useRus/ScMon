@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use jni::objects::{JObject, JString};
+use jni::refs::Global;
 use jni::{jni_sig, jni_str};
 use winit::platform::android::activity::{AndroidApp, WindowManagerFlags, ndk_sys};
 
@@ -149,4 +150,60 @@ pub fn device() -> Option<String> {
         let model = env.cast_local::<JString>(model)?;
         model.try_to_string(env)
     })
+}
+
+/// The spoken warnings through an `AudioTrack` that holds the whole clip.
+pub struct Player(Option<Global<JObject<'static>>>);
+
+impl Player {
+    pub fn new() -> Self {
+        Self(None)
+    }
+
+    /// The player's own clips are a desktop thing.
+    pub fn file(&mut self, _path: &std::path::Path) -> bool {
+        false
+    }
+
+    /// Starts a clip over the one before.
+    pub fn clip(&mut self, wav: &'static [u8]) -> bool {
+        // android.media: STREAM_MUSIC (the volume keys set it), CHANNEL_OUT_MONO,
+        // ENCODING_PCM_16BIT, MODE_STATIC.
+        const MUSIC: i32 = 3;
+        const MONO: i32 = 4;
+        const PCM_16: i32 = 2;
+        const STATIC: i32 = 1;
+        let (Some(app), Some((rate, data))) = (APP.get(), crate::voice::pcm(wav)) else {
+            return false;
+        };
+        let before = self.0.take();
+        self.0 = with_activity(app, |env, _| {
+            if let Some(old) = before {
+                env.call_method(&old, jni_str!("release"), jni_sig!("()V"), &[])?;
+            }
+            let bytes = env.byte_array_from_slice(data)?;
+            let len = data.len() as i32;
+            let track = env.new_object(
+                jni_str!("android/media/AudioTrack"),
+                jni_sig!("(IIIIII)V"),
+                &[
+                    MUSIC.into(),
+                    (rate as i32).into(),
+                    MONO.into(),
+                    PCM_16.into(),
+                    len.into(),
+                    STATIC.into(),
+                ],
+            )?;
+            env.call_method(
+                &track,
+                jni_str!("write"),
+                jni_sig!("([BII)I"),
+                &[(&bytes).into(), 0.into(), len.into()],
+            )?;
+            env.call_method(&track, jni_str!("play"), jni_sig!("()V"), &[])?;
+            env.new_global_ref(&track)
+        });
+        self.0.is_some()
+    }
 }

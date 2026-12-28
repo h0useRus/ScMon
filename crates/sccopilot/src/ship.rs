@@ -11,6 +11,7 @@ use serde_json::json;
 
 use crate::actions::Action;
 use crate::app::{CoPilot, MfdPage, cell_card};
+use crate::messages::Shown;
 use crate::widgets::{self as w, Lamp};
 
 /// What a click asked for, handled after drawing.
@@ -252,18 +253,13 @@ impl CoPilot {
         // of their own.
         let nav = page == MfdPage::Navigation;
         let shields = self.live.data::<Shields>("vehicle/shields");
-        // The display's warning area (red border, messages in its top half): missile lock and proximity.
-        let warnings: Vec<(&str, bool)> = self
-            .live
-            .data::<Warnings>("vehicle/warnings")
-            .map(|w| {
-                [(w.misl, "MISSILE"), (w.prox, "PROXIMITY")]
-                    .into_iter()
-                    .filter(|(l, _)| l.is_major() || l.is_minor())
-                    .map(|(l, text)| (text, l.is_flashing()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // The display's warning area (border, messages in its top half).
+        let mut warnings = self.messages.shown();
+        warnings.retain(|w| !w.message.is_terrain());
+        let test = self.messages.test().map(|message| Shown {
+            message,
+            flashing: false,
+        });
         // Linked: ScMon answers, it has the game's telemetry, and the frames carry the player
         // with a name (in the menus and while the game loads they come without one).
         let actor = self.live.get::<Player>("player");
@@ -389,7 +385,14 @@ impl CoPilot {
                 MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
                 MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
             }
-            if nav && linked && !connecting {
+            if !linked || connecting {
+                warnings.clear();
+            }
+            // One being tried out shows on any of them.
+            if let Some(test) = test {
+                warnings = vec![test];
+            }
+            if nav {
                 crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
             }
         };
@@ -425,7 +428,12 @@ impl CoPilot {
             hydrogen_fuel: hydrogen(fuel.as_ref(), power.as_ref()),
             qt_mode,
             marker: marker.as_ref(),
-            gpws: self.gpws.active(),
+            terrain: self
+                .messages
+                .shown()
+                .iter()
+                .map(|s| s.message)
+                .find(|m| m.is_terrain()),
             op_mode,
             boost: boost.as_ref(),
             shields: shields.as_ref(),
