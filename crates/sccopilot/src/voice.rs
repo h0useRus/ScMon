@@ -1,6 +1,7 @@
 //! The spoken warnings: ready-made clips in a female and a male voice (assets/voice, made by
 //! tools/voice), clean in a human ship and half synthetic in an alien one, or the user's own from a `sounds` folder. One line at a time, the most urgent.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::messages::Message;
@@ -99,6 +100,32 @@ pub fn pcm(wav: &[u8]) -> Option<(u32, &[u8])> {
     }
 }
 
+/// How long any wav file plays, s.
+fn wav_seconds(wav: &[u8]) -> Option<f64> {
+    let u32_at = |at: usize| Some(u32::from_le_bytes(wav.get(at..at + 4)?.try_into().ok()?));
+    let mut at = 12;
+    let mut bytes_per_s = None;
+    loop {
+        let len = u32_at(at + 4)? as usize;
+        match wav.get(at..at + 4)? {
+            b"fmt " => bytes_per_s = u32_at(at + 16).filter(|b| *b > 0),
+            b"data" => {
+                // Some writers leave the length open.
+                let len = len.min(wav.len() - at - 8);
+                return Some(len as f64 / f64::from(bytes_per_s?));
+            }
+            _ => {}
+        }
+        at = at.checked_add(8 + len + (len & 1))?;
+    }
+}
+
+/// The user's own clip of a message, if there is one.
+fn own_clip(dirs: &[PathBuf], m: Message) -> Option<PathBuf> {
+    let name = format!("{}.wav", m.id());
+    dirs.iter().map(|d| d.join(&name)).find(|p| p.is_file())
+}
+
 /// Decides what is said when.
 #[derive(Debug, Default)]
 pub struct Script {
@@ -107,11 +134,21 @@ pub struct Script {
     times: Vec<(Message, f64)>,
     /// What is being said, and until when.
     now: Option<(Message, f64)>,
+    /// Where the user's own clips may be.
+    dirs: Vec<PathBuf>,
 }
 
 impl Script {
+    pub fn new() -> Self {
+        Self {
+            dirs: crate::settings::sound_dirs(),
+            ..Self::default()
+        }
+    }
+
     /// The message to say now of those in force (`active`, the most urgent first). One waits for
-    /// the end of another, but PULL UP and MISSILE cut in; during PULL UP nothing milder is said.
+    /// the end of another, but PULL UP and MISSILE cut into milder ones; during PULL UP nothing
+    /// else is said.
     pub fn next(&mut self, t: f64, active: &[Message], who: Speaker) -> Option<Message> {
         // The milder message counts as said while the worse one lasts: getting better is no news.
         self.said
@@ -120,7 +157,7 @@ impl Script {
         let next = active
             .iter()
             .copied()
-            .filter(|m| cuts_in(*m) || !active.contains(&Message::PullUp))
+            .filter(|m| *m == Message::PullUp || !active.contains(&Message::PullUp))
             .find(|m| self.due(t, *m, current))?;
         self.times.retain(|(m, _)| *m != next);
         self.times.push((next, t));
@@ -129,7 +166,9 @@ impl Script {
                 self.said.push(m);
             }
         }
-        self.now = Some((next, t + next.seconds(who)));
+        let own = own_clip(&self.dirs, next).and_then(|p| std::fs::read(p).ok());
+        let seconds = own.and_then(|wav| wav_seconds(&wav));
+        self.now = Some((next, t + seconds.unwrap_or_else(|| next.seconds(who))));
         Some(next)
     }
 
@@ -146,7 +185,7 @@ impl Script {
             // Not said itself: the worse one was.
             repeat_s(m).is_some_and(|r| since.is_none_or(|s| s >= r))
         };
-        due && current.is_none_or(|c| new && cuts_in(m) && !cuts_in(c))
+        due && current.is_none_or(|c| new && cuts_in(m) && m.more_urgent(c))
     }
 }
 
@@ -163,8 +202,7 @@ fn speak(rx: Receiver<(Message, Speaker)>) {
     let dirs = crate::settings::sound_dirs();
     let mut player = crate::platform::Player::new();
     while let Ok((message, who)) = rx.recv() {
-        let own = dirs.iter().map(|d| d.join(format!("{}.wav", message.id())));
-        let own = own.into_iter().find(|p| p.is_file());
+        let own = own_clip(&dirs, message);
         if !own.is_some_and(|p| player.file(&p)) {
             let _ = player.clip(message.built_in(who));
         }
@@ -184,6 +222,7 @@ mod tests {
                 assert_eq!(rate, 24000);
                 assert_eq!(data.len() % 2, 0);
                 let s = l.seconds(who);
+                assert_eq!(wav_seconds(l.built_in(who)), Some(s));
                 assert!((0.8..3.2).contains(&s), "{l:?}: {s} s");
                 if l == Message::PullUp {
                     assert!(Some(s) < repeat_s(l), "{s} s");
@@ -255,6 +294,41 @@ mod tests {
         // The ground is away: the hull again.
         let after = run(&mut s, 20.5, 3.0, &[HullCritical]);
         assert_eq!(after.len(), 1);
+    }
+
+    #[test]
+    fn pull_up_cuts_into_missile_and_not_the_other_way() {
+        use Message::{Missile, PullUp, Terrain};
+        let mut s = Script::default();
+        assert_eq!(s.next(0.0, &[Terrain], WHO), Some(Terrain));
+        assert_eq!(s.next(0.2, &[Missile, Terrain], WHO), Some(Missile));
+        assert_eq!(s.next(0.4, &[PullUp, Missile], WHO), Some(PullUp));
+        let said = run(&mut s, 0.5, 10.0, &[PullUp, Missile]);
+        assert!(said.iter().all(|(_, m)| *m == PullUp));
+        assert_eq!(run(&mut s, 10.5, 2.0, &[Missile]).len(), 1);
+    }
+
+    #[test]
+    fn a_long_clip_of_ones_own_is_heard_to_its_end() {
+        let dir = std::env::temp_dir().join(format!("sccopilot-voice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 3 s of 8-bit mono silence at 8 kHz.
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        for n in [8000u32, 8000] {
+            wav.extend(n.to_le_bytes());
+        }
+        wav.extend(b"\x01\0\x08\0data");
+        wav.extend(24000u32.to_le_bytes());
+        wav.resize(wav.len() + 24000, 128);
+        std::fs::write(dir.join("pull_up.wav"), &wav).unwrap();
+        let mut s = Script {
+            dirs: vec![dir.clone()],
+            ..Script::default()
+        };
+        let said = run(&mut s, 0.0, 7.0, &[Message::PullUp]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(wav_seconds(&wav), Some(3.0));
+        assert_eq!(said.len(), 3, "{said:?}");
     }
 
     #[test]

@@ -94,6 +94,11 @@ impl Message {
         )
     }
 
+    pub fn more_urgent(self, than: Message) -> bool {
+        let rank = |m| Self::ALL.iter().position(|a| *a == m);
+        rank(self) < rank(than)
+    }
+
     /// The milder message of the same thing: out of place while this one is shown.
     pub fn milder(self) -> Option<Message> {
         match self {
@@ -337,7 +342,7 @@ fn watch(
     let mut live = Live::start(&client, RESOURCES, 20.0, || {});
     let start = Instant::now();
     let mut finder = Finder::default();
-    let mut script = Script::default();
+    let mut script = Script::new();
     loop {
         std::thread::sleep(Duration::from_millis(100));
         live.drain();
@@ -363,7 +368,7 @@ fn watch(
             ctx.request_repaint();
         }
         let Some(spoken) = spoken else {
-            script = Script::default();
+            script = Script::new();
             continue;
         };
         let alien = live

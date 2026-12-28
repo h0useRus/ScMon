@@ -79,11 +79,12 @@ impl ShieldGuard {
 
     /// The level to watch: a full one while the shields do not count.
     pub fn level(&mut self, ship: &str, level: Option<f32>, on: bool) -> Option<f32> {
+        // First: a dropout has no ship either, and is no other ship.
+        let level = level?;
         if self.ship != ship {
             self.ship = ship.to_string();
             self.up = false;
         }
-        let level = level?;
         self.up = on && (self.up || level >= Self::UP);
         Some(if self.up { level } else { 1.0 })
     }
@@ -152,7 +153,7 @@ mod tests {
         assert_eq!(g.level("a", Some(0.6), true), Some(0.6));
         // Hit.
         assert_eq!(g.level("a", Some(0.1), true), Some(0.1));
-        assert_eq!(g.level("a", None, true), None);
+        assert_eq!(g.level("", None, true), None);
         assert_eq!(g.level("a", Some(0.0), true), Some(0.0));
         // Off, on again, another ship.
         assert_eq!(g.level("a", Some(0.0), false), Some(1.0));

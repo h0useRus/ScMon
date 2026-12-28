@@ -2,7 +2,8 @@
 //! has no rotation of the ship, and in space not even a changing heading; dashboards turn their
 //! horizon with this instead (setting `game.joystick`). Joystick Gobloon's output is read the
 //! same way: it is the vJoy device the game is bound to. Only these three axes are read, and only while the player sits in
-//! a vehicle; the bindings come from the game's own `actionmaps.xml`.
+//! a vehicle; the bindings come from the game's own `actionmaps.xml`, which lists
+//! only what the player bound: the game's default bindings are not known here.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};

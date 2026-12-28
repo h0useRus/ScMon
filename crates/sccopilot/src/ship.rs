@@ -388,9 +388,10 @@ impl CoPilot {
             if !linked || connecting {
                 warnings.clear();
             }
-            // One being tried out shows on any of them.
+            // One being tried out shows on any of them, over the real ones.
             if let Some(test) = test {
-                warnings = vec![test];
+                warnings.retain(|w| w.message != test.message);
+                warnings.insert(0, test);
             }
             if nav {
                 crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
