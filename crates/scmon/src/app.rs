@@ -50,7 +50,6 @@ enum Page {
     Access,
     Forwarding,
     Osc,
-    Updates,
     About,
 }
 
@@ -261,7 +260,7 @@ impl ScMonApp {
 
     // ---------------------------------------------------------------- pages
 
-    const PAGES: [(Page, &'static str, &'static str); 9] = [
+    const PAGES: [(Page, &'static str, &'static str); 8] = [
         (Page::Status, icon::PULSE, "nav-status"),
         (Page::General, icon::GEAR_SIX, "nav-general"),
         (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
@@ -269,7 +268,6 @@ impl ScMonApp {
         (Page::Access, icon::SHIELD_CHECK, "nav-access"),
         (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
         (Page::Osc, icon::BROADCAST, "nav-osc"),
-        (Page::Updates, icon::ARROWS_CLOCKWISE, "nav-updates"),
         (Page::About, icon::INFO, "nav-about"),
     ];
 
@@ -366,7 +364,7 @@ impl ScMonApp {
             let link =
                 ui.link(RichText::new(format!("{}  {text}", icon::GIFT)).color(sc_ui::ACCENT));
             if link.clicked() {
-                self.page = Page::Updates;
+                self.page = Page::About;
             }
         }
         self.section(ui, icon::GAME_CONTROLLER, "status-client");
@@ -805,6 +803,8 @@ impl ScMonApp {
         self.section(ui, icon::POWER, "general-startup");
         let label = self.tr("general-autostart");
         ui.add(sc_ui::switch(&mut self.draft.general.autostart, label));
+        let label = self.tr("update-on-start");
+        ui.add(sc_ui::switch(&mut self.draft.general.check_updates, label));
         self.section(ui, icon::TRANSLATE, "general-appearance");
         ui.horizontal(|ui| {
             ui.label(self.tr("general-language"));
@@ -1061,7 +1061,6 @@ impl eframe::App for ScMonApp {
                 Page::Forwarding => self.forwarding_page(ui),
                 Page::Osc => self.osc_page(ui),
                 Page::General => self.general_page(ui),
-                Page::Updates => self.updates_page(ui),
                 Page::About => self.about_page(ui),
             });
         });

@@ -1,4 +1,5 @@
-//! The Updates and About pages, centered as in the other Gobloon apps.
+//! The About page, as in the other Gobloon apps: logo, version, updates with their channel,
+//! support and links.
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 use sc_ui::{ACCENT, MUTED, WARN, icon};
@@ -18,7 +19,7 @@ const EMBLEM: &[u8] = include_bytes!("../../../../assets/icon/emblem.png");
 /// The emblem's side on the page.
 const EMBLEM_SIZE: f32 = 80.0;
 
-/// The pictures of the pages, made when first shown.
+/// The pictures of the page, made when first shown.
 #[derive(Default)]
 pub(super) struct Logos {
     emblem: Option<egui::TextureHandle>,
@@ -75,55 +76,47 @@ impl ScMonApp {
         );
     }
 
-    /// Which builds, where the check stands and its button. Its settings apply at once.
-    pub(super) fn updates_page(&mut self, ui: &mut egui::Ui) {
+    /// Which builds (applies at once), where the check stands and its button.
+    fn updates(&mut self, ui: &mut egui::Ui) {
+        let saved = self.hub.settings().general.update_channel;
+        let choices = [
+            (UpdateChannel::Release, "update-channel-release"),
+            (UpdateChannel::Alpha, "update-channel-alpha"),
+        ];
+        let current = choices
+            .iter()
+            .find(|(c, _)| *c == saved)
+            .map_or(String::new(), |(_, k)| self.tr(k));
+        let mut channel = saved;
+        egui::ComboBox::from_id_salt("update-channel")
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for (c, key) in choices {
+                    ui.selectable_value(&mut channel, c, self.tr(key))
+                        .on_hover_text(self.tr(&format!("{key}-tip")));
+                }
+            })
+            .response
+            .on_hover_text(self.tr("update-channel-tip"));
+        if channel != saved {
+            self.save_now(|s| s.general.update_channel = channel);
+            // What the last check found was for the other channel.
+            self.updater.forget();
+        }
         ui.add_space(sc_ui::SPACE_S);
-        ui.vertical_centered(|ui| {
-            self.title(ui);
-            ui.add_space(sc_ui::SPACE_M);
-            let saved = self.hub.settings().general;
-            let choices = [
-                (UpdateChannel::Release, "update-channel-release"),
-                (UpdateChannel::Alpha, "update-channel-alpha"),
-            ];
-            let current = choices
-                .iter()
-                .find(|(c, _)| *c == saved.update_channel)
-                .map_or(String::new(), |(_, k)| self.tr(k));
-            let mut channel = saved.update_channel;
-            egui::ComboBox::from_id_salt("update-channel")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for (c, key) in choices {
-                        ui.selectable_value(&mut channel, c, self.tr(key))
-                            .on_hover_text(self.tr(&format!("{key}-tip")));
-                    }
-                })
-                .response
-                .on_hover_text(self.tr("update-channel-tip"));
-            if channel != saved.update_channel {
-                self.save_now(|s| s.general.update_channel = channel);
-                // What the last check found was for the other channel.
-                self.updater.forget();
-            }
-            ui.add_space(sc_ui::SPACE_S);
-            self.updater.ui(ui, &self.i18n, channel);
-            if !crate::update::enabled() {
-                ui.label(RichText::new(self.tr("update-debug")).small().color(MUTED));
-            }
-            ui.add_space(sc_ui::SPACE_M);
-            let mut on_start = saved.check_updates;
-            let label = self.tr("update-on-start");
-            if ui.add(sc_ui::switch(&mut on_start, label)).changed() {
-                self.save_now(|s| s.general.check_updates = on_start);
-            }
-        });
+        self.updater.ui(ui, &self.i18n, channel);
+        if !crate::update::enabled() {
+            ui.label(RichText::new(self.tr("update-debug")).small().color(MUTED));
+        }
     }
 
     pub(super) fn about_page(&mut self, ui: &mut egui::Ui) {
         ui.add_space(sc_ui::SPACE_S);
         ui.vertical_centered(|ui| {
             self.title(ui);
+            ui.add_space(sc_ui::SPACE_S);
+            self.updates(ui);
+
             ui.add_space(sc_ui::SPACE_M);
             ui.label(RichText::new(self.tr("about-text")).size(14.0));
             ui.add_space(sc_ui::SPACE_XS);

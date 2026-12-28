@@ -151,7 +151,6 @@ button-save = Сохранить
 button-cancel = Отмена
 
 nav-access = Доступ
-nav-updates = Обновления
 nav-about = О программе
 button-close = Закрыть
 

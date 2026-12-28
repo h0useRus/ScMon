@@ -151,7 +151,6 @@ button-save = Save
 button-cancel = Cancel
 
 nav-access = Access
-nav-updates = Updates
 nav-about = About
 button-close = Close
 
