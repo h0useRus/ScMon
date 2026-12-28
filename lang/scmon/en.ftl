@@ -141,6 +141,7 @@ about-source = Source code
 about-bug = Report a bug
 about-bug-tip = Opens a new issue on GitHub with this version filled in
 about-community-tip = Made by the Star Citizen community: a fan project, not made by Cloud Imperium Games
+about-referral-tip = Opens the Star Citizen site with the author's referral link
 about-alpha = alpha
 about-created = Made by { $name }
 about-website = Website

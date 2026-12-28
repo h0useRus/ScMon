@@ -9,55 +9,49 @@ use super::{DONATE_URL, REPO_URL, ScMonApp, new_issue_url};
 
 const SITE_URL: &str = "https://h0userus.github.io/scmon-site/";
 /// The author's name is not translated.
-const AUTHOR: &str = "h0use";
-/// Where the "Made by the Community" logo leads.
-const RSI_URL: &str = "https://robertsspaceindustries.com";
+const AUTHOR: &str = "Den McConan";
+/// Where the author's name and the "Made by the Community" logo lead: the game's site with the
+/// author's referral code (their tooltips say so).
+const RSI_URL: &str = "https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R";
 /// CIG's "Made by the Community" logo (RSI fan kit, see assets/icon/README.md), made small by
 /// hand from assets/icon/MadeByTheCommunity_Black.png.
 const COMMUNITY_LOGO: &[u8] = include_bytes!("../../assets/made-by-the-community.png");
-const EMBLEM: &[u8] = include_bytes!("../../../../assets/icon/emblem.png");
-/// The emblem's side on the page.
-const EMBLEM_SIZE: f32 = 80.0;
+/// The logo's side on the page.
+const LOGO_SIZE: f32 = 96.0;
 
-/// The pictures of the page, made when first shown.
+/// The logo, made when first shown.
 #[derive(Default)]
-pub(super) struct Logos {
-    emblem: Option<egui::TextureHandle>,
-    community: Option<egui::TextureHandle>,
-}
+pub(super) struct Logo(Option<egui::TextureHandle>);
 
-fn texture<'a>(
-    slot: &'a mut Option<egui::TextureHandle>,
-    ctx: &egui::Context,
-    name: &str,
-    png: &[u8],
-    side: Option<u32>,
-) -> &'a egui::TextureHandle {
-    slot.get_or_insert_with(|| {
-        let mut img = image::load_from_memory(png).expect("embedded logo is a valid PNG");
-        // Made small well: the graphics card alone would skip pixels.
-        if let Some(side) = side {
-            img = img.resize(side, side, image::imageops::FilterType::Lanczos3);
-        }
-        let img = img.to_rgba8();
-        let size = [img.width() as usize, img.height() as usize];
-        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-        ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR)
-    })
+impl Logo {
+    fn texture(&mut self, ctx: &egui::Context) -> &egui::TextureHandle {
+        self.0.get_or_insert_with(|| {
+            let img = image::load_from_memory(COMMUNITY_LOGO)
+                .expect("embedded logo is a valid PNG")
+                .to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+            ctx.load_texture("community-logo", pixels, egui::TextureOptions::LINEAR)
+        })
+    }
 }
 
 impl ScMonApp {
-    /// The emblem, the name and the version; alpha builds (x.y.z-alpha.n) are marked.
+    /// The logo, the name and the version; alpha builds (x.y.z-alpha.n) are marked.
     fn title(&mut self, ui: &mut egui::Ui) {
-        let side = (EMBLEM_SIZE * ui.ctx().pixels_per_point()).round() as u32;
-        let emblem = texture(
-            &mut self.logos.emblem,
-            ui.ctx(),
-            "emblem",
-            EMBLEM,
-            Some(side),
-        );
-        ui.add(egui::Image::new((emblem.id(), Vec2::splat(EMBLEM_SIZE))));
+        let logo = self.logo.texture(ui.ctx()).id();
+        let logo = egui::Image::new((logo, Vec2::splat(LOGO_SIZE))).sense(egui::Sense::click());
+        if ui
+            .add(logo)
+            .on_hover_ui(|ui| {
+                ui.label(self.tr("about-community-tip"));
+                ui.label(self.tr("about-referral-tip"));
+            })
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(RSI_URL));
+        }
         ui.add_space(sc_ui::SPACE_S);
         ui.label(RichText::new("ScMon").size(24.0).strong());
         let (text, color) = if crate::VERSION.contains('-') {
@@ -121,7 +115,8 @@ impl ScMonApp {
             ui.label(RichText::new(self.tr("about-text")).size(14.0));
             ui.add_space(sc_ui::SPACE_XS);
             let by = self.i18n.trf("about-created", &[("name", AUTHOR.into())]);
-            ui.label(RichText::new(by).color(MUTED));
+            ui.hyperlink_to(by, RSI_URL)
+                .on_hover_text(self.tr("about-referral-tip"));
 
             ui.add_space(sc_ui::SPACE_M);
             // Support: the one accented call to action.
@@ -145,23 +140,6 @@ impl ScMonApp {
             self.links(ui);
 
             ui.add_space(sc_ui::SPACE_M);
-            let logo = texture(
-                &mut self.logos.community,
-                ui.ctx(),
-                "community-logo",
-                COMMUNITY_LOGO,
-                None,
-            );
-            let logo = egui::Image::new((logo.id(), Vec2::splat(88.0))).sense(egui::Sense::click());
-            if ui
-                .add(logo)
-                .on_hover_text(self.tr("about-community-tip"))
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(RSI_URL));
-            }
-            ui.add_space(sc_ui::SPACE_S);
             ui.separator();
             ui.add_space(sc_ui::SPACE_XS);
             ui.label(RichText::new(self.tr("about-license")).small().color(MUTED));

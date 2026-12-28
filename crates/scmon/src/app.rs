@@ -88,7 +88,7 @@ pub struct ScMonApp {
     trimmer: crate::usage::Trimmer,
     updater: crate::update::Updater,
     /// The community logo of the About section, loaded on first show.
-    logos: about::Logos,
+    logo: about::Logo,
     /// The new token dialog, while open.
     token_editor: Option<access::ScopeChoice>,
     /// A token just made, shown once.
@@ -169,7 +169,7 @@ impl ScMonApp {
             usage: Default::default(),
             trimmer: Default::default(),
             updater: Default::default(),
-            logos: about::Logos::default(),
+            logo: about::Logo::default(),
             token_editor: None,
             new_token: None,
             consent: None,

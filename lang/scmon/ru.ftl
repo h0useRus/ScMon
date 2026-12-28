@@ -141,6 +141,7 @@ about-source = Исходный код
 about-bug = Сообщить об ошибке
 about-bug-tip = Открывает новую задачу на GitHub с уже указанной версией
 about-community-tip = Сделано сообществом Star Citizen: фанатский проект, не созданный Cloud Imperium Games
+about-referral-tip = Открывает сайт Star Citizen по реферальной ссылке автора
 about-alpha = альфа
 about-created = Автор: { $name }
 about-website = Сайт
