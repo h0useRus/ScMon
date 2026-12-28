@@ -11,10 +11,10 @@ use scmon_model::{
 
 use super::{BAD, MUTED, Page, ScMonApp};
 use crate::hub::Hub;
-use crate::overlay::{Content, Element};
+use crate::overlay::{self, Content, Element};
 use crate::platform::{self, Screen};
 use crate::resources::View;
-use crate::scan::Reading;
+use crate::scan::{Reading, Target};
 
 fn name_key(e: Element) -> &'static str {
     match e {
@@ -170,9 +170,9 @@ impl ScMonApp {
     /// The overlay's windows; every frame, in the tray too. Returns whether it has to look
     /// again soon.
     pub(super) fn overlay_tick(&mut self, ctx: &egui::Context) -> bool {
-        // Another page or the tray: the layout is done.
+        // Another page, the tray or back in the game: the layout is done, and its examples go.
         let in_tray = self.window.is_some_and(platform::in_tray);
-        if self.page != Page::Overlay || in_tray {
+        if self.page != Page::Overlay || in_tray || (self.overlay.editing && self.game_in_front()) {
             self.overlay_key_wait = false;
             if self.overlay.editing {
                 self.edit_overlay(false);
@@ -205,12 +205,15 @@ impl ScMonApp {
         // The screen is read only while there is a place to show what is found.
         let look = &saved.overlay;
         let scanning = !samples && !testing && (look.scan.show || look.panel.show);
-        let picture = place.map(|(_, picture)| picture);
-        self.hub.scan.look_at(picture.filter(|_| scanning));
+        let target = place.map(|(screen, picture)| Target {
+            picture,
+            zone: overlay::scan_zone(&look.scan, screen),
+        });
+        self.hub.scan.look_at(target.filter(|_| scanning));
         let i18n = &self.i18n;
         let content = |e: Element| {
             if samples {
-                return Some(sample(e, |key| i18n.tr(key)));
+                return Some(sample(e, editing, |key| i18n.tr(key)));
             }
             match e {
                 Element::Warnings => warnings(&messages),
@@ -228,6 +231,19 @@ impl ScMonApp {
                 .update(ctx, &mut saved.overlay.clone(), screen, content);
         }
         editing || testing || saved.overlay.enabled
+    }
+
+    fn game_pid(&self) -> Option<u32> {
+        self.hub
+            .client
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .pid
+    }
+
+    fn game_in_front(&self) -> bool {
+        let front = platform::front_window().map(|(pid, ..)| pid);
+        front.is_some() && front == self.game_pid()
     }
 
     /// The skin of the vehicle the player sits in, or the chosen one; while editing the one just
@@ -260,12 +276,7 @@ impl ScMonApp {
         if simulated {
             return here();
         }
-        let pid = self
-            .hub
-            .client
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .pid;
+        let pid = self.game_pid();
         if editing {
             let game = pid.and_then(platform::process_screen);
             return game.map(|s| (s, s)).or_else(here);
@@ -330,13 +341,9 @@ fn names(r: &Reading, tr: impl Fn(&str) -> String) -> Vec<String> {
 }
 
 fn scan(r: &Reading, tr: impl Fn(&str) -> String) -> Content {
-    let mut found = names(r, &tr);
-    if found.is_empty() {
-        found.push(tr("scan-unknown"));
-    }
     Content::Scan {
-        value: number(r.value),
-        found,
+        found: names(r, tr),
+        hint: None,
     }
 }
 
@@ -358,7 +365,7 @@ fn demo() -> bool {
 }
 
 /// What an element looks like while it is placed.
-fn sample(e: Element, tr: impl Fn(&str) -> String) -> Content {
+fn sample(e: Element, editing: bool, tr: impl Fn(&str) -> String) -> Content {
     match e {
         Element::Warnings => Content::Warnings(
             [Message::PullUp, Message::ShieldsLow]
@@ -366,8 +373,8 @@ fn sample(e: Element, tr: impl Fn(&str) -> String) -> Content {
                 .into(),
         ),
         Element::Scan => Content::Scan {
-            value: "10,200".into(),
             found: vec!["Lindinium x3".into()],
+            hint: editing.then(|| tr("overlay-scan-hint")),
         },
         Element::Panel => Content::Panel {
             tabs: vec![tr("overlay-tab-scans")],
@@ -430,14 +437,6 @@ mod tests {
             panic!("no panel");
         };
         assert_eq!(rows, [(words.join(" / "), "12,000".to_owned())]);
-        let unknown = Reading {
-            value: 9_999,
-            found: vec![],
-        };
-        let Content::Scan { found, .. } = scan(&unknown, tr) else {
-            panic!("no scan");
-        };
-        assert_eq!(found, ["scan-unknown"]);
     }
 
     #[test]

@@ -102,6 +102,8 @@ pub fn capture(_area: super::Screen) -> Option<crate::scan::Picture> {
     None
 }
 
+pub fn plain_overlays() {}
+
 pub struct HotkeyThread;
 
 pub fn hotkey(_pressed: Box<dyn Fn() + Send>) -> Option<HotkeyThread> {

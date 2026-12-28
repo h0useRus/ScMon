@@ -279,7 +279,7 @@ pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
         pixels
     };
     let mut bgrx = bgrx?;
-    for r in own_overlays() {
+    for (_, r) in own_overlays() {
         let across = |v: i32| (v - area.x).clamp(0, width) as usize;
         let down = |v: i32| (v - area.y).clamp(0, height) as usize;
         for y in down(r.top)..down(r.bottom) {
@@ -297,8 +297,8 @@ pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
     })
 }
 
-/// Where this program's windows on top of everything are: the overlay's.
-fn own_overlays() -> Vec<windows::Win32::Foundation::RECT> {
+/// This program's windows on top of everything, the overlay's, and where they are.
+fn own_overlays() -> Vec<(HWND, windows::Win32::Foundation::RECT)> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
@@ -316,15 +316,44 @@ fn own_overlays() -> Vec<windows::Win32::Foundation::RECT> {
                 && on_top()
                 && GetWindowRect(hwnd, &mut r).is_ok()
             {
-                (*(found.0 as *mut Vec<RECT>)).push(r);
+                (*(found.0 as *mut Vec<(HWND, RECT)>)).push((hwnd, r));
             }
         }
         TRUE
     }
-    let mut found = Vec::new();
+    let mut found: Vec<(HWND, RECT)> = Vec::new();
     // SAFETY: the callback only runs during this call, with the pointer to `found`.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut found as isize)) };
     found
+}
+
+/// Takes away what Windows draws around the overlay's windows: winit asks for a shadow for every
+/// window without a title bar, with which come a thin frame, round corners and a dark line on
+/// top. A window cut to a shape of its own gets none of it; without its first row the line is
+/// gone too. To be done again when the size changes.
+pub fn plain_overlays() {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DwmSetWindowAttribute,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+    for (hwnd, r) in own_overlays() {
+        for (what, value) in [
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
+            (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+        ] {
+            // SAFETY: both attributes are 4 bytes, read during the call. Windows 10 does not
+            // know them and refuses.
+            let _ = unsafe { DwmSetWindowAttribute(hwnd, what, (&raw const value).cast(), 4) };
+        }
+        // SAFETY: the region belongs to the window once it is taken, else it is freed here.
+        unsafe {
+            let shape = CreateRectRgn(0, 1, r.right - r.left, r.bottom - r.top);
+            if SetWindowRgn(hwnd, Some(shape), true) == 0 {
+                let _ = DeleteObject(shape.into());
+            }
+        }
+    }
 }
 
 /// The screen with the process's window (its largest visible one).

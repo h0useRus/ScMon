@@ -24,6 +24,11 @@ const DESIGN_HEIGHT: f32 = 1080.0;
 /// The size changes in these steps while the corner is pulled: every size is a new set of
 /// letters in the font's texture.
 const SCALE_STEP: f32 = 0.05;
+/// Where the ship shows the scan signature, in design pixels: wide enough for the number to wander
+/// as the pilot looks around, and for the different ships.
+const SCAN_ZONE: Vec2 = vec2(415.0, 184.0);
+/// The scan element: that place, and room for a result under it.
+const SCAN_SIZE: Vec2 = vec2(SCAN_ZONE.x, SCAN_ZONE.y + 44.0);
 /// The corner that changes the size, in points.
 const GRIP: f32 = 18.0;
 
@@ -64,8 +69,12 @@ pub enum Content {
     /// The messages in force, the most urgent first and largest: its text and whether it is a
     /// red warning, not an amber caution.
     Warnings(Vec<(String, bool)>),
-    /// The number read and what it can be.
-    Scan { value: String, found: Vec<String> },
+    /// What the scanned number can be, right under it; while the layout is edited also where the
+    /// number is expected, with a hint.
+    Scan {
+        found: Vec<String>,
+        hint: Option<String>,
+    },
     /// The side panel: its tabs, the open one and that one's rows.
     Panel {
         tabs: Vec<String>,
@@ -90,6 +99,8 @@ struct Slot {
     frame: Option<Frame>,
     /// It has been put where `Frame::look` says; while editing it then goes where it is dragged.
     placed: bool,
+    /// The size at which its frame was taken away.
+    cut: Option<Vec2>,
     /// Where it was dragged and how large it was made, until the main window takes it.
     moved: Option<OverlayElement>,
 }
@@ -240,6 +251,18 @@ impl Overlay {
     }
 }
 
+/// Where on the desktop the scan signature is expected.
+pub fn scan_zone(look: &OverlayElement, screen: Screen) -> Screen {
+    let unit = screen.height as f32 / DESIGN_HEIGHT * look.scale;
+    let min = min_of(look, SCAN_SIZE * unit, screen);
+    Screen {
+        x: min.x as i32,
+        y: min.y as i32,
+        width: (SCAN_ZONE.x * unit).round() as i32,
+        height: (SCAN_ZONE.y * unit).round() as i32,
+    }
+}
+
 /// Where an element of `size` with its top left at `min` is, as [`OverlayElement::x`] and `y`.
 fn place_of(min: Vec2, size: Vec2, screen: Screen) -> [f32; 2] {
     let along = |at: f32, size: f32, from: i32, length: i32| {
@@ -291,9 +314,23 @@ fn draw(root: &mut egui::Ui, slot: &Mutex<Slot>) {
         if !sized {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         }
+        // A new window, or a new size.
+        let cut = inner.map(|r| r.size());
+        if lock(slot).cut != cut {
+            platform::plain_overlays();
+            lock(slot).cut = cut;
+        }
         // Everything about places in physical pixels: screens may be scaled differently.
         let at = outer.map(|r| r.min.to_vec2() * ppp);
-        let want = min_of(&frame.look, size * ppp, frame.screen);
+        let want = match &frame.content {
+            // Only the result, in the middle under the place of the number.
+            Content::Scan { hint: None, .. } => {
+                let zone = scan_zone(&frame.look, frame.screen);
+                let left = zone.x as f32 + (zone.width as f32 - size.x * ppp) / 2.0;
+                vec2(left.round(), (zone.y + zone.height) as f32)
+            }
+            _ => min_of(&frame.look, size * ppp, frame.screen),
+        };
         let there = at.is_some_and(|at| (at - want).abs().max_elem() <= 1.0);
         let placed = {
             let mut s = lock(slot);
@@ -376,6 +413,19 @@ fn pulled(scale: f32, ratio: f32) -> f32 {
     ((new * 100.0).round() / 100.0).clamp(*OVERLAY_SCALE.start(), *OVERLAY_SCALE.end())
 }
 
+/// Text as on the ship's own HUD, right over the game's picture: no box, only a soft dark edge,
+/// which keeps it readable in front of a bright sky.
+fn hud_text(p: &egui::Painter, at: egui::Pos2, g: Arc<egui::Galley>, color: Color32, unit: f32) {
+    for (radius, alpha) in [(3.0, 16), (2.0, 32), (1.0, 64)] {
+        for i in 0..8 {
+            let around = Vec2::angled(i as f32 * std::f32::consts::FRAC_PI_4) * radius * unit;
+            let dark = Color32::from_black_alpha(alpha);
+            p.galley_with_override_text_color(at + around, g.clone(), dark);
+        }
+    }
+    p.galley(at, g, color);
+}
+
 /// Draws the content from `min` on, `unit` points to a design pixel, and returns its size.
 fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Vec2 {
     let font = |size: f32| FontId::proportional(size * unit);
@@ -404,38 +454,41 @@ fn paint(p: &egui::Painter, min: egui::Pos2, unit: f32, content: &Content) -> Ve
             let width = lines.iter().map(|(g, _)| g.size().x).fold(0.0, f32::max);
             let height: f32 = lines.iter().map(|(g, _)| g.size().y).sum();
             let size = vec2(width, height) + vec2(48.0, 20.0) * unit;
-            let line = if list.iter().any(|(_, critical)| *critical) {
-                col::bad()
-            } else {
-                col::warn()
-            };
-            back(Rect::from_min_size(min, size), line);
             let mut y = min.y + 10.0 * unit;
             for (g, color) in lines {
                 let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
                 y += g.size().y;
-                p.galley(at, g, color);
+                hud_text(p, at, g, color, unit);
             }
             size
         }
-        Content::Scan { value, found } => {
-            let pad = 14.0 * unit;
-            let head = text(value, 18.0, col::muted());
-            let lines: Vec<_> = found.iter().map(|f| text(f, 26.0, col::text())).collect();
-            let width = lines
-                .iter()
-                .map(|g| g.size().x)
-                .fold(head.size().x, f32::max);
-            let height = head.size().y + lines.iter().map(|g| g.size().y).sum::<f32>();
-            let size = vec2(width + 2.0 * pad, height + 1.4 * pad);
-            back(Rect::from_min_size(min, size), col::accent());
-            let mut y = min.y + 0.7 * pad;
-            for g in std::iter::once(head).chain(lines) {
-                let at = pos2(min.x + (size.x - g.size().x) / 2.0, y);
-                y += g.size().y;
-                p.galley(at, g, col::text());
-            }
-            size
+        Content::Scan { found, hint } => {
+            let lines: Vec<_> = found.iter().map(|f| text(f, 26.0, col::glow())).collect();
+            let list = |min: egui::Pos2, width: f32| {
+                let mut y = min.y;
+                for g in &lines {
+                    let at = pos2(min.x + (width - g.size().x) / 2.0, y);
+                    y += g.size().y;
+                    hud_text(p, at, g.clone(), col::glow(), unit);
+                }
+            };
+            let Some(hint) = hint else {
+                // Around it room for the dark edge.
+                let width = lines.iter().map(|g| g.size().x).fold(0.0, f32::max);
+                let height: f32 = lines.iter().map(|g| g.size().y).sum();
+                list(min + Vec2::splat(4.0 * unit), width);
+                return vec2(width, height) + Vec2::splat(8.0 * unit);
+            };
+            let zone = Rect::from_min_size(min, SCAN_ZONE * unit);
+            p.skin_fill(zone, 0.0, col::deep().gamma_multiply(0.4));
+            let line = Stroke::new(1.5 * unit, col::accent());
+            p.skin_frame(zone, 0.0, line, StrokeKind::Inside);
+            let job = LayoutJob::simple(hint.clone(), font(17.0), col::text(), 380.0 * unit);
+            let hint = p.layout_job(job);
+            let at = zone.center() - hint.size() / 2.0;
+            hud_text(p, at, hint, col::text(), unit);
+            list(zone.left_bottom() + vec2(0.0, 4.0 * unit), zone.width());
+            SCAN_SIZE * unit
         }
         Content::Panel { tabs, open, rows } => {
             let (width, tab, row) = (360.0 * unit, 36.0 * unit, 30.0 * unit);
@@ -529,6 +582,21 @@ mod tests {
         assert_eq!(place_of(vec2(-500.0, 5000.0), size, SCREENS[0]), [0.0, 1.0]);
         // Larger than the screen: centred, not infinite.
         assert_eq!(place_of(Vec2::ZERO, vec2(9999.0, 10.0), SCREENS[0])[0], 0.5);
+    }
+
+    /// By default the scan signature is looked for where most ships show it, whatever the shape
+    /// of the screen.
+    #[test]
+    fn the_scan_zone() {
+        let look = OverlaySettings::default().scan;
+        for screen in SCREENS {
+            let z = scan_zone(&look, screen);
+            let middle = z.x + z.width / 2 - screen.x - screen.width / 2;
+            assert!(middle.abs() <= 1);
+            let top = (z.y - screen.y) as f32 / screen.height as f32;
+            let bottom = top + z.height as f32 / screen.height as f32;
+            assert!((0.27..0.29).contains(&top) && (0.44..0.46).contains(&bottom));
+        }
     }
 
     #[test]

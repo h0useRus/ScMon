@@ -19,7 +19,7 @@ pub struct OverlaySettings {
     pub skin: String,
     /// The flight warnings.
     pub warnings: OverlayElement,
-    /// What a scan signature stands for.
+    /// Where the ship shows the scan signature: it is read there, and the result is under it.
     pub scan: OverlayElement,
     /// The side panel with its tabs.
     pub panel: OverlayElement,
@@ -32,7 +32,7 @@ impl Default for OverlaySettings {
             hotkey: "Ctrl+Alt+O".into(),
             skin: "auto".into(),
             warnings: OverlayElement::at(0.5, 0.2),
-            scan: OverlayElement::at(0.5, 0.65),
+            scan: OverlayElement::at(0.5, 0.355),
             panel: OverlayElement::at(0.99, 0.4),
         }
     }
