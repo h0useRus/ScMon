@@ -166,6 +166,184 @@ pub fn tray_icon_size() -> u32 {
     unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32
 }
 
+// ------------------------------------------------------------------- overlay
+
+fn screen_of(hwnd: HWND) -> Option<super::Screen> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries; `info` is a valid structure with its size set.
+    let ok =
+        unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) };
+    let r = info.rcMonitor;
+    ok.as_bool().then_some(super::Screen {
+        x: r.left,
+        y: r.top,
+        width: r.right - r.left,
+        height: r.bottom - r.top,
+    })
+}
+
+/// The program whose window has the focus, and the screen that window is on.
+pub fn front_window() -> Option<(u32, super::Screen)> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0;
+    // SAFETY: plain queries; a window that is gone by now gives pid 0.
+    let hwnd = unsafe {
+        let hwnd = GetForegroundWindow();
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        hwnd
+    };
+    (pid != 0).then(|| Some((pid, screen_of(hwnd)?)))?
+}
+
+/// The screen with the process's window (its largest visible one).
+pub fn process_screen(pid: u32) -> Option<super::Screen> {
+    use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+    struct Search {
+        pid: u32,
+        best: Option<(i64, HWND)>,
+    }
+    unsafe extern "system" fn look(hwnd: HWND, search: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `search` is the `Search` below, alive during EnumWindows and used by nothing
+        // else meanwhile; the rest are queries.
+        unsafe {
+            let search = &mut *(search.0 as *mut Search);
+            let (mut pid, mut r) = (0, RECT::default());
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == search.pid
+                && IsWindowVisible(hwnd).as_bool()
+                && !IsIconic(hwnd).as_bool()
+                && GetWindowRect(hwnd, &mut r).is_ok()
+            {
+                let area = i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
+                if search.best.is_none_or(|(a, _)| area > a) {
+                    search.best = Some((area, hwnd));
+                }
+            }
+        }
+        TRUE
+    }
+    let mut search = Search { pid, best: None };
+    // SAFETY: the callback only runs during this call, with the pointer to `search`.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
+    screen_of(search.best?.1)
+}
+
+pub fn window_screen(window: Window) -> Option<super::Screen> {
+    screen_of(window.hwnd())
+}
+
+/// A system-wide key combination, on a thread of its own: Windows tells it when the keys are
+/// pressed (`RegisterHotKey`), no key is watched.
+pub struct HotkeyThread {
+    thread: u32,
+    refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Another combination: its modifiers in `wParam`, its key in `lParam` (0: none).
+const WM_SET_HOTKEY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+pub fn hotkey(pressed: Box<dyn Fn() + Send>) -> Option<HotkeyThread> {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, WM_HOTKEY,
+    };
+    const ID: i32 = 1;
+    let refused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (tell, told) = std::sync::mpsc::channel();
+    let flag = refused.clone();
+    std::thread::Builder::new()
+        .name("hotkey".into())
+        .spawn(move || {
+            let mut msg = MSG::default();
+            // SAFETY: the thread's own message queue (PeekMessage makes it before anyone posts
+            // to it) and its own hot key.
+            unsafe {
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let _ = tell.send(GetCurrentThreadId());
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    match msg.message {
+                        WM_HOTKEY => pressed(),
+                        WM_SET_HOTKEY => {
+                            let _ = UnregisterHotKey(None, ID);
+                            let key = msg.lParam.0 as u32;
+                            let failed = key != 0
+                                && RegisterHotKey(
+                                    None,
+                                    ID,
+                                    HOT_KEY_MODIFIERS(msg.wParam.0 as u32),
+                                    key,
+                                )
+                                .inspect_err(|e| log::warn!("the overlay's hot key: {e}"))
+                                .is_err();
+                            flag.store(failed, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .inspect_err(|e| log::warn!("the hot key's thread: {e}"))
+        .ok()?;
+    Some(HotkeyThread {
+        thread: told.recv().ok()?,
+        refused,
+    })
+}
+
+impl HotkeyThread {
+    pub fn set(&self, key: Option<scmon_model::Hotkey>) {
+        use scmon_model::HotkeyKey;
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_F1,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
+        let (mut mods, mut vk) = (MOD_NOREPEAT, 0);
+        if let Some(k) = key {
+            for (on, m) in [
+                (k.ctrl, MOD_CONTROL),
+                (k.alt, MOD_ALT),
+                (k.shift, MOD_SHIFT),
+            ] {
+                if on {
+                    mods |= m;
+                }
+            }
+            // The virtual key of a letter or a digit is its character.
+            vk = match k.key {
+                HotkeyKey::Char(c) => c as u32,
+                HotkeyKey::F(n) => u32::from(VK_F1.0) + u32::from(n) - 1,
+            };
+        }
+        // SAFETY: only posts numbers to the thread above, which lives as long as the program.
+        let _ = unsafe {
+            PostThreadMessageW(
+                self.thread,
+                WM_SET_HOTKEY,
+                WPARAM(mods.0 as usize),
+                LPARAM(vk as isize),
+            )
+        };
+    }
+
+    /// Another program has the combination.
+    pub fn refused(&self) -> bool {
+        self.refused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 // ------------------------------------------------------------------ registry
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";

@@ -58,6 +58,7 @@ raw-window-handle.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
+    "Win32_Graphics_Gdi",
     "Win32_Media_Multimedia",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",

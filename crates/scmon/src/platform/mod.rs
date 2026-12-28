@@ -17,6 +17,15 @@ mod none;
 #[cfg(not(any(windows, target_os = "linux")))]
 pub use none::*;
 
+/// A monitor in the desktop's physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
 /// What the process uses: its working set and the CPU time it has had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Usage {

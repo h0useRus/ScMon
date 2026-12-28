@@ -19,6 +19,7 @@ mod icon_art;
 mod logfile;
 mod map;
 mod osc;
+mod overlay;
 mod platform;
 mod resources;
 mod settings;
@@ -59,6 +60,7 @@ pub fn now_ms() -> i64 {
 /// Checks, saves and applies new settings (the window, `/system/config`).
 pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), String> {
     next.game.passphrase = game::parse_passphrase(&next.game.passphrase)?.unwrap_or_default();
+    next.overlay = next.overlay.checked()?;
     if next.api.port == 0 {
         return Err("the API port cannot be 0".into());
     }
@@ -188,6 +190,9 @@ fn main() -> eframe::Result {
             .with_inner_size([720.0, 560.0])
             .with_min_inner_size([560.0, 420.0])
             .with_visible(!minimized)
+            // The overlay's windows take this window's GL config: they need one with alpha.
+            // This window's own panels cover all of it.
+            .with_transparent(true)
             .with_icon(icon),
         ..Default::default()
     };
@@ -224,6 +229,7 @@ mod tests {
         let text = [
             include_str!("app.rs"),
             include_str!("app/access.rs"),
+            include_str!("app/overlay.rs"),
             include_str!("update.rs"),
         ]
         .concat();

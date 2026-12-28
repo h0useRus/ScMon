@@ -3,6 +3,7 @@
 
 mod about;
 mod access;
+mod overlay;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,6 +49,7 @@ enum Page {
     Game,
     Api,
     Access,
+    Overlay,
     Forwarding,
     Osc,
     About,
@@ -95,6 +97,9 @@ pub struct ScMonApp {
     new_token: Option<String>,
     /// The program's access request on screen.
     consent: Option<access::Consent>,
+    overlay: crate::overlay::Overlay,
+    /// The overlay's new key combination is being pressed.
+    overlay_key_wait: bool,
 }
 
 impl ScMonApp {
@@ -173,6 +178,8 @@ impl ScMonApp {
             token_editor: None,
             new_token: None,
             consent: None,
+            overlay: Default::default(),
+            overlay_key_wait: false,
         };
         // A new version found on start installs right away (Windows: the setup's UAC prompt).
         if app.draft.general.check_updates && crate::update::enabled() {
@@ -260,12 +267,13 @@ impl ScMonApp {
 
     // ---------------------------------------------------------------- pages
 
-    const PAGES: [(Page, &'static str, &'static str); 8] = [
+    const PAGES: [(Page, &'static str, &'static str); 9] = [
         (Page::Status, icon::PULSE, "nav-status"),
         (Page::General, icon::GEAR_SIX, "nav-general"),
         (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
         (Page::Api, icon::PLUGS_CONNECTED, "nav-api"),
         (Page::Access, icon::SHIELD_CHECK, "nav-access"),
+        (Page::Overlay, icon::STACK, "nav-overlay"),
         (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
         (Page::Osc, icon::BROADCAST, "nav-osc"),
         (Page::About, icon::INFO, "nav-about"),
@@ -983,7 +991,15 @@ fn random_token() -> String {
     out
 }
 
+/// How often the overlay looks which window is in front.
+const OVERLAY_EVERY: Duration = Duration::from_millis(250);
+
 impl eframe::App for ScMonApp {
+    /// Nothing: the overlay's windows are transparent, and this one's panels cover all of it.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // The close button hides the window in the tray; Quit is in the tray menu.
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -1005,6 +1021,10 @@ impl eframe::App for ScMonApp {
                     self.updater.failed(e);
                 }
             }
+        }
+        if self.overlay_tick(ctx) {
+            // Soon enough after the game comes to the front.
+            ctx.request_repaint_after(OVERLAY_EVERY);
         }
         let in_tray = self.window.is_some_and(platform::in_tray);
         if let Some(after) = self.trimmer.tick(in_tray) {
@@ -1058,6 +1078,7 @@ impl eframe::App for ScMonApp {
                 Page::Game => self.game_page(ui),
                 Page::Api => self.api_page(ui),
                 Page::Access => self.access_page(ui),
+                Page::Overlay => self.overlay_page(ui),
                 Page::Forwarding => self.forwarding_page(ui),
                 Page::Osc => self.osc_page(ui),
                 Page::General => self.general_page(ui),

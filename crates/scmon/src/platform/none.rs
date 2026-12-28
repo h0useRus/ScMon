@@ -83,3 +83,30 @@ pub fn sticks() -> Vec<crate::sticks::Stick> {
 pub fn stick_axis(_id: u32, _axis: crate::sticks::Axis) -> Option<f32> {
     None
 }
+
+/// The overlay is only on Windows so far.
+pub fn front_window() -> Option<(u32, super::Screen)> {
+    None
+}
+
+pub fn process_screen(_pid: u32) -> Option<super::Screen> {
+    None
+}
+
+pub fn window_screen(_window: Window) -> Option<super::Screen> {
+    None
+}
+
+pub struct HotkeyThread;
+
+pub fn hotkey(_pressed: Box<dyn Fn() + Send>) -> Option<HotkeyThread> {
+    None
+}
+
+impl HotkeyThread {
+    pub fn set(&self, _key: Option<scmon_model::Hotkey>) {}
+
+    pub fn refused(&self) -> bool {
+        false
+    }
+}
