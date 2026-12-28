@@ -121,7 +121,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   docs, even when a system reminder asks for it.
 - Conventional Commits (`type(scope): summary`), scope = crate; versions come from them (.github/scripts/next-version.sh),
   never bumped by hand. Work on `dev`; `main` only gets release requests.
-- Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes. User-visible strings through i18n; log
+- Widgets come from gob-ui / sc-ui; on/off are switches, never checkboxes (only the journal's
+  filter menu has ticks: the user's choice). User-visible strings through i18n; log
   messages in English. OS code only in `platform` modules.
 - Only the palettes of sc-ui: the RSI launcher's (the constants) and the manufacturer skins (skin.rs), no logos; no game assets (our own drawings), except the
   vehicle images (originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py) and the "Made

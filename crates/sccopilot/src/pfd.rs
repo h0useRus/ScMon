@@ -617,16 +617,23 @@ pub fn fuel_color(f: f32) -> Color32 {
     }
 }
 
+/// The end of the G scale and whether it is the ship's own limit. The game sends absurd limits for
+/// some ships (628.8 G for the Drake Golem OX): these, like none, get a common scale.
+fn g_scale(limit: Option<f32>) -> (f32, bool) {
+    const BELIEVABLE: std::ops::RangeInclusive<f32> = 1.0..=30.0;
+    match limit {
+        Some(m) if BELIEVABLE.contains(&m) => (m, true),
+        _ => (9.0, false),
+    }
+}
+
 /// G gauge: a vertical scale from 0 to the ship's limit with green, amber (half the limit) and
 /// red (80 %) bands, a bar up to the current load and its value at the bottom.
 fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
     p.skin_fill(r, 2.0, Color32::from_black_alpha(90));
     p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
     let g = f.and_then(|f| f.g_load).filter(|g| g.is_finite());
-    let max = f
-        .and_then(|f| f.g_load_max)
-        .filter(|m| m.is_finite() && *m > 0.0)
-        .unwrap_or(9.0);
+    let (max, own_limit) = g_scale(f.and_then(|f| f.g_load_max));
     let ratio = g.map(|g| g.abs() / max);
     let color = match ratio {
         None => col::muted(),
@@ -705,19 +712,25 @@ fn g_gauge(p: &Painter, r: Rect, f: Option<&Flight>, fs: f32, t: f64) {
     p.skin_fill(b, 2.0, col::deep());
     p.skin_frame(b, 2.0, Stroke::new(1.5, color), StrokeKind::Inside);
     p.text(
-        pos2(b.center().x, b.top() + fs * 1.05),
+        if own_limit {
+            pos2(b.center().x, b.top() + fs * 1.05)
+        } else {
+            b.center()
+        },
         Align2::CENTER_CENTER,
         g.map_or("—".into(), |g| format!("{g:.1}")),
         font(fs * 1.25),
         if ratio.is_some() { color } else { col::muted() },
     );
-    p.text(
-        pos2(b.center().x, b.bottom() - fs * 0.6),
-        Align2::CENTER_CENTER,
-        format!("MAX {max:.0}"),
-        font(fs * 0.62),
-        col::muted(),
-    );
+    if own_limit {
+        p.text(
+            pos2(b.center().x, b.bottom() - fs * 0.6),
+            Align2::CENTER_CENTER,
+            format!("MAX {max:.0}"),
+            font(fs * 0.62),
+            col::muted(),
+        );
+    }
     title_band(p, r, "G", fs);
 }
 
@@ -1866,6 +1879,14 @@ mod tests {
         assert_eq!(held_pitch(&ctx, None, 2.0), (Some(-12.0), true));
         assert_eq!(held_pitch(&ctx, None, 3.5), (Some(0.0), false));
         assert_eq!(held_pitch(&ctx, Some(4.0), 4.0), (Some(4.0), true));
+    }
+
+    #[test]
+    fn absurd_g_limits_get_the_common_scale() {
+        assert_eq!(g_scale(Some(12.4)), (12.4, true));
+        for odd in [Some(628.7927), Some(0.0), Some(-3.0), Some(f32::NAN), None] {
+            assert_eq!(g_scale(odd), (9.0, false), "{odd:?}");
+        }
     }
 
     #[test]

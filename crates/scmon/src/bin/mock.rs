@@ -3,7 +3,7 @@
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
-//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO]
+//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--g-max G]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -18,7 +18,7 @@
 //! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
 //! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
 //! `--hull 0.2` is a damaged ship; `--hull cycle` loses its hull in 60 s and is whole again, in a loop;
-//! `--shields` the same.
+//! `--shields` the same. `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -133,6 +133,8 @@ struct Mock {
     from: f32,
     /// `--space`: open space, where the game sends no rotation.
     space: bool,
+    /// `--g-max`: the ship's G limit.
+    g_max: f32,
     /// `--hull`: the hull instead of a nearly whole one.
     hull: Option<Level>,
     /// `--shields`, likewise.
@@ -654,7 +656,7 @@ impl Mock {
                             quantum_fuel: (s.power && s.engines).then_some(0.73),
                             g_meter: Some(pb::Gauge {
                                 current: wave(4.0, 0.8, 2.4),
-                                max: 9.0,
+                                max: self.g_max,
                             }),
                             boost: Some(pb::VehicleThrusterBoost {
                                 engaged: false,
@@ -1501,6 +1503,9 @@ async fn main() {
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),
         space: args.iter().any(|a| a == "--space"),
+        g_max: arg(&args, "--g-max")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(9.0),
         hull: arg(&args, "--hull").and_then(|v| Level::parse(&v)),
         shields: arg(&args, "--shields").and_then(|v| Level::parse(&v)),
         loading: arg(&args, "--loading")
