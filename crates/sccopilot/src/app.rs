@@ -956,7 +956,7 @@ impl CoPilot {
                     "msg-name",
                     "msg-show",
                     if sound { "set-voice" } else { "" },
-                    "",
+                    "msg-test",
                 ];
                 for key in heads {
                     let text = if key.is_empty() {
@@ -983,9 +983,8 @@ impl CoPilot {
                     if on != before.unwrap_or_default() {
                         self.draft.messages.insert(m.id().into(), on);
                     }
-                    let test = format!("{}  {}", icon::PLAY, self.i18n.tr("msg-test"));
                     if ui
-                        .button(test)
+                        .button(icon::PLAY)
                         .on_hover_text(self.i18n.tr("msg-test-hint"))
                         .clicked()
                     {
