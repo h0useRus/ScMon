@@ -220,87 +220,86 @@ impl Updater {
     /// The status line and the button (check, or update now) of the General page.
     pub fn ui(&mut self, ui: &mut egui::Ui, i18n: &I18n, which: UpdateChannel) {
         let busy = self.job.is_some();
-        ui.horizontal(|ui| {
-            if busy {
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
-            } else if matches!(self.state, State::Available(_)) {
-                let install = ui
-                    .add_enabled(
-                        enabled(),
-                        egui::Button::new(
-                            RichText::new(format!(
-                                "{}  {}",
-                                icon::DOWNLOAD_SIMPLE,
-                                i18n.tr("update-install")
-                            ))
-                            .strong(),
-                        )
-                        .fill(sc_ui::ACCENT.gamma_multiply(0.85)),
-                    )
-                    .on_disabled_hover_text(i18n.tr("update-debug"));
-                if install.clicked() {
-                    self.auto = false;
-                    self.download(ui.ctx());
-                }
-            } else if ui
-                .button(format!(
+        let status = match &self.state {
+            State::Idle => None,
+            State::Checking => Some(
+                RichText::new(format!(
                     "{}  {}",
-                    icon::ARROWS_CLOCKWISE,
-                    i18n.tr("update-check")
+                    icon::HOURGLASS,
+                    i18n.tr("update-checking")
                 ))
-                .clicked()
-            {
-                self.check(ui.ctx(), false, which);
+                .color(MUTED),
+            ),
+            State::Downloading(v) => Some(
+                RichText::new(format!(
+                    "{}  {}",
+                    icon::HOURGLASS,
+                    i18n.trf("update-downloading", &[("version", v.to_string().into())])
+                ))
+                .color(MUTED),
+            ),
+            State::UpToDate => Some(
+                RichText::new(format!(
+                    "{}  {}",
+                    icon::CHECK_CIRCLE,
+                    i18n.tr("update-latest")
+                ))
+                .color(OK),
+            ),
+            State::Available(r) => Some(
+                RichText::new(format!(
+                    "{}  {}",
+                    icon::GIFT,
+                    i18n.trf(
+                        "update-available",
+                        &[("version", r.version.to_string().into())]
+                    )
+                ))
+                .strong(),
+            ),
+            State::Failed(_) => Some(
+                RichText::new(format!("{}  {}", icon::WARNING, i18n.tr("update-error")))
+                    .color(WARN),
+            ),
+        };
+        if let Some(text) = status {
+            let r = ui.label(text);
+            if let State::Failed(e) = &self.state {
+                r.on_hover_text(e);
             }
-            let status = match &self.state {
-                State::Idle => None,
-                State::Checking => Some(
-                    RichText::new(format!(
-                        "{}  {}",
-                        icon::HOURGLASS,
-                        i18n.tr("update-checking")
-                    ))
-                    .color(MUTED),
-                ),
-                State::Downloading(v) => Some(
-                    RichText::new(format!(
-                        "{}  {}",
-                        icon::HOURGLASS,
-                        i18n.trf("update-downloading", &[("version", v.to_string().into())])
-                    ))
-                    .color(MUTED),
-                ),
-                State::UpToDate => Some(
-                    RichText::new(format!(
-                        "{}  {}",
-                        icon::CHECK_CIRCLE,
-                        i18n.tr("update-latest")
-                    ))
-                    .color(OK),
-                ),
-                State::Available(r) => Some(
-                    RichText::new(format!(
-                        "{}  {}",
-                        icon::GIFT,
-                        i18n.trf(
-                            "update-available",
-                            &[("version", r.version.to_string().into())]
-                        )
-                    ))
-                    .strong(),
-                ),
-                State::Failed(_) => Some(
-                    RichText::new(format!("{}  {}", icon::WARNING, i18n.tr("update-error")))
-                        .color(WARN),
-                ),
-            };
-            if let Some(text) = status {
-                let r = ui.label(text);
-                if let State::Failed(e) = &self.state {
-                    r.on_hover_text(e);
-                }
+        }
+        ui.add_space(sc_ui::SPACE_XS);
+        if busy {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        } else if matches!(self.state, State::Available(_)) {
+            let install = ui
+                .add_enabled(
+                    enabled(),
+                    egui::Button::new(
+                        RichText::new(format!(
+                            "{}  {}",
+                            icon::DOWNLOAD_SIMPLE,
+                            i18n.tr("update-install")
+                        ))
+                        .strong(),
+                    )
+                    .fill(sc_ui::ACCENT.gamma_multiply(0.85)),
+                )
+                .on_disabled_hover_text(i18n.tr("update-debug"));
+            if install.clicked() {
+                self.auto = false;
+                self.download(ui.ctx());
             }
-        });
+        } else if ui
+            .button(format!(
+                "{}  {}",
+                icon::ARROWS_CLOCKWISE,
+                i18n.tr("update-check")
+            ))
+            .clicked()
+        {
+            self.check(ui.ctx(), false, which);
+        }
     }
 }
 

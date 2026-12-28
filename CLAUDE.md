@@ -45,7 +45,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
-  app.rs settings window (rail with page names, first start asks for the passphrase, the simulation switch only with
+  app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the Updates and About
+  pages, centered as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
   `[general] developer = true`); usage.rs memory/CPU on the Status page and the working set trimmed in the tray (as JoystickGobloon);
   update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
   never settings.toml; AppImage replaced; `--wait-pid`);

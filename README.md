@@ -83,7 +83,7 @@ lights, landing gear, power, IFCS assists, quantum drive.
 1. Download `ScMon-<version>-setup.exe` (or the portable zip) from the
    [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it. On Linux (the game in Wine,
    Proton or Lutris) take `ScMon-<version>-x86_64.AppImage`, make it executable and start it. ScMon updates itself
-   (General page: final releases only, or alpha builds too). ScCoPilot for an Android phone or tablet:
+   (Updates page: final releases only, or alpha builds too). ScCoPilot for an Android phone or tablet:
    [how to install it](https://h0userus.github.io/scmon-site/copilot.html#android).
 2. Switch telemetry on in the game (Star Citizen 5.0 or later): **Options > Comms, FOIP, VR & Head Tracking**, set
    **Game Telemetry** (and **Game Telemetry Actions** for commands) to **Yes**, click **Game Telemetry Passphrase** to
