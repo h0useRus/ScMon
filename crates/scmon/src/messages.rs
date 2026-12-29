@@ -238,15 +238,25 @@ impl Lamps {
 
 /// The radar lamp: no fault of the ship's own radar, somebody has locked on to it.
 #[derive(Default)]
-struct Lock(Option<f64>);
+struct Lock {
+    /// Since when the ship's own radar runs, and the lamp is lit.
+    on: Option<f64>,
+    lit: Option<f64>,
+}
 
 impl Lock {
-    fn update(&mut self, t: f64, lamp: WarningLevel, engines: bool) -> Option<Found> {
-        if !engines || !(lamp.is_major() || lamp.is_minor()) {
-            self.0 = None;
+    /// `on`: the engines and the sensors are. The lamp may be lit while they start up.
+    fn update(&mut self, t: f64, lamp: WarningLevel, on: bool) -> Option<Found> {
+        if !on {
+            *self = Self::default();
             return None;
         }
-        let since = *self.0.get_or_insert(t);
+        let ready = t - *self.on.get_or_insert(t) >= FAULT_S;
+        if !ready || !(lamp.is_major() || lamp.is_minor()) {
+            self.lit = None;
+            return None;
+        }
+        let since = *self.lit.get_or_insert(t);
         (t - since >= LOCK_S).then(|| Found::new(Message::Radar).flashing(lamp.is_flashing()))
     }
 }
@@ -358,7 +368,8 @@ impl Finder {
                 found.push(Found::new(m).flashing(l.is_flashing()));
             }
         }
-        found.extend(self.lock.update(t, w.radr, engines));
+        let sensors = power.is_some_and(|p| p.sensors);
+        found.extend(self.lock.update(t, w.radr, engines && sensors));
         // What the pilot switched off, or what is down to travel, is no fault.
         let weapons = engines && !nav && power.is_some_and(|p| p.weapons);
         found.extend(self.lamps.update(
@@ -550,19 +561,23 @@ mod tests {
     #[test]
     fn the_radar_lamp_is_a_lock_at_once() {
         let mut l = Lock::default();
-        let mut at = |t, level, engines| {
-            let found = l.update(t, level, engines);
+        let mut at = |t, level, on| {
+            let found = l.update(t, level, on);
             found.map(|f| (f.message, f.style, f.flashing))
         };
         let lock = |flashing| Some((Message::Radar, MessageStyle::Warning, flashing));
-        assert_eq!(at(0.0, WarningLevel::Nominal, true), None);
-        assert_eq!(at(1.0, WarningLevel::Minor, true), None);
-        assert_eq!(at(1.5, WarningLevel::Minor, true), lock(false));
-        assert_eq!(at(2.0, WarningLevel::MajorFlashing, true), lock(true));
-        assert_eq!(at(3.0, WarningLevel::Nominal, true), None);
-        // The ship is off.
-        assert_eq!(at(4.0, WarningLevel::Major, false), None);
-        assert_eq!(at(5.0, WarningLevel::Major, true), None);
+        // The ship starts up.
+        assert_eq!(at(0.0, WarningLevel::Minor, true), None);
+        assert_eq!(at(7.0, WarningLevel::Minor, true), None);
+        assert_eq!(at(8.0, WarningLevel::Nominal, true), None);
+        assert_eq!(at(9.0, WarningLevel::Minor, true), None);
+        assert_eq!(at(9.5, WarningLevel::Minor, true), lock(false));
+        assert_eq!(at(10.0, WarningLevel::MajorFlashing, true), lock(true));
+        assert_eq!(at(11.0, WarningLevel::Nominal, true), None);
+        // Switched off, and on again.
+        assert_eq!(at(12.0, WarningLevel::Major, false), None);
+        assert_eq!(at(13.0, WarningLevel::Major, true), None);
+        assert_eq!(at(14.0, WarningLevel::Major, true), None);
     }
 
     #[test]
