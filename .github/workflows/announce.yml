@@ -27,6 +27,6 @@ jobs:
         run: |
           $v = $env:VERSION
           $pre = $v.Contains("-")
-          $files = gh release view "v$v" --json assets --jq '.assets[].name'
+          $apk = bash .github/scripts/android-app.sh --of "v$v"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .github/scripts/discord-announce.ps1 -Version $v -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre -NoApk:($files -notcontains "ScCoPilot.apk")
+          .github/scripts/discord-announce.ps1 -Version $v -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre -ApkTag "$apk"

@@ -6,8 +6,8 @@ param(
     [Parameter(Mandatory)] [string] $Repo,
     [string] $Sha = "main",
     [switch] $Prerelease,
-    # The release has no APK: the Android app did not change.
-    [switch] $NoApk
+    # The release whose APK is the newest, if the Android app did not change in this one.
+    [string] $ApkTag
 )
 
 $webhook = if ($Prerelease) { $env:DISCORD_WEBHOOK_ALPHA } else { $env:DISCORD_WEBHOOK }
@@ -26,7 +26,9 @@ $lines = @(
     "**Installer:** [ScMon-$Version-setup.exe]($download/ScMon-$Version-setup.exe)",
     "**Portable:** [ScMon-$Version-portable.zip]($download/ScMon-$Version-portable.zip)",
     "**Linux:** [ScMon-$Version-x86_64.AppImage]($download/ScMon-$Version-x86_64.AppImage)",
-    $(if ($NoApk) { "**Android (ScCoPilot):** not changed, keep the app you have" }
+    $(if ($ApkTag -and $ApkTag -ne "v$Version") {
+            "**Android (ScCoPilot):** no change since $($ApkTag.TrimStart('v')): [ScCoPilot.apk](https://github.com/$Repo/releases/download/$ApkTag/ScCoPilot.apk)"
+        }
         else { "**Android (ScCoPilot):** [ScCoPilot.apk]($download/ScCoPilot.apk)" }),
     "",
     "[What's new]($page)"

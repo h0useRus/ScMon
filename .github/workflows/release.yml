@@ -408,6 +408,7 @@ jobs:
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_WEBHOOK_ALPHA: ${{ secrets.DISCORD_WEBHOOK_ALPHA }}
+          APK_TAG: ${{ needs.android.outputs.build != 'true' && needs.android.outputs.tag || '' }}
         run: |
           $pre = "${{ needs.windows.outputs.prerelease }}" -eq "true"
-          .github/scripts/discord-announce.ps1 -Version "${{ env.VERSION }}" -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre -NoApk:($env:APK -ne "true")
+          .github/scripts/discord-announce.ps1 -Version "${{ env.VERSION }}" -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre -ApkTag "$env:APK_TAG"
