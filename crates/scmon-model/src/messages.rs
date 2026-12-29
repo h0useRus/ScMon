@@ -41,6 +41,7 @@ pub enum Message {
     ShieldGenerator,
     Weapons,
     Cooling,
+    /// Somebody's radar has locked on to the ship: that is what the game's RADR lamp says.
     Radar,
     QuantumDrive,
     FuelLow,
@@ -71,6 +72,7 @@ impl Message {
         Message::Missile,
         Message::Terrain,
         Message::TooLowTerrain,
+        Message::Radar,
         Message::HullCritical,
         Message::ShieldsCritical,
         Message::HealthCritical,
@@ -91,7 +93,6 @@ impl Message {
         Message::ShieldGenerator,
         Message::Weapons,
         Message::Cooling,
-        Message::Radar,
         Message::QuantumDrive,
         Message::FuelLow,
         Message::BoostLow,
@@ -111,6 +112,7 @@ impl Message {
             &[
                 Message::PullUp,
                 Message::Missile,
+                Message::Radar,
                 Message::Hit,
                 Message::Proximity,
                 Message::Terrain,
@@ -137,7 +139,6 @@ impl Message {
                 Message::ShieldGenerator,
                 Message::Weapons,
                 Message::Cooling,
-                Message::Radar,
                 Message::QuantumDrive,
             ],
         ),
@@ -225,7 +226,7 @@ impl Message {
             Message::ShieldGenerator => "SHIELD GEN FAULT",
             Message::Weapons => "WEAPONS FAULT",
             Message::Cooling => "COOLING FAULT",
-            Message::Radar => "RADAR FAULT",
+            Message::Radar => "RADAR LOCK",
             Message::QuantumDrive => "QUANTUM DRIVE FAULT",
             Message::FuelLow => "FUEL LOW",
             Message::BoostLow => "BOOST LOW",
@@ -253,6 +254,7 @@ impl Message {
             | Message::HullCritical
             | Message::ShieldsCritical
             | Message::Hit
+            | Message::Radar
             | Message::FuelCritical
             | Message::QuantumInterrupted
             | Message::HealthCritical

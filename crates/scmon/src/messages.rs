@@ -32,6 +32,8 @@ const CLIPS: Duration = Duration::from_secs(5);
 const TEST: Duration = Duration::from_secs(4);
 /// A system's lamp is a fault after this long, s: while a ship starts up they light for a while.
 const FAULT_S: f64 = 8.0;
+/// The radar lamp is a lock after this long, s: one odd frame is none.
+const LOCK_S: f64 = 0.5;
 /// How long something that happened is shown, s.
 const NEWS_S: f64 = 6.0;
 /// The longest detail (a contract's title) that is sent.
@@ -234,6 +236,21 @@ impl Lamps {
     }
 }
 
+/// The radar lamp: no fault of the ship's own radar, somebody has locked on to it.
+#[derive(Default)]
+struct Lock(Option<f64>);
+
+impl Lock {
+    fn update(&mut self, t: f64, lamp: WarningLevel, engines: bool) -> Option<Found> {
+        if !engines || !(lamp.is_major() || lamp.is_minor()) {
+            self.0 = None;
+            return None;
+        }
+        let since = *self.0.get_or_insert(t);
+        (t - since >= LOCK_S).then(|| Found::new(Message::Radar).flashing(lamp.is_flashing()))
+    }
+}
+
 /// The hydrogen reads 0 while the engines are off and until the game sends it: no empty tank.
 #[derive(Default)]
 struct FuelGuard {
@@ -274,6 +291,7 @@ struct Finder {
     fuel: level::Monitor,
     fuel_guard: FuelGuard,
     lamps: Lamps,
+    lock: Lock,
 }
 
 impl Finder {
@@ -340,6 +358,7 @@ impl Finder {
                 found.push(Found::new(m).flashing(l.is_flashing()));
             }
         }
+        found.extend(self.lock.update(t, w.radr, engines));
         // What the pilot switched off, or what is down to travel, is no fault.
         let weapons = engines && !nav && power.is_some_and(|p| p.weapons);
         found.extend(self.lamps.update(
@@ -350,7 +369,6 @@ impl Finder {
                 (Message::ShieldGenerator, w.shld, engines && on),
                 (Message::Weapons, w.wpn, weapons),
                 (Message::Cooling, w.cool, engines),
-                (Message::Radar, w.radr, engines),
                 (Message::QuantumDrive, w.qdrv, engines),
             ],
         ));
@@ -514,7 +532,7 @@ mod tests {
     fn a_lamp_is_a_fault_after_a_while() {
         let mut l = Lamps::default();
         let mut at = |t, level, ok| {
-            let found = l.update(t, &[(Message::Radar, level, ok)]);
+            let found = l.update(t, &[(Message::Cooling, level, ok)]);
             found.first().map(|f| (f.style, f.flashing))
         };
         assert_eq!(at(0.0, WarningLevel::Minor, true), None);
@@ -527,6 +545,24 @@ mod tests {
         assert_eq!(at(10.0, WarningLevel::Major, false), None);
         assert_eq!(at(11.0, WarningLevel::Major, true), None);
         assert!(at(19.0, WarningLevel::Major, true).is_some());
+    }
+
+    #[test]
+    fn the_radar_lamp_is_a_lock_at_once() {
+        let mut l = Lock::default();
+        let mut at = |t, level, engines| {
+            let found = l.update(t, level, engines);
+            found.map(|f| (f.message, f.style, f.flashing))
+        };
+        let lock = |flashing| Some((Message::Radar, MessageStyle::Warning, flashing));
+        assert_eq!(at(0.0, WarningLevel::Nominal, true), None);
+        assert_eq!(at(1.0, WarningLevel::Minor, true), None);
+        assert_eq!(at(1.5, WarningLevel::Minor, true), lock(false));
+        assert_eq!(at(2.0, WarningLevel::MajorFlashing, true), lock(true));
+        assert_eq!(at(3.0, WarningLevel::Nominal, true), None);
+        // The ship is off.
+        assert_eq!(at(4.0, WarningLevel::Major, false), None);
+        assert_eq!(at(5.0, WarningLevel::Major, true), None);
     }
 
     #[test]
@@ -582,28 +618,31 @@ mod tests {
             ..Switches::default()
         };
         s.list.insert("hit".into(), quiet);
-        let list = wanted(&[Found::new(Message::Hit), Found::new(Message::Radar)], &s);
+        let list = wanted(
+            &[Found::new(Message::Hit), Found::new(Message::Cooling)],
+            &s,
+        );
         assert!(list[0].speech.is_none() && list[1].speech.is_some());
     }
 
     #[test]
     fn a_serious_fault_goes_before_the_cautions() {
-        let radar = Found {
+        let power = Found {
             style: MessageStyle::Warning,
-            ..Found::new(Message::Radar)
+            ..Found::new(Message::Power)
         };
         let found = [Message::HullLow, Message::Cooling].map(Found::new);
         let list = wanted(
-            &[&found[..], std::slice::from_ref(&radar)].concat(),
+            &[&found[..], std::slice::from_ref(&power)].concat(),
             &MessageSettings::default(),
         );
         let ids: Vec<_> = list.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["radar", "hull_low", "cooling"]);
+        assert_eq!(ids, ["power", "hull_low", "cooling"]);
 
         // And after the warnings; what is one by itself keeps its place.
         let found = [
             Found::new(Message::Proximity),
-            radar,
+            power,
             Found::new(Message::HullLow),
             Found::new(Message::QuantumInterrupted),
             Found::new(Message::FuelCritical),
@@ -615,7 +654,7 @@ mod tests {
             [
                 "fuel_critical",
                 "quantum_interrupted",
-                "radar",
+                "power",
                 "hull_low",
                 "proximity"
             ]
