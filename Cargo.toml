@@ -11,6 +11,7 @@ license = "MIT"
 scmon-model = { path = "crates/scmon-model" }
 scmon-client = { path = "crates/scmon-client" }
 sc-ui = { path = "crates/sc-ui" }
+sc-voice = { path = "crates/sc-voice" }
 
 # UI: the Gobloon family's stack (JoystickGobloon, KeyboardGobloon).
 gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.9.0" }

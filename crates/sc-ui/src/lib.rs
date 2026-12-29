@@ -4,9 +4,11 @@
 use egui::{Color32, CornerRadius, Stroke, StrokeKind};
 pub use gob_ui::*;
 
+pub mod makers;
 // Its `thread_local!` is const; built for Android clippy does not see that.
 #[allow(clippy::missing_const_for_thread_local)]
 pub mod skin;
+pub mod switcher;
 pub use skin::{Skin, Skinned, col};
 
 /// Page background (launcher navy).
@@ -55,8 +57,14 @@ pub const PALETTES: Palettes = Palettes {
 /// Fonts (with Phosphor icons), gob-ui's styles with the launcher palette, always dark, and
 /// widget fills in the launcher's blues instead of egui's greys.
 pub fn install(ctx: &egui::Context) {
+    install_with(ctx, |_| {});
+}
+
+/// [`install`] with fonts of the app's own, which `more` adds.
+pub fn install_with(ctx: &egui::Context, more: impl FnOnce(&mut egui::FontDefinitions)) {
     let mut fonts = egui::FontDefinitions::default();
     gob_ui::add_icon_font(&mut fonts);
+    more(&mut fonts);
     ctx.set_fonts(fonts);
     apply(ctx, &skin::DEFAULT);
 }
@@ -92,6 +100,16 @@ pub fn apply(ctx: &egui::Context, s: &Skin) {
     v.window_stroke = Stroke::new(1.0, s.line);
     v.selection.bg_fill = s.accent.gamma_multiply(0.45);
     ctx.set_visuals_of(egui::Theme::Dark, v);
+}
+
+/// What a message is written in: the color ScMon sent with it, else the skin's for its style.
+pub fn message_color(m: &scmon_model::ActiveMessage) -> Color32 {
+    let own = m.color.as_deref().and_then(|c| Color32::from_hex(c).ok());
+    own.unwrap_or_else(|| match m.style {
+        scmon_model::MessageStyle::Warning => col::bad(),
+        scmon_model::MessageStyle::Caution => col::warn(),
+        scmon_model::MessageStyle::Notice => col::glow(),
+    })
 }
 
 /// Green → amber → red by how full `ratio` is (higher is better).

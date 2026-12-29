@@ -3,8 +3,11 @@
 
 mod about;
 mod access;
+mod messages;
+mod overlay;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
@@ -48,19 +51,25 @@ enum Page {
     Game,
     Api,
     Access,
+    Messages,
+    Overlay,
     Forwarding,
     Osc,
     About,
 }
 
 /// Shows the window from the tray thread.
+#[derive(Clone)]
 struct Shower {
     window: Option<Window>,
     ctx: egui::Context,
+    /// `ScMonApp::to_tray`: called off once the window is asked for.
+    to_tray: Arc<AtomicBool>,
 }
 
 impl crate::tray::WindowControl for Shower {
     fn show(&self) {
+        self.to_tray.store(false, Ordering::SeqCst);
         match self.window {
             Some(w) => platform::show_window(w),
             None => self
@@ -86,6 +95,10 @@ pub struct ScMonApp {
     first_passphrase: Option<String>,
     usage: crate::usage::UsageMeter,
     trimmer: crate::usage::Trimmer,
+    /// Started in the tray, and the window is not there yet: see `logic`.
+    to_tray: Arc<AtomicBool>,
+    /// The first frame was drawn.
+    drawn: bool,
     updater: crate::update::Updater,
     /// The logo of the About page.
     logo: about::Logo,
@@ -95,6 +108,11 @@ pub struct ScMonApp {
     new_token: Option<String>,
     /// The program's access request on screen.
     consent: Option<access::Consent>,
+    overlay: crate::overlay::Overlay,
+    /// Which skin the overlay wears.
+    overlay_look: sc_ui::switcher::Switcher,
+    /// The overlay's new key combination is being pressed.
+    overlay_key_wait: bool,
 }
 
 impl ScMonApp {
@@ -104,7 +122,8 @@ impl ScMonApp {
         instance: platform::InstanceEvent,
         minimized: bool,
     ) -> Self {
-        sc_ui::install(&cc.egui_ctx);
+        sc_ui::install_with(&cc.egui_ctx, crate::overlay::add_fonts);
+        cc.egui_ctx.add_plugin(SmallTextures);
 
         let settings = hub.settings();
         let mut i18n = I18n::new(crate::LANGUAGES, None);
@@ -128,31 +147,28 @@ impl ScMonApp {
                 i18n.tr("state-red"),
             ],
         };
-        crate::tray::spawn(
-            hub.clone(),
-            captions,
-            Shower {
-                window,
-                ctx: cc.egui_ctx.clone(),
-            },
-        );
-        let shower = Shower {
+        let to_tray = Arc::new(AtomicBool::new(minimized));
+        let access = Shower {
             window,
             ctx: cc.egui_ctx.clone(),
+            to_tray: to_tray.clone(),
         };
+        crate::tray::spawn(hub.clone(), captions, access.clone());
+        let shower = access.clone();
         platform::listen_instance(
             instance,
             Box::new(move || crate::tray::WindowControl::show(&shower)),
         );
         // A program's access request brings the window up.
-        let shower = Shower {
-            window,
-            ctx: cc.egui_ctx.clone(),
-        };
         let _ = hub
             .access
             .wake
-            .set(Box::new(move || crate::tray::WindowControl::show(&shower)));
+            .set(Box::new(move || crate::tray::WindowControl::show(&access)));
+        let ctx = cc.egui_ctx.clone();
+        let _ = hub
+            .messages
+            .wake
+            .set(Box::new(move || ctx.request_repaint()));
 
         let mut app = Self {
             hub,
@@ -168,11 +184,16 @@ impl ScMonApp {
             first_passphrase: None,
             usage: Default::default(),
             trimmer: Default::default(),
+            to_tray,
+            drawn: false,
             updater: Default::default(),
             logo: about::Logo::default(),
             token_editor: None,
             new_token: None,
             consent: None,
+            overlay: Default::default(),
+            overlay_look: Default::default(),
+            overlay_key_wait: false,
         };
         // A new version found on start installs right away (Windows: the setup's UAC prompt).
         if app.draft.general.check_updates && crate::update::enabled() {
@@ -260,12 +281,14 @@ impl ScMonApp {
 
     // ---------------------------------------------------------------- pages
 
-    const PAGES: [(Page, &'static str, &'static str); 8] = [
+    const PAGES: [(Page, &'static str, &'static str); 10] = [
         (Page::Status, icon::PULSE, "nav-status"),
         (Page::General, icon::GEAR_SIX, "nav-general"),
         (Page::Game, icon::GAME_CONTROLLER, "nav-game"),
         (Page::Api, icon::PLUGS_CONNECTED, "nav-api"),
         (Page::Access, icon::SHIELD_CHECK, "nav-access"),
+        (Page::Messages, icon::WARNING, "nav-messages"),
+        (Page::Overlay, icon::STACK, "nav-overlay"),
         (Page::Forwarding, icon::CLOUD_ARROW_UP, "nav-forwarding"),
         (Page::Osc, icon::BROADCAST, "nav-osc"),
         (Page::About, icon::INFO, "nav-about"),
@@ -983,7 +1006,38 @@ fn random_token() -> String {
     out
 }
 
+/// egui makes the texture of its glyphs as wide as the graphics card can (16384 pixels), nearly
+/// all of it empty: megabytes in memory, in the driver and on the card. For every window alike,
+/// or each frame would make it anew. The side is also its greatest height: room for the overlay's
+/// biggest letters on a 4K screen.
+struct SmallTextures;
+
+impl SmallTextures {
+    const SIDE: usize = 4096;
+}
+
+impl egui::Plugin for SmallTextures {
+    fn debug_name(&self) -> &'static str {
+        "small textures"
+    }
+
+    fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        // Only in a window's first pass; without it egui keeps what it had.
+        if let Some(side) = &mut input.max_texture_side {
+            *side = (*side).min(Self::SIDE);
+        }
+    }
+}
+
+/// How often the overlay looks which window is in front.
+const OVERLAY_EVERY: Duration = Duration::from_millis(250);
+
 impl eframe::App for ScMonApp {
+    /// Nothing: the overlay's windows are transparent, and this one's panels cover all of it.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // The close button hides the window in the tray; Quit is in the tray menu.
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -1006,6 +1060,18 @@ impl eframe::App for ScMonApp {
                 }
             }
         }
+        if self.overlay_tick(ctx) {
+            // Soon enough after the game comes to the front.
+            ctx.request_repaint_after(OVERLAY_EVERY);
+        }
+        // eframe shows the window once its first frame is drawn (not every pass draws), whatever
+        // it was before: into the tray (again) after it, unless it was asked for meanwhile.
+        if self.drawn
+            && self.to_tray.swap(false, Ordering::SeqCst)
+            && let Some(w) = self.window
+        {
+            platform::hide_to_tray(w);
+        }
         let in_tray = self.window.is_some_and(platform::in_tray);
         if let Some(after) = self.trimmer.tick(in_tray) {
             ctx.request_repaint_after(after);
@@ -1016,6 +1082,11 @@ impl eframe::App for ScMonApp {
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.drawn = true;
+        if self.to_tray.load(Ordering::SeqCst) {
+            root.ctx().request_repaint();
+            return;
+        }
         if self.window.is_some_and(platform::in_tray) {
             return;
         }
@@ -1058,6 +1129,8 @@ impl eframe::App for ScMonApp {
                 Page::Game => self.game_page(ui),
                 Page::Api => self.api_page(ui),
                 Page::Access => self.access_page(ui),
+                Page::Messages => self.messages_page(ui),
+                Page::Overlay => self.overlay_page(ui),
                 Page::Forwarding => self.forwarding_page(ui),
                 Page::Osc => self.osc_page(ui),
                 Page::General => self.general_page(ui),

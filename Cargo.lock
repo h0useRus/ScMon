@@ -4346,6 +4346,16 @@ version = "0.1.0"
 dependencies = [
  "egui 0.37.0",
  "gob-ui",
+ "scmon-model",
+]
+
+[[package]]
+name = "sc-voice"
+version = "0.1.0"
+dependencies = [
+ "scmon-model",
+ "sha2",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -4359,6 +4369,7 @@ dependencies = [
  "jni",
  "libc",
  "sc-ui",
+ "sc-voice",
  "scmon-client",
  "scmon-model",
  "serde",
@@ -4401,6 +4412,7 @@ dependencies = [
  "reqwest",
  "rosc",
  "sc-ui",
+ "sc-voice",
  "scmon-model",
  "semver",
  "serde",

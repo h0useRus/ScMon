@@ -148,6 +148,8 @@ pub struct CoPilot {
     pub cmd: Commander,
     /// Ground proximity warnings (own thread and stream).
     pub messages: crate::messages::Messages,
+    /// Told that this ScMon sends no messages.
+    old_told: bool,
     /// The screen shown in the main window (index in the layout).
     pub screen: usize,
     /// The layout editor is on.
@@ -193,8 +195,6 @@ pub struct CoPilot {
     /// The search for ScMon on the local network (phones and tablets).
     pub finder: crate::connect::Finder,
     show_settings: bool,
-    /// The Messages tab of the settings, else the general one.
-    message_tab: bool,
     draft: Settings,
     fullscreen: bool,
     skin: crate::skin::Switcher,
@@ -267,7 +267,8 @@ impl CoPilot {
         let ctx = cc.egui_ctx.clone();
         let live = Live::start(&client, RESOURCES, STREAM_HZ, move || ctx.request_repaint());
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
-        let messages = crate::messages::Messages::start(&client, &settings, cc.egui_ctx.clone());
+        let messages =
+            crate::messages::Messages::start(&client, &settings.url, cc.egui_ctx.clone());
         settings.layout.normalize();
         let screen = settings
             .layout
@@ -298,6 +299,7 @@ impl CoPilot {
             armed: None,
             actions_asked: None,
             actions_rx: None,
+            old_told: false,
             toast: None,
             auth: None,
             auth_cancel: Default::default(),
@@ -308,7 +310,6 @@ impl CoPilot {
             refused: false,
             finder: Default::default(),
             show_settings: false,
-            message_tab: false,
             fullscreen: false,
             skin: Default::default(),
             #[cfg(debug_assertions)]
@@ -338,7 +339,9 @@ impl CoPilot {
             c.request_repaint()
         });
         self.cmd = Commander::new(self.client.clone(), ctx.clone());
-        self.messages = crate::messages::Messages::start(&self.client, &self.settings, ctx.clone());
+        self.messages =
+            crate::messages::Messages::start(&self.client, &self.settings.url, ctx.clone());
+        self.old_told = false;
         self.game_actions = None;
         self.actions_rx = None;
     }
@@ -472,6 +475,11 @@ impl CoPilot {
     /// The access request's answer: the token is kept and used from now on.
     fn poll_access(&mut self, ctx: &egui::Context) {
         self.poll_own(ctx);
+        if self.messages.too_old() && !self.old_told {
+            self.old_told = true;
+            let text = self.tr("messages-old-scmon");
+            self.toast = Some((text, col::warn(), Instant::now()));
+        }
         let Some(rx) = &self.auth else {
             // Refused by ScMon and no own token to be had: ask the player once by itself.
             let refused = self.live.denied.is_some() || self.refused;
@@ -912,124 +920,6 @@ impl CoPilot {
         }
     }
 
-    /// The Messages tab: the voice, then every message with its switches and a try-out.
-    fn message_settings(&mut self, ui: &mut egui::Ui) {
-        let sound = crate::platform::SOUND;
-        if sound {
-            let label = self.i18n.tr("set-sound");
-            ui.add(sc_ui::switch(&mut self.draft.sound, label))
-                .on_hover_text(self.i18n.tr("set-sound-hint"));
-            ui.horizontal(|ui| {
-                ui.label(self.i18n.tr("set-voice"));
-                let name = |v: &str| {
-                    self.i18n.tr(if v == crate::voice::MALE {
-                        "voice-male"
-                    } else {
-                        "voice-female"
-                    })
-                };
-                let current = name(&self.draft.voice);
-                let options = [crate::voice::FEMALE, crate::voice::MALE].map(|v| (v, name(v)));
-                egui::ComboBox::from_id_salt("voice")
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for (id, name) in options {
-                            ui.selectable_value(&mut self.draft.voice, id.into(), name);
-                        }
-                    });
-                let text = format!("{}  {}", icon::PLAY, self.i18n.tr("voice-alien"));
-                if ui
-                    .button(text)
-                    .on_hover_text(self.i18n.tr("voice-alien-hint"))
-                    .clicked()
-                {
-                    self.messages.say_alien(&self.draft.voice);
-                }
-            });
-            ui.add_space(8.0);
-        }
-        egui::Grid::new("messages")
-            .num_columns(5)
-            .spacing([16.0, 8.0])
-            .show(ui, |ui| {
-                let heads = [
-                    "msg-name",
-                    "msg-threshold",
-                    "msg-show",
-                    if sound { "set-voice" } else { "" },
-                    "msg-test",
-                ];
-                for key in heads {
-                    let text = if key.is_empty() {
-                        String::new()
-                    } else {
-                        self.i18n.tr(key)
-                    };
-                    ui.label(RichText::new(text).color(col::muted()));
-                }
-                ui.end_row();
-                for m in crate::messages::Message::LISTED {
-                    let about = self.i18n.tr(&format!("msg-{}", m.id().replace('_', "-")));
-                    ui.label(RichText::new(m.label()).color(crate::pfd::message_color(m)))
-                        .on_hover_text(&about);
-                    let before = self.draft.messages.get(m.id()).copied();
-                    let mut on = before.unwrap_or_default();
-                    self.threshold_field(ui, m, &mut on);
-                    ui.add(sc_ui::switch(&mut on.show, ""));
-                    if sound {
-                        let usable = on.show && self.draft.sound;
-                        ui.add_enabled(usable, sc_ui::switch(&mut on.voice, ""));
-                    } else {
-                        ui.label("");
-                    }
-                    if on != before.unwrap_or_default() {
-                        self.draft.messages.insert(m.id().into(), on);
-                    }
-                    if ui
-                        .button(icon::PLAY)
-                        .on_hover_text(self.i18n.tr("msg-test-hint"))
-                        .clicked()
-                    {
-                        self.messages.try_out(m, &self.draft.voice);
-                    }
-                    ui.end_row();
-                }
-            });
-    }
-
-    /// Where a message begins; nothing for one without a value. The low one of a pair stays above
-    /// the critical one.
-    fn threshold_field(
-        &self,
-        ui: &mut egui::Ui,
-        m: crate::messages::Message,
-        on: &mut crate::messages::Switches,
-    ) {
-        use crate::messages::{Message, threshold};
-        let Some(t) = m.threshold() else {
-            ui.label("");
-            return;
-        };
-        let other = |m| threshold(&self.draft.messages, m);
-        let (min, max) = match m {
-            Message::HullLow => (other(Message::HullCritical) + t.step, t.max),
-            Message::ShieldsLow => (other(Message::ShieldsCritical) + t.step, t.max),
-            Message::HullCritical => (t.min, other(Message::HullLow) - t.step),
-            Message::ShieldsCritical => (t.min, other(Message::ShieldsLow) - t.step),
-            _ => (t.min, t.max),
-        };
-        let mut value = other(m);
-        let field = sc_ui::Spin::new(&mut value)
-            .range(min..=max.max(min))
-            .step(t.step)
-            .decimals(0)
-            .suffix(t.unit)
-            .width(86.0);
-        if ui.add(field).changed() {
-            on.threshold = Some(value).filter(|v| *v != t.default);
-        }
-    }
-
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -1042,31 +932,11 @@ impl CoPilot {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for (glyph, key, messages) in [
-                        (icon::GEAR, "set-tab-general", false),
-                        (icon::WARNING, "set-tab-messages", true),
-                    ] {
-                        let caption = self.tr(key);
-                        if self
-                            .tab(ui, self.message_tab == messages, glyph, &caption)
-                            .clicked()
-                        {
-                            self.message_tab = messages;
-                        }
-                    }
-                });
-                ui.add_space(8.0);
                 // A high zoom leaves little height: the rows scroll, Save is always in reach.
                 let room = (ui.ctx().content_rect().height() - 170.0).max(80.0);
                 egui::ScrollArea::vertical()
-                    .id_salt(self.message_tab)
                     .max_height(room)
                     .show(ui, |ui| {
-                        if self.message_tab {
-                            self.message_settings(ui);
-                            return;
-                        }
                         egui::Grid::new("set")
                             .num_columns(2)
                             .spacing([12.0, 8.0])
@@ -1133,28 +1003,13 @@ impl CoPilot {
                                     });
                                 ui.end_row();
                                 ui.label(self.i18n.tr("set-skin"));
-                                let label = |id: &str| match sc_ui::skin::by_id(id) {
-                                    Some(s) if !s.name.is_empty() => s.name.to_string(),
-                                    Some(_) => self.i18n.tr("skin-default"),
-                                    None => self.i18n.tr("skin-auto"),
-                                };
-                                let current = label(&self.draft.skin);
-                                let ids = std::iter::once(crate::skin::AUTO)
-                                    .chain(sc_ui::skin::SKINS.iter().map(|s| s.id));
-                                let options: Vec<_> = ids.map(|id| (id, label(id))).collect();
-                                egui::ComboBox::from_id_salt("skin")
-                                    .selected_text(current)
-                                    .show_ui(ui, |ui| {
-                                        for (id, name) in options {
-                                            ui.selectable_value(
-                                                &mut self.draft.skin,
-                                                id.into(),
-                                                name,
-                                            );
-                                        }
-                                    })
-                                    .response
-                                    .on_hover_text(self.i18n.tr("set-skin-hint"));
+                                sc_ui::switcher::choice(
+                                    ui,
+                                    &mut self.draft.skin,
+                                    &self.i18n.tr("skin-auto"),
+                                    &self.i18n.tr("skin-default"),
+                                )
+                                .on_hover_text(self.i18n.tr("set-skin-hint"));
                                 ui.end_row();
                                 ui.label(self.i18n.tr("set-zoom"));
                                 ui.add(
@@ -1221,7 +1076,6 @@ impl CoPilot {
             self.draft.journal_hidden = self.settings.journal_hidden.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
-            self.messages.apply(&self.settings);
             if !crate::MOBILE {
                 ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
             }

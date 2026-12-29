@@ -15,16 +15,17 @@
 //!
 //! While the quantum drive aligns or travels, the quantum display (crate::qtd) takes the page.
 
+use std::sync::Arc;
+
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
 use sc_ui::{Skinned as _, col};
 use scmon_model::{
-    Assist, Assists, Boost, Controls, CrewRole, Flight, HeadingMarker, Quantum, Shields,
-    VehicleKind,
+    ActiveMessage, Assist, Assists, Boost, Controls, CrewRole, Flight, HeadingMarker, MessageStyle,
+    Quantum, Shields, VehicleKind,
 };
-
-use crate::messages::{Message, Shown};
 
 use crate::flight::fmt_dist;
 
@@ -44,7 +45,7 @@ pub struct PfdData<'a> {
     /// The heading marker set through ScMon's API (purple diamond on the heading tape).
     pub marker: Option<&'a HeadingMarker>,
     /// The terrain message in force.
-    pub terrain: Option<Message>,
+    pub terrain: Option<&'a ActiveMessage>,
     /// The operator mode's short name (QT, FLT, GUN...), the first cell of the mode row.
     pub op_mode: Option<&'static str>,
     /// In space: boost reserve and shields.
@@ -662,10 +663,10 @@ pub(crate) fn smooth(ctx: &egui::Context, key: &str, target: f32, wrap: bool) ->
 }
 
 /// The ground proximity warning in the lower half of the attitude: red PULL UP, amber caution.
-fn terrain_box(p: &Painter, r: Rect, m: Message, fs: f32) {
-    let color = message_color(m);
+fn terrain_box(p: &Painter, r: Rect, m: &ActiveMessage, fs: f32) {
+    let color = sc_ui::message_color(m);
     let size = fs * 1.6;
-    let galley = p.layout_no_wrap(m.label().to_string(), font(size), color);
+    let galley = message_text(p, m, size, r.width() * 0.9);
     let at = pos2(r.center().x, r.top() + r.height() * 0.72);
     let b = Rect::from_center_size(at, galley.size() + vec2(size * 0.9, size * 0.45));
     p.skin_fill(b, 3.0, col::deep());
@@ -765,34 +766,40 @@ fn fuel_readout(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
     }
 }
 
-/// Amber for a caution, red for a warning.
-pub fn message_color(m: Message) -> Color32 {
-    if m.is_caution() {
-        col::warn()
-    } else {
-        col::bad()
-    }
+/// A message in one line, cut to `width`: a contract's title may be long.
+fn message_text(p: &Painter, m: &ActiveMessage, size: f32, width: f32) -> Arc<egui::Galley> {
+    let color = sc_ui::message_color(m);
+    let mut job = LayoutJob::simple_singleline(m.text.clone(), font(size), color);
+    job.wrap = TextWrapping::truncate_at_width(width.max(size));
+    p.layout_job(job)
 }
 
 /// The warning area of a display: a bold border around `display` (red, or amber when there are
-/// only cautions) and the warnings in boxes in the top half of `area` (one under another; flashing ones blink). Empty: nothing.
-pub fn warning_area(p: &Painter, display: Rect, area: Rect, warnings: &[Shown], fs: f32, t: f64) {
+/// only cautions; none for news) and the messages in boxes in the top half of `area` (one under another; flashing ones blink). Empty: nothing.
+pub fn warning_area(
+    p: &Painter,
+    display: Rect,
+    area: Rect,
+    warnings: &[ActiveMessage],
+    fs: f32,
+    t: f64,
+) {
     if warnings.is_empty() {
         return;
     }
-    let worst = warnings.iter().find(|w| !w.message.is_caution());
-    p.skin_frame(
-        display,
-        4.0,
-        Stroke::new(3.0, message_color(worst.unwrap_or(&warnings[0]).message)),
-        StrokeKind::Outside,
-    );
+    let first = |style| warnings.iter().find(|w| w.style == style);
+    let worst = first(MessageStyle::Warning).or_else(|| first(MessageStyle::Caution));
+    if let Some(worst) = worst {
+        let line = Stroke::new(3.0, sc_ui::message_color(worst));
+        p.skin_frame(display, 4.0, line, StrokeKind::Outside);
+    }
     let blink_off = (t * 2.5).fract() > 0.6;
     let size = fs * 1.4;
     let mut y = area.top() + area.height() * 0.22;
-    for w in warnings {
-        let c = message_color(w.message);
-        let g = p.layout_no_wrap(w.message.label().to_string(), font(size), c);
+    // More would cover the display; the most urgent come first.
+    for w in warnings.iter().take(4) {
+        let c = sc_ui::message_color(w);
+        let g = message_text(p, w, size, area.width() * 0.9);
         let b = Rect::from_center_size(pos2(area.center().x, y), g.size() + vec2(size, size * 0.5));
         if !(w.flashing && blink_off) {
             p.skin_fill(b, 3.0, Color32::from_black_alpha(200));

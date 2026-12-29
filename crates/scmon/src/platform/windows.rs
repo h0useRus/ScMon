@@ -166,6 +166,339 @@ pub fn tray_icon_size() -> u32 {
     unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16) as u32
 }
 
+// ------------------------------------------------------------------- overlay
+
+fn screen_of(hwnd: HWND) -> Option<super::Screen> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries; `info` is a valid structure with its size set.
+    let ok =
+        unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) };
+    let r = info.rcMonitor;
+    ok.as_bool().then_some(super::Screen {
+        x: r.left,
+        y: r.top,
+        width: r.right - r.left,
+        height: r.bottom - r.top,
+    })
+}
+
+/// A window without its frame: all of the screen for a borderless one.
+fn inside_of(hwnd: HWND) -> Option<super::Screen> {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let (mut r, mut at) = (RECT::default(), POINT::default());
+    // SAFETY: plain queries into the two structures; a window that is gone by now fails.
+    let ok =
+        unsafe { GetClientRect(hwnd, &mut r).is_ok() && ClientToScreen(hwnd, &mut at).as_bool() };
+    (ok && r.right > 0 && r.bottom > 0).then_some(super::Screen {
+        x: at.x,
+        y: at.y,
+        width: r.right,
+        height: r.bottom,
+    })
+}
+
+/// The program whose window has the focus, and where that window's inside is.
+pub fn front_window() -> Option<(u32, super::Screen)> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0;
+    // SAFETY: plain queries; a window that is gone by now gives pid 0.
+    let hwnd = unsafe {
+        let hwnd = GetForegroundWindow();
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        hwnd
+    };
+    (pid != 0).then(|| Some((pid, inside_of(hwnd)?)))?
+}
+
+/// The picture in `area` of the desktop, without what this program itself shows on top there.
+pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC, SRCCOPY, SelectObject,
+    };
+    let (width, height) = (area.width, area.height);
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let size = width as usize * height as usize;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            // Negative: the first row is the top one.
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: everything made here is freed here, in the opposite order; `bits` points to
+    // `size` pixels of 4 bytes as long as `bitmap` lives, and GDI is done with them after
+    // GdiFlush.
+    let bgrx = unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
+        let memory = CreateCompatibleDC(Some(screen));
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+        let mut pixels = None;
+        if let Ok(bitmap) = bitmap {
+            let before = SelectObject(memory, bitmap.into());
+            let copied = BitBlt(
+                memory,
+                0,
+                0,
+                width,
+                height,
+                Some(screen),
+                area.x,
+                area.y,
+                SRCCOPY,
+            );
+            let _ = GdiFlush();
+            if copied.is_ok() && !bits.is_null() {
+                pixels = Some(std::slice::from_raw_parts(bits.cast::<[u8; 4]>(), size).to_vec());
+            }
+            SelectObject(memory, before);
+            let _ = DeleteObject(bitmap.into());
+        }
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        pixels
+    };
+    let mut bgrx = bgrx?;
+    for (_, r) in own_overlays() {
+        let across = |v: i32| (v - area.x).clamp(0, width) as usize;
+        let down = |v: i32| (v - area.y).clamp(0, height) as usize;
+        for y in down(r.top)..down(r.bottom) {
+            let row = y * width as usize;
+            bgrx[row + across(r.left)..row + across(r.right)].fill([0; 4]);
+        }
+    }
+    let channel = |c: usize| bgrx.iter().map(|p| p[c]).collect();
+    Some(crate::scan::Picture {
+        width: width as usize,
+        height: height as usize,
+        red: channel(2),
+        green: channel(1),
+        blue: channel(0),
+    })
+}
+
+/// This program's windows on top of everything, the overlay's, and where they are.
+fn own_overlays() -> Vec<(HWND, windows::Win32::Foundation::RECT)> {
+    use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+        IsWindowVisible, WS_EX_TOPMOST,
+    };
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `found` is the vector below, alive during EnumWindows and used by nothing
+        // else meanwhile; the rest are queries.
+        unsafe {
+            let (mut pid, mut r) = (0, RECT::default());
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let on_top = || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+            if pid == std::process::id()
+                && IsWindowVisible(hwnd).as_bool()
+                && on_top()
+                && GetWindowRect(hwnd, &mut r).is_ok()
+            {
+                (*(found.0 as *mut Vec<(HWND, RECT)>)).push((hwnd, r));
+            }
+        }
+        TRUE
+    }
+    let mut found: Vec<(HWND, RECT)> = Vec::new();
+    // SAFETY: the callback only runs during this call, with the pointer to `found`.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut found as isize)) };
+    found
+}
+
+/// Takes away what Windows draws around the overlay's windows: winit asks for a shadow for every
+/// window without a title bar, with which come a thin frame, round corners and a dark line on
+/// top. A window cut to a shape of its own gets none of it; without its first row the line is
+/// gone too. To be done again when the size changes.
+pub fn plain_overlays() {
+    use windows::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        DwmSetWindowAttribute,
+    };
+    use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+    for (hwnd, r) in own_overlays() {
+        for (what, value) in [
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32),
+            (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+        ] {
+            // SAFETY: both attributes are 4 bytes, read during the call. Windows 10 does not
+            // know them and refuses.
+            let _ = unsafe { DwmSetWindowAttribute(hwnd, what, (&raw const value).cast(), 4) };
+        }
+        // SAFETY: the region belongs to the window once it is taken, else it is freed here.
+        unsafe {
+            let shape = CreateRectRgn(0, 1, r.right - r.left, r.bottom - r.top);
+            if SetWindowRgn(hwnd, Some(shape), true) == 0 {
+                let _ = DeleteObject(shape.into());
+            }
+        }
+    }
+}
+
+/// The inside of the process's window (its largest visible one).
+pub fn process_picture(pid: u32) -> Option<super::Screen> {
+    use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+    struct Search {
+        pid: u32,
+        best: Option<(i64, HWND)>,
+    }
+    unsafe extern "system" fn look(hwnd: HWND, search: LPARAM) -> windows::core::BOOL {
+        // SAFETY: `search` is the `Search` below, alive during EnumWindows and used by nothing
+        // else meanwhile; the rest are queries.
+        unsafe {
+            let search = &mut *(search.0 as *mut Search);
+            let (mut pid, mut r) = (0, RECT::default());
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == search.pid
+                && IsWindowVisible(hwnd).as_bool()
+                && !IsIconic(hwnd).as_bool()
+                && GetWindowRect(hwnd, &mut r).is_ok()
+            {
+                let area = i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
+                if search.best.is_none_or(|(a, _)| area > a) {
+                    search.best = Some((area, hwnd));
+                }
+            }
+        }
+        TRUE
+    }
+    let mut search = Search { pid, best: None };
+    // SAFETY: the callback only runs during this call, with the pointer to `search`.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
+    inside_of(search.best?.1)
+}
+
+pub fn window_screen(window: Window) -> Option<super::Screen> {
+    screen_of(window.hwnd())
+}
+
+/// A system-wide key combination, on a thread of its own: Windows tells it when the keys are
+/// pressed (`RegisterHotKey`), no key is watched.
+pub struct HotkeyThread {
+    thread: u32,
+    refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Another combination: its modifiers in `wParam`, its key in `lParam` (0: none).
+const WM_SET_HOTKEY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+pub fn hotkey(pressed: Box<dyn Fn() + Send>) -> Option<HotkeyThread> {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        HOT_KEY_MODIFIERS, RegisterHotKey, UnregisterHotKey,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, WM_HOTKEY,
+    };
+    const ID: i32 = 1;
+    let refused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (tell, told) = std::sync::mpsc::channel();
+    let flag = refused.clone();
+    std::thread::Builder::new()
+        .name("hotkey".into())
+        .spawn(move || {
+            let mut msg = MSG::default();
+            // SAFETY: the thread's own message queue (PeekMessage makes it before anyone posts
+            // to it) and its own hot key.
+            unsafe {
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let _ = tell.send(GetCurrentThreadId());
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    match msg.message {
+                        WM_HOTKEY => pressed(),
+                        WM_SET_HOTKEY => {
+                            let _ = UnregisterHotKey(None, ID);
+                            let key = msg.lParam.0 as u32;
+                            let failed = key != 0
+                                && RegisterHotKey(
+                                    None,
+                                    ID,
+                                    HOT_KEY_MODIFIERS(msg.wParam.0 as u32),
+                                    key,
+                                )
+                                .inspect_err(|e| log::warn!("the overlay's hot key: {e}"))
+                                .is_err();
+                            flag.store(failed, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .inspect_err(|e| log::warn!("the hot key's thread: {e}"))
+        .ok()?;
+    Some(HotkeyThread {
+        thread: told.recv().ok()?,
+        refused,
+    })
+}
+
+impl HotkeyThread {
+    pub fn set(&self, key: Option<scmon_model::Hotkey>) {
+        use scmon_model::HotkeyKey;
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_F1,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
+        let (mut mods, mut vk) = (MOD_NOREPEAT, 0);
+        if let Some(k) = key {
+            for (on, m) in [
+                (k.ctrl, MOD_CONTROL),
+                (k.alt, MOD_ALT),
+                (k.shift, MOD_SHIFT),
+            ] {
+                if on {
+                    mods |= m;
+                }
+            }
+            // The virtual key of a letter or a digit is its character.
+            vk = match k.key {
+                HotkeyKey::Char(c) => c as u32,
+                HotkeyKey::F(n) => u32::from(VK_F1.0) + u32::from(n) - 1,
+            };
+        }
+        // SAFETY: only posts numbers to the thread above, which lives as long as the program.
+        let _ = unsafe {
+            PostThreadMessageW(
+                self.thread,
+                WM_SET_HOTKEY,
+                WPARAM(mods.0 as usize),
+                LPARAM(vk as isize),
+            )
+        };
+    }
+
+    /// Another program has the combination.
+    pub fn refused(&self) -> bool {
+        self.refused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 // ------------------------------------------------------------------ registry
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";

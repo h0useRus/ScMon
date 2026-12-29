@@ -6,7 +6,8 @@
 //! The drawings are our own (no logos, no game assets).
 //!
 //! The current skin belongs to the UI thread: [`crate::apply`] sets it, [`col`] reads its
-//! colors, [`Skinned`] draws boxes with its corners. ScMon never changes it (the default).
+//! colors, [`Skinned`] draws boxes with its corners. ScMon's window keeps the default; its overlay
+//! draws in the vehicle's ([`with`]).
 
 use std::cell::Cell;
 
@@ -487,6 +488,14 @@ pub fn current() -> Skin {
 
 pub(crate) fn set_current(skin: Skin) {
     CURRENT.set(skin);
+}
+
+/// Draws something in another skin than the rest of the program.
+pub fn with<R>(skin: Skin, draw: impl FnOnce() -> R) -> R {
+    let before = CURRENT.replace(skin);
+    let out = draw();
+    CURRENT.set(before);
+    out
 }
 
 /// The current skin's colors.

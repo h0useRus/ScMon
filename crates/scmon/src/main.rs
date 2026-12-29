@@ -18,9 +18,12 @@ mod hub;
 mod icon_art;
 mod logfile;
 mod map;
+mod messages;
 mod osc;
+mod overlay;
 mod platform;
 mod resources;
+mod scan;
 mod settings;
 mod status;
 mod sticks;
@@ -59,6 +62,7 @@ pub fn now_ms() -> i64 {
 /// Checks, saves and applies new settings (the window, `/system/config`).
 pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), String> {
     next.game.passphrase = game::parse_passphrase(&next.game.passphrase)?.unwrap_or_default();
+    next.overlay = next.overlay.checked()?;
     if next.api.port == 0 {
         return Err("the API port cannot be 0".into());
     }
@@ -172,6 +176,8 @@ fn main() -> eframe::Result {
     }
     let link = Arc::new(GameLink::new());
     start_core(hub.clone(), link);
+    messages::start(hub.clone());
+    scan::start(hub.clone());
 
     if args.iter().any(|a| a == "--headless") {
         // No window, no tray: for servers and tests.
@@ -188,6 +194,9 @@ fn main() -> eframe::Result {
             .with_inner_size([720.0, 560.0])
             .with_min_inner_size([560.0, 420.0])
             .with_visible(!minimized)
+            // The overlay's windows take this window's GL config: they need one with alpha.
+            // This window's own panels cover all of it.
+            .with_transparent(true)
             .with_icon(icon),
         ..Default::default()
     };
@@ -224,6 +233,8 @@ mod tests {
         let text = [
             include_str!("app.rs"),
             include_str!("app/access.rs"),
+            include_str!("app/messages.rs"),
+            include_str!("app/overlay.rs"),
             include_str!("update.rs"),
         ]
         .concat();
@@ -236,5 +247,13 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "keys missing in en.ftl: {missing:?}");
+        // The Messages page puts these together.
+        for (group, list) in scmon_model::Message::GROUPS {
+            assert!(defined.contains(&*format!("message-group-{group}")));
+            for m in list {
+                let key = format!("message-{}", m.id().replace('_', "-"));
+                assert!(defined.contains(&*key), "{key} is missing in en.ftl");
+            }
+        }
     }
 }

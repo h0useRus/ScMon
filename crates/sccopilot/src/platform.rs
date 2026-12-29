@@ -1,5 +1,4 @@
-//! System bits: one running copy, local time, the UI language, sound and speech (Windows;
-//! Linux has the first three, sound and speech stay off).
+//! System bits: one running copy, local time, the UI language.
 
 #[cfg(windows)]
 pub fn claim_instance() -> bool {
@@ -131,7 +130,6 @@ pub fn system_language() -> &'static str {
     if lang.starts_with("ru") { "ru" } else { "en" }
 }
 
-/// Plays a WAV file to the end; false when it could not be played.
 /// The window of ours with this title without the thin border and the rounded corners Windows 11
 /// draws around every window (`on`), or with them again. Returns whether the window was found.
 #[cfg(windows)]
@@ -166,65 +164,15 @@ pub fn borderless(_title: &str, _on: bool) -> bool {
     true
 }
 
-/// Plays the spoken warnings: at once, over the one before, without waiting for the end.
-#[cfg(windows)]
-pub struct Player;
-
-#[cfg(windows)]
-impl Player {
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// A wav file; `false` when it cannot be played.
-    pub fn file(&mut self, path: &std::path::Path) -> bool {
-        use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
-        use windows::core::HSTRING;
-        let p = HSTRING::from(path.as_os_str());
-        // SAFETY: a null-terminated path that lives through the call, which loads the file.
-        unsafe { PlaySoundW(&p, None, SND_FILENAME | SND_NODEFAULT | SND_ASYNC).as_bool() }
-    }
-
-    /// One of the built-in clips.
-    pub fn clip(&mut self, wav: &'static [u8]) -> bool {
-        use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
-        use windows::core::PCWSTR;
-        // SAFETY: a whole wav file (tested) that lives as long as the program, as SND_ASYNC needs.
-        unsafe {
-            PlaySoundW(
-                PCWSTR(wav.as_ptr().cast()),
-                None,
-                SND_MEMORY | SND_NODEFAULT | SND_ASYNC,
-            )
-            .as_bool()
-        }
-    }
-}
-
 #[cfg(target_os = "android")]
 pub use crate::android::Player;
 
-/// Linux: no sound yet.
-#[cfg(not(any(windows, target_os = "android")))]
-pub struct Player;
-
-#[cfg(not(any(windows, target_os = "android")))]
-impl Player {
-    pub fn new() -> Self {
-        Self
-    }
-
-    pub fn file(&mut self, _path: &std::path::Path) -> bool {
-        false
-    }
-
-    pub fn clip(&mut self, _wav: &'static [u8]) -> bool {
-        false
-    }
-}
+/// Says the messages, where it can.
+#[cfg(not(target_os = "android"))]
+pub use sc_voice::Player;
 
 /// Whether [Player] makes sound here.
-pub const SOUND: bool = cfg!(any(windows, target_os = "android"));
+pub const SOUND: bool = sc_voice::SOUND || crate::MOBILE;
 
 /// ScMon next to ScCoPilot, if installed.
 pub fn scmon_exe() -> Option<std::path::PathBuf> {
