@@ -18,8 +18,8 @@
 //! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
 //! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
 //! `--hull 0.2` is a damaged ship; `--hull cycle` loses its hull in 60 s and is whole again, in a loop;
-//! `--shields` and `--fuel` the same; `--fault` lights the lamps of the cooler (minor) and the radar
-//! (major), and every 20 s for 3 s the one of a hit. `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
+//! `--shields` and `--fuel` the same; `--fault` lights the lamp of the cooler (minor), and
+//! every 20 s for 3 s the one of a hit and for 4 s the one of the radar (a lock). `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
 
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -616,7 +616,8 @@ impl Mock {
                         shld: ann(!s.shields, true),
                         cool: ann(self.fault, false),
                         qdrv: ann(false, false),
-                        radr: ann(self.fault, true),
+                        // Somebody locks on to the ship.
+                        radr: ann(self.fault && (8.0..12.0).contains(&(t % 20.0)), true),
                         // Never in quantum travel (nothing comes close), like the game.
                         prox: ann(!s.gear_down && !traveling && t % 30.0 < 3.0, true),
                         hit: ann(self.fault && t % 20.0 < 3.0, true),
