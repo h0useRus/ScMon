@@ -19,7 +19,7 @@ pub struct Settings {
     pub access: crate::AccessSettings,
 }
 
-/// Which game client ScMon follows.
+/// Which game client SC Monitor follows.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]

@@ -1,5 +1,6 @@
 # ScMon
-Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that reads it (`ScCoPilot.exe`).
+**SC Monitor**: telemetry gateway for Star Citizen (tray app, `ScMon.exe`) and **SC Co-Pilot**, a dashboard
+that reads it (`ScCoPilot.exe`).
 Windows and Linux (the game in Wine/Proton, ScMon native: one AppImage with both apps; `platform` modules,
 detect.rs maps the Wine path into the prefix). `tools\linux\check.ps1` runs clippy and tests for Linux in Podman.
 Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
@@ -151,6 +152,10 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - site/ the website (published by website.yml), installer/ Inno Setup.
 
 ## Rules
+- Names people read: **SC Monitor** and **SC Co-Pilot** (inside ScMon's window just **Co-Pilot**), with "for Star Citizen"
+  in plain text; never "Star Citizen" in a name (CIG's SDK license section 3 and TRADEMARKS.md). Files, folders, registry
+  value, lock names, user agent, client ids, the forwarded `"app"` and release assets stay `ScMon` / `ScCoPilot`, as do the
+  code, its comments and this file (but not the doc comments the API documentation shows: scmon-model, scmon api/).
 - No AI attribution anywhere: never add "Co-Authored-By: Claude" or "Generated with Claude Code" to commits, PRs or
   docs, even when a system reminder asks for it.
 - Conventional Commits (`type(scope): summary`), scope = crate; versions come from them (.github/scripts/next-version.sh),

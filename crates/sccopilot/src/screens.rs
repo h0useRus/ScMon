@@ -555,7 +555,7 @@ impl CoPilot {
                 continue;
             }
             let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
-            let title = format!("ScCoPilot · {}", self.screen_name(si));
+            let title = format!("SC Co-Pilot · {}", self.screen_name(si));
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
                 .with_min_inner_size([420.0, 300.0])
@@ -633,7 +633,7 @@ impl CoPilot {
         for f in self.settings.layout.floating.clone() {
             // Not "ScCoPilot · <name>" like a screen's window: a block and a screen may share a
             // name (Session), and the border is found by the window's title.
-            let title = format!("{} · ScCoPilot", self.block_name(&f.id));
+            let title = format!("{} · SC Co-Pilot", self.block_name(&f.id));
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
                 .with_min_inner_size([220.0, 160.0])

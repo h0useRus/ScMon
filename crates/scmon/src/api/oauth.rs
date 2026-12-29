@@ -165,7 +165,7 @@ async fn authorize(
 fn waiting_page(id: &str) -> String {
     format!(
         r#"<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>ScMon access request</title>
+<html lang="en"><head><meta charset="utf-8"><title>SC Monitor access request</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 body {{ background:#0b1219; color:#c8d6e0; font:16px system-ui,sans-serif; display:grid;
@@ -175,8 +175,8 @@ main {{ max-width:30rem; padding:2rem; border:1px solid #1d3346; border-radius:6
 h1 {{ color:#3ec7f0; font-size:1.2rem; letter-spacing:.15em; text-transform:uppercase }}
 p {{ color:#8aa3b5 }}
 </style></head>
-<body><main><h1>ScMon access request</h1>
-<p id="text">Approve or deny the request in the ScMon window.</p></main>
+<body><main><h1>SC Monitor access request</h1>
+<p id="text">Approve or deny the request in the SC Monitor window.</p></main>
 <script>
 const poll = async () => {{
   try {{

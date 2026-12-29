@@ -12,10 +12,10 @@ fn main() {
         write_ico(&out);
         let mut res = winresource::WindowsResource::new();
         res.set_icon(out.to_str().unwrap());
-        res.set("ProductName", "ScCoPilot")
+        res.set("ProductName", "SC Co-Pilot")
             .set(
                 "FileDescription",
-                "ScCoPilot - Star Citizen telemetry dashboard",
+                "SC Co-Pilot - telemetry dashboard for Star Citizen",
             )
             .set("InternalName", "ScCoPilot")
             .set("OriginalFilename", "ScCoPilot.exe")

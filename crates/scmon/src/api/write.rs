@@ -202,7 +202,7 @@ pub(super) async fn check_action(c: &Ctx, grant: &Grant, name: &str) -> Result<(
 /// Shown instead of a secret by `GET /system/config`; sent back, it keeps the secret as is.
 pub const HIDDEN: &str = "********";
 
-/// The settings without their secrets: the game passphrase, the tokens ScMon sends or takes,
+/// The settings without their secrets: the game passphrase, the tokens SC Monitor sends or takes,
 /// the salt of the token key.
 fn redacted(mut s: Settings) -> Settings {
     for secret in [
@@ -244,7 +244,7 @@ fn local_only(addr: &SocketAddr) -> Result<(), Fail> {
     }
 }
 
-/// ScMon's settings (only from this computer), the secrets shown as `********`.
+/// SC Monitor's settings (only from this computer), the secrets shown as `********`.
 #[utoipa::path(get, path = "/system/config", tag = "System",
     responses((status = 200, body = Settings), (status = 403, body = ApiError)))]
 pub async fn get_config(
@@ -255,9 +255,9 @@ pub async fn get_config(
     Ok(Json(redacted(c.hub.settings())))
 }
 
-/// Replaces ScMon's settings (only from this computer); missing fields take defaults. Also
+/// Replaces SC Monitor's settings (only from this computer); missing fields take defaults. Also
 /// takes a partial document like `{"game": {"channel": "ptu"}}`, merged into the current one.
-/// A secret sent as `********` stays as it is; tokens and access are changed only in ScMon's
+/// A secret sent as `********` stays as it is; tokens and access are changed only in SC Monitor's
 /// window.
 #[utoipa::path(put, path = "/system/config", tag = "System", request_body = Settings,
     responses((status = 200, body = Settings), (status = 400, body = ApiError), (status = 403, body = ApiError)))]

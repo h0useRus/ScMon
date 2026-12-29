@@ -28,7 +28,7 @@ pub const REPO_URL: &str = "https://github.com/h0useRus/ScMon";
 /// about the user).
 pub(crate) fn new_issue_url() -> String {
     let body = format!(
-        "ScMon {} ({})\n\nWhat happened:\n\nWhat I expected:\n\nSteps:\n",
+        "SC Monitor {} ({})\n\nWhat happened:\n\nWhat I expected:\n\nSteps:\n",
         crate::VERSION,
         std::env::consts::OS
     );

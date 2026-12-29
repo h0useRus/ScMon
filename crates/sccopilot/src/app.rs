@@ -225,7 +225,7 @@ pub(crate) fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
 /// device's random id, for two of the same model.
 fn program(device: Option<String>, own: &str) -> (String, String) {
     let Some(device) = device else {
-        return (COPILOT.into(), "ScCoPilot".into());
+        return (COPILOT.into(), "SC Co-Pilot".into());
     };
     let id: String = device
         .chars()
@@ -240,7 +240,7 @@ fn program(device: Option<String>, own: &str) -> (String, String) {
         .collect();
     (
         format!("{COPILOT}-{id}-{own}"),
-        format!("ScCoPilot · {device} ({own})"),
+        format!("SC Co-Pilot · {device} ({own})"),
     )
 }
 
@@ -1039,7 +1039,7 @@ impl CoPilot {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(crate::DONATE_URL));
                             }
                             ui.label(
-                                RichText::new(format!("ScCoPilot {}", crate::VERSION))
+                                RichText::new(format!("{} {}", crate::APP_NAME, crate::VERSION))
                                     .small()
                                     .color(col::muted()),
                             );

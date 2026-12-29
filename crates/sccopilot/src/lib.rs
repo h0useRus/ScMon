@@ -36,7 +36,7 @@ mod telemetry;
 mod weaponsview;
 mod widgets;
 
-pub const APP_NAME: &str = "ScCoPilot";
+pub const APP_NAME: &str = "SC Co-Pilot";
 /// A phone or tablet: one window that fills the screen, touch, ScMon on another computer.
 pub const MOBILE: bool = cfg!(target_os = "android");
 pub const VERSION: &str = env!("SCMON_VERSION");

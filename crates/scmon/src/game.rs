@@ -400,7 +400,7 @@ fn fail(hub: &Hub, port: u16, status: &tonic::Status) {
         Code::Unauthenticated => {
             hub.update_link(|l| l.auth_rejected = true);
             "the game refused the telemetry passphrase: copy it from Options > Comms, FOIP, VR & \
-             Head Tracking > Game Telemetry Passphrase into ScMon's Game settings"
+             Head Tracking > Game Telemetry Passphrase into SC Monitor's Game settings"
                 .to_string()
         }
         Code::ResourceExhausted => {

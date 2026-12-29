@@ -355,7 +355,7 @@ impl CoPilot {
                 if linked { col::ok() } else { col::bad() },
             ),
             (
-                "SCMON",
+                "SC MONITOR",
                 status.as_ref().map_or_else(dash, |s| s.version.clone()),
                 status
                     .as_ref()

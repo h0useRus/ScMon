@@ -166,7 +166,7 @@ pub fn authorize(
             return Err(denied("cancelled"));
         }
         if started.elapsed() > WAIT {
-            return Err(denied("no answer in ScMon"));
+            return Err(denied("no answer in SC Monitor"));
         }
         std::thread::sleep(Duration::from_secs(1));
         let (status, v) = match json(agent.get(format!("{base}{poll}")).call()) {
@@ -176,7 +176,7 @@ pub fn authorize(
             Err(e) => return Err(e),
         };
         if status == 404 {
-            return Err(denied("the request is gone (ScMon restarted?)"));
+            return Err(denied("the request is gone (SC Monitor restarted?)"));
         }
         match v["status"].as_str() {
             Some("pending") => continue,
@@ -187,7 +187,7 @@ pub fn authorize(
                 }
                 break query_value(to, "code").ok_or_else(|| Error::Invalid("no code".into()))?;
             }
-            Some("denied") => return Err(denied("denied in ScMon")),
+            Some("denied") => return Err(denied("denied in SC Monitor")),
             _ => return Err(denied("the request expired")),
         }
     };
@@ -231,7 +231,7 @@ pub fn companion_token(base: &str) -> Result<String, Error> {
             status,
             error: ApiError {
                 error: "not_found".into(),
-                message: "this ScMon has no access tokens".into(),
+                message: "this SC Monitor has no access tokens".into(),
             },
         });
     }
@@ -241,7 +241,7 @@ pub fn companion_token(base: &str) -> Result<String, Error> {
             status,
             error: ApiError {
                 error: v["error"].as_str().unwrap_or("refused").into(),
-                message: "ScMon gave no token".into(),
+                message: "SC Monitor gave no token".into(),
             },
         });
     }
