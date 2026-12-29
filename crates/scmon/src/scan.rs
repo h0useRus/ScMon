@@ -61,6 +61,7 @@ impl Target {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub value: u32,
+    /// Nothing for a number that no known deposit has.
     pub found: Vec<(u32, Deposit)>,
 }
 
@@ -201,18 +202,15 @@ fn watch(hub: &Hub) {
             continue;
         }
         last = shown;
-        // A number that no deposit has is something else on the HUD, or misread: no result.
-        let now = shown
-            .map(|value| (value, signatures::decode(value)))
-            .filter(|(_, found)| !found.is_empty())
-            .map(|(value, found)| Reading {
-                value,
-                found: signatures::plausible(found, in_space(&View::new(hub))),
-            });
+        // A number that no deposit has is shown as it is, but is no result to keep.
+        let now = shown.map(|value| Reading {
+            value,
+            found: signatures::plausible(signatures::decode(value), in_space(&View::new(hub))),
+        });
         log::debug!("scan: {now:?}");
         {
             let mut s = hub.scan.lock();
-            if let Some(r) = &now {
+            if let Some(r) = now.as_ref().filter(|r| !r.found.is_empty()) {
                 remember(&mut s.recent, r);
             }
             s.now = now;

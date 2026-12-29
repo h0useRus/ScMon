@@ -272,6 +272,7 @@ overlay-panel = Side panel
 overlay-tab-scans = SCAN RESULTS
 overlay-scan-help = ScMon reads the scan signature off the screen, inside the scan box and only in the ship's scanning mode (SCN). Edit the layout to put the box where your ship shows the number and to make it larger or smaller; its size here is the result's. Nothing is saved or sent.
 overlay-scan-hint = The number your ship shows in SCN mode has to be inside this box
+scan-unknown = Unknown
 scan-salvage = Salvage
 scan-roc = ROC gems
 scan-hand = Hand gems
