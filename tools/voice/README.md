@@ -20,6 +20,7 @@ for its recording.
    the compiler asks for the name and the text. The style, a threshold and how it is said where they are not the usual.
 2. `crates/scmon/src/messages.rs`: when it is in force (`Finder::find`, or `News` for something that happened).
 3. `LINES` in `make.py`, run it with `--only`, and add the name to `clips` in `crates/sc-voice/src/lib.rs`.
+   One said on foot has the human voice alone, without tones: `HUMAN` there, `clip!(human ..)` here.
 4. `message-<name>` in `lang/scmon`, what the settings say about it, in every language.
 
 The tests find a step that was left out, except the first two. Fields of `ActiveMessage` are only added, never renamed or

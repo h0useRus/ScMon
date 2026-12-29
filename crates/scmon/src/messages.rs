@@ -1,9 +1,10 @@
 //! The messages (`/vehicle/messages`): the dangers and the systems' lamps, terrain (gpws.rs), hull,
-//! shields and fuel (level.rs), and what happened (quantum travel, contracts), found in the
+//! shields and fuel (level.rs), the player on foot (body.rs), and what happened (quantum travel, contracts), found in the
 //! telemetry on a thread of their own, for the overlay, ScCoPilot and any other program. Each goes
 //! out complete, as the player set it up here: the displays only show it. Said aloud here
 //! (sc-voice) when the player wants it, whatever window is open and in the tray.
 
+mod body;
 mod gpws;
 mod level;
 
@@ -388,6 +389,7 @@ fn watch(hub: &Hub) {
     let voice = sc_voice::speaker(shelf.clone(), sc_voice::Player::default);
     let start = Instant::now();
     let mut finder = Finder::default();
+    let mut body = body::Monitor::default();
     let mut script = Script::new(shelf.clone());
     // The recordings for the other devices, and when they were looked at.
     let mut clips: Option<(String, Instant)> = None;
@@ -418,6 +420,16 @@ fn watch(hub: &Hub) {
             finder = Finder::default();
             Vec::new()
         };
+        {
+            let view = View::new(hub);
+            found.extend(body.update(
+                t,
+                fresh(view.player()).map(|p| p.locomotion),
+                fresh(view.player_vitals()).as_ref(),
+                fresh(view.player_environment()).as_ref(),
+                &settings,
+            ));
+        }
         found.extend(news.update(t, hub.recent_events(32, Some(news.seq))));
         let active = wanted(&found, &settings);
         let speaking = settings.devices.then(|| {

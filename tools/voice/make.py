@@ -54,7 +54,22 @@ LINES = {
     "quantum_arrived": ("Quantum travel complete.", 1.0, "notice"),
     "contract": ("New contract.", 1.0, "notice"),
     "objective": ("New objective.", 1.0, "notice"),
+    "health_low": ("Health low.", 1.0, None),
+    "health_critical": ("Health critical.", 1.05, None),
+    "hydration_low": ("Hydration low.", 1.0, None),
+    "hydration_critical": ("Hydration critical.", 1.05, None),
+    "nutrition_low": ("Nutrition low.", 1.0, None),
+    "nutrition_critical": ("Nutrition critical.", 1.05, None),
+    "radiation": ("Radiation detected.", 1.0, None),
+    "air_bad": ("Air bad.", 0.85, None),
+    "air_ok": ("Air okay.", 0.85, None),
 }
+
+# Said on foot, where no ship speaks: only in the human voice, and without tones.
+HUMAN = {
+    "health_low", "health_critical", "hydration_low", "hydration_critical", "nutrition_low",
+    "nutrition_critical", "radiation", "air_bad", "air_ok",
+}  # fmt: skip
 
 # The app's voices: Kokoro voice, pitch of the synthetic tone in Hz.
 VOICES = {"female": ("af_bella", 196.0), "male": ("am_michael", 98.0)}
@@ -277,7 +292,7 @@ def main():
                 continue
             text, speed = (x[name] if isinstance(x, dict) else x for x in (text, speed))
             raw = speak(tts, voice, text, speed)
-            for style in STYLES:
+            for style in STYLES[:1] if line in HUMAN else STYLES:
                 save(o.out / name / style / f"{line}.wav", finish(treat(raw, style, pitch), kind))
 
 

@@ -25,6 +25,15 @@ pub struct Speaker {
 }
 
 macro_rules! clip {
+    // On foot no ship speaks: the human voice, whatever ship was left.
+    (human $name:literal) => {
+        [
+            clip!("female/human/", $name),
+            clip!("female/human/", $name),
+            clip!("male/human/", $name),
+            clip!("male/human/", $name),
+        ]
+    };
     ($name:literal) => {
         [
             clip!("female/human/", $name),
@@ -93,6 +102,15 @@ fn clips(name: &str) -> Option<[&'static [u8]; 4]> {
         "quantum_arrived" => clip!("quantum_arrived"),
         "contract" => clip!("contract"),
         "objective" => clip!("objective"),
+        "health_low" => clip!(human "health_low"),
+        "health_critical" => clip!(human "health_critical"),
+        "hydration_low" => clip!(human "hydration_low"),
+        "hydration_critical" => clip!(human "hydration_critical"),
+        "nutrition_low" => clip!(human "nutrition_low"),
+        "nutrition_critical" => clip!(human "nutrition_critical"),
+        "radiation" => clip!(human "radiation"),
+        "air_bad" => clip!(human "air_bad"),
+        "air_ok" => clip!(human "air_ok"),
         _ => return None,
     })
 }
@@ -290,7 +308,7 @@ mod tests {
                 assert_eq!(data.len() % 2, 0);
                 let s = seconds(built_in(&own));
                 assert_eq!(wav_seconds(built_in(&own)), Some(s));
-                assert!((0.8..3.2).contains(&s), "{l:?}: {s} s");
+                assert!((0.6..3.2).contains(&s), "{l:?}: {s} s");
                 if l == Message::PullUp {
                     assert!(s < 1.85, "{s} s");
                 }
