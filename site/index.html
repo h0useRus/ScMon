@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ScMon — Star Citizen telemetry API</title>
-<meta name="description" content="Star Citizen telemetry as a local REST API with live streams and OpenAPI docs, plus ScCoPilot, a dashboard in the game's colors.">
-<meta property="og:title" content="ScMon — Star Citizen telemetry API">
-<meta property="og:description" content="Star Citizen telemetry as a local REST API with live streams and OpenAPI docs, plus ScCoPilot, a dashboard in the game's colors.">
+<title>SC Monitor — telemetry API for Star Citizen</title>
+<meta name="description" content="Star Citizen telemetry as a local REST API with live streams and OpenAPI docs, plus SC Co-Pilot, a dashboard in the game's colors.">
+<meta property="og:title" content="SC Monitor — telemetry API for Star Citizen">
+<meta property="og:description" content="Star Citizen telemetry as a local REST API with live streams and OpenAPI docs, plus SC Co-Pilot, a dashboard in the game's colors.">
 <meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
@@ -15,8 +15,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
-  <nav aria-label="Main"><a href="index.html" aria-current="page">Home</a><a href="start.html">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a><a href="android.html">Android</a></nav>
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SC MONITOR</a>
+  <nav aria-label="Main"><a href="index.html" aria-current="page">Home</a><a href="start.html">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">SC Co-Pilot</a><a href="android.html">Android</a></nav>
   <div class="actions">
     <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
     <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
@@ -27,20 +27,20 @@
   <div>
     <div class="kicker">Star Citizen · telemetry gateway</div>
     <h1>Your ship and your character, <span>as an API</span>.</h1>
-    <p class="lead">ScMon connects to the game's own telemetry service and serves it on your PC as a documented REST API
+    <p class="lead">SC Monitor connects to the game's own telemetry service and serves it on your PC as a documented REST API
       with live streams — for Stream Deck, scripts, home cockpits and dashboards. From 5.0 on, it sends commands back to the game.</p>
     <div class="row">
       <a class="btn btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download for Windows and Linux</a>
-      <a class="btn" href="android.html"><i class="ph ph-device-mobile" aria-hidden="true"></i> ScCoPilot for Android</a>
+      <a class="btn" href="android.html"><i class="ph ph-device-mobile" aria-hidden="true"></i> SC Co-Pilot for Android</a>
       <a class="btn" href="start.html"><i class="ph ph-rocket-launch" aria-hidden="true"></i> Get started</a>
     </div>
   </div>
-  <img class="shot" src="img/copilot-mfd.png" alt="ScCoPilot MFD panel: primary flight display with the horizon and a terrain warning, warning lamps, shield faces and the main actions" width="1272" height="1020">
+  <img class="shot" src="img/copilot-mfd.png" alt="SC Co-Pilot MFD panel: primary flight display with the horizon and a terrain warning, warning lamps, shield faces and the main actions" width="1272" height="1020">
 </section>
 
 <h2>The dashboard wears your ship's colors</h2>
-<p class="sub">ScCoPilot sees who built your ship and changes its skin by itself: 19 manufacturers, and a default for everything else.</p>
-<video class="wide" src="img/copilot-skins.mp4" poster="img/copilot-skins.png" width="2044" height="2246" autoplay muted loop playsinline controls aria-label="ScCoPilot's MFD panel in the skins of 19 vehicle manufacturers, with demo data"></video>
+<p class="sub">SC Co-Pilot sees who built your ship and changes its skin by itself: 19 manufacturers, and a default for everything else.</p>
+<video class="wide" src="img/copilot-skins.mp4" poster="img/copilot-skins.png" width="2044" height="2246" autoplay muted loop playsinline controls aria-label="SC Co-Pilot's MFD panel in the skins of 19 vehicle manufacturers, with demo data"></video>
 
 <h2>What it does</h2>
 <p class="sub">One small tray app between the game and everything else.</p>
@@ -48,11 +48,11 @@
   <div class="card"><i class="ph ph-plugs-connected ico" aria-hidden="true"></i><h3>Connects by itself</h3><p>Finds the running client (LIVE, PTU, EPTU, Tech-Preview), its version and the telemetry port, and shows how to switch telemetry on.</p></div>
   <div class="card"><i class="ph ph-tree-structure ico" aria-hidden="true"></i><h3>Resources, not packets</h3><p><code>/player/vitals</code>, <code>/wallet</code>, <code>/vehicle/flight</code>, <code>/vehicle/shields</code>… Units in the names, fractions 0..1, <code>{data, meta}</code> everywhere.</p></div>
   <div class="card"><i class="ph ph-broadcast ico" aria-hidden="true"></i><h3>Live streams</h3><p>Server-Sent Events for every resource, several at once, or a two-way WebSocket. Only changes if you like.</p></div>
-  <div class="card"><i class="ph ph-joystick ico" aria-hidden="true"></i><h3>Control (5.x)</h3><p><code>PUT /vehicle/lights {"on": true}</code>: ScMon sends only the game actions that make a difference. Lights, gear, power, IFCS, quantum.</p></div>
+  <div class="card"><i class="ph ph-joystick ico" aria-hidden="true"></i><h3>Control (5.x)</h3><p><code>PUT /vehicle/lights {"on": true}</code>: SC Monitor sends only the game actions that make a difference. Lights, gear, power, IFCS, quantum.</p></div>
   <div class="card"><i class="ph ph-brackets-curly ico" aria-hidden="true"></i><h3>OpenAPI explorer</h3><p>Every endpoint documented and runnable at <code>/docs</code>, a live dashboard at <code>/</code>, the schema at <code>/openapi.json</code>.</p></div>
   <div class="card"><i class="ph ph-cloud-arrow-up ico" aria-hidden="true"></i><h3>Forward to your site</h3><p>JSON batches by HTTP POST or a WebSocket stream to your own server, with a token, headers and a resource filter.</p></div>
   <div class="card"><i class="ph ph-waveform ico" aria-hidden="true"></i><h3>OSC bridge</h3><p>Values out to Joystick Gobloon's Lua scripts or Bitfocus Companion, commands in from any OSC button.</p></div>
-  <div class="card"><i class="ph ph-gauge ico" aria-hidden="true"></i><h3>ScCoPilot included</h3><p>A second-screen dashboard in the game's colors: two MFDs with warning lamps and the main actions, warnings a ship's computer can speak, live telemetry charts, character actions and emotes.</p></div>
+  <div class="card"><i class="ph ph-gauge ico" aria-hidden="true"></i><h3>SC Co-Pilot included</h3><p>A second-screen dashboard in the game's colors: two MFDs with warning lamps and the main actions, warnings a ship's computer can speak, live telemetry charts, character actions and emotes.</p></div>
 </div>
 
 <h2>Always know the link</h2>
@@ -64,7 +64,7 @@
   <div><img src="img/tray/red-48.png" alt=""><p><b>Red</b><span>Something is wrong (hover for why)</span></p></div>
 </div>
 
-<h2>ScCoPilot</h2>
+<h2>SC Co-Pilot</h2>
 <p class="sub">Put it on a second screen next to the game.</p>
 <div class="shots">
   <figure><img src="img/copilot-flight.png" alt="MFD panel: primary flight display and the ship's status" loading="lazy"><figcaption>MFD: an airliner-style primary flight display (G, speed, horizon, altitude, vertical speed, heading, flight modes) beside the ship in its shield faces, the warning lamps between them, the main actions below.</figcaption></figure>
@@ -84,7 +84,7 @@ start http://127.0.0.1:8740/docs</code></pre>
   <div class="card">
     <i class="ph ph-heart ico" aria-hidden="true"></i>
     <h3 id="support-title">Free for everyone, kept going by donations</h3>
-    <p>ScMon has no ads, no paid tier and no tracking. If it made your cockpit better, a donation helps pay for the time that goes into every release.</p>
+    <p>SC Monitor has no ads, no paid tier and no tracking. If it made your cockpit better, a donation helps pay for the time that goes into every release.</p>
     <p style="margin-top:14px"><a class="btn btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate with PayPal</a></p>
   </div>
   <div class="card">
@@ -98,15 +98,15 @@ start http://127.0.0.1:8740/docs</code></pre>
 </main>
 <footer>
   <div>
-    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
-    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <b style="color:var(--text);letter-spacing:.3em">SC MONITOR</b>
+    <p>Star Citizen telemetry as a local API, and SC Co-Pilot, a dashboard that shows it. Free and open source (MIT).</p>
     <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" class="community" title="Star Citizen, with the author's referral link" rel="noopener"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>New to Star Citizen? <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" rel="noopener">Enlist with the author's referral link</a>.</p>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>
     <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
-    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li><li><a href="android.html">ScCoPilot for Android</a></li></ul></div>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">SC Co-Pilot</a></li><li><a href="android.html">SC Co-Pilot for Android</a></li></ul></div>
   <div><h3>Project</h3><ul>
     <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
     <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>

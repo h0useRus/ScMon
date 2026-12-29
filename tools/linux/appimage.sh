@@ -54,8 +54,8 @@ cp "$OUT/icons/ScMon-256.png" "$APPDIR/scmon.png"
 cat > "$APPDIR/scmon.desktop" <<EOD
 [Desktop Entry]
 Type=Application
-Name=ScMon
-Comment=Star Citizen telemetry gateway and dashboard
+Name=SC Monitor
+Comment=Telemetry gateway and dashboard for Star Citizen
 Exec=ScMon
 Icon=scmon
 Categories=Game;Utility;

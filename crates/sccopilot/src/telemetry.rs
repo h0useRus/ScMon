@@ -1,6 +1,7 @@
 //! TELEMETRY panel: SESSION (what does not change while playing: game, shard, mode, player,
 //! the telemetry link, ScMon) and LIVE (what does, like the Windows Task Manager's performance
-//! tab: each value with a small moving chart, the chosen one large with its statistics).
+//! tab: each value with a small moving chart, the chosen one large with its statistics). The
+//! panel's third part, the shards, is shards.rs.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -50,7 +51,7 @@ pub const METRICS: [Metric; 8] = [
     Metric {
         label: "FPS",
         title: "Frames per second",
-        unit: "fps",
+        unit: "FPS",
         decimals: 0,
         min_top: 90.0,
         color: fps_color,
@@ -74,7 +75,7 @@ pub const METRICS: [Metric; 8] = [
     Metric {
         label: "SERVER FPS",
         title: "Server frames per second",
-        unit: "fps",
+        unit: "FPS",
         decimals: 0,
         min_top: 30.0,
         color: server_fps_color,
@@ -298,12 +299,20 @@ impl CoPilot {
                 "SHARD",
                 session
                     .as_ref()
-                    .and_then(|s| s.shard_name.clone())
-                    .unwrap_or_else(dash),
+                    .and_then(|s| s.shard_id.as_deref())
+                    .map_or_else(dash, |id| {
+                        let name = session.as_ref().and_then(|s| s.shard_name.as_deref());
+                        shard_title(id, name)
+                    }),
                 session
                     .as_ref()
-                    .and_then(|s| s.shard_id.clone())
-                    .unwrap_or_default(),
+                    .and_then(|s| s.shard_id.as_deref())
+                    .map_or(String::new(), |id| match ShardId::parse(id) {
+                        Some(s) => s
+                            .place()
+                            .map_or(s.short(), |(_, place)| format!("{place} · {}", s.short())),
+                        None => id.to_string(),
+                    }),
                 col::text(),
             ),
             (
@@ -346,7 +355,7 @@ impl CoPilot {
                 if linked { col::ok() } else { col::bad() },
             ),
             (
-                "SCMON",
+                "SC MONITOR",
                 status.as_ref().map_or_else(dash, |s| s.version.clone()),
                 status
                     .as_ref()
@@ -410,18 +419,30 @@ impl CoPilot {
             ui.allocate_rect(r, Sense::hover());
             let p = ui.painter().clone();
             let gap = 8.0;
-            let lw = (r.width() * 0.3).clamp(200.0, 420.0);
+            // Low (the shards under it): the list in two columns, if they are wide enough to read.
+            let n = METRICS.len();
+            let low = r.height() < n as f32 * 52.0;
+            let columns = if low && r.width() >= 600.0 { 2 } else { 1 };
+            let lw = if columns == 2 {
+                r.width() * 0.4
+            } else {
+                (r.width() * 0.3).clamp(200.0, 420.0)
+            };
             let list = Rect::from_min_size(r.min, vec2(lw, r.height()));
             let big = Rect::from_min_max(pos2(list.right() + gap * 2.0, r.top()), r.max);
 
             // The list.
-            let n = METRICS.len();
-            let rh = (list.height() - gap * (n as f32 - 1.0)) / n as f32;
+            let rows = n.div_ceil(columns);
+            let rh = (list.height() - gap * (rows as f32 - 1.0)) / rows as f32;
+            let lw = (lw - gap * (columns - 1) as f32) / columns as f32;
             let fs = (rh / 4.2).clamp(9.0, 15.0);
             for (i, m) in METRICS.iter().enumerate() {
                 let s = self.history.series(i);
                 let row = Rect::from_min_size(
-                    pos2(list.left(), list.top() + i as f32 * (rh + gap)),
+                    pos2(
+                        list.left() + (i % columns) as f32 * (lw + gap),
+                        list.top() + (i / columns) as f32 * (rh + gap),
+                    ),
                     vec2(lw, rh),
                 );
                 let resp = ui.interact(row, ui.scope_id().with(("live-row", i)), Sense::click());
@@ -499,7 +520,9 @@ impl CoPilot {
                 FontId::proportional(fs * 0.65),
                 col::muted(),
             );
-            let stats_h = fs * 6.4;
+            // The second row of numbers only where the chart keeps its room.
+            let stat_rows = if big.height() < fs * 16.0 { 1 } else { 2 };
+            let stats_h = fs * (0.8 + 2.8 * stat_rows as f32);
             let cr = Rect::from_min_max(
                 big.left_top() + vec2(0.0, fs * 2.2),
                 pos2(big.right(), big.bottom() - stats_h),
@@ -616,7 +639,7 @@ impl CoPilot {
             }
             let sw = (big.width() - 3.0 * 12.0) / 4.0;
             let sy = cr.bottom() + fs * 0.8;
-            for (i, (k, v, c)) in cells.iter().enumerate() {
+            for (i, (k, v, c)) in cells.iter().take(4 * stat_rows).enumerate() {
                 let x = big.left() + (i % 4) as f32 * (sw + 12.0);
                 let y = sy + (i / 4) as f32 * fs * 2.8;
                 p.text(

@@ -28,13 +28,14 @@ macro_rules! reads {
         )*
 
         #[derive(OpenApi)]
-        #[openapi(paths($($name,)* events, raw, values, clip))]
+        #[openapi(paths($($name,)* events, shards, raw, values, clip))]
         pub struct ReadDoc;
 
         pub fn routes() -> Router<Ctx> {
             Router::new()
                 $( .route($path, get($name)) )*
                 .route("/events", get(events))
+                .route("/session/shards", get(shards))
                 .route("/telemetry/raw", get(raw))
                 .route("/values", get(values))
                 .route("/vehicle/messages/clips/{clip}", get(clip))
@@ -46,7 +47,7 @@ reads! {
     system_status: "/system/status", "System", SystemStatus, system_status,
         "Tray state (gray: game not running, blue: no telemetry, green: telemetry flows, red: error), frame rate, uptime.";
     system_client: "/system/client", "System", ClientInfo, system_client,
-        "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `enable_user_cfg` (Game Telemetry in the game's options, or server.game.telemetry.enabled=1 in user.cfg), `enter_passphrase` (5.0+: the game refused the passphrase; copy it from Options > Comms, FOIP, VR & Head Tracking into ScMon's Game settings), `spawn_character`, `enable_actions`.";
+        "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `enable_user_cfg` (Game Telemetry in the game's options, or server.game.telemetry.enabled=1 in user.cfg), `enter_passphrase` (5.0+: the game refused the passphrase; copy it from Options > Comms, FOIP, VR & Head Tracking into SC Monitor's Game settings), `spawn_character`, `enable_actions`.";
     system_forwarding: "/system/forwarding", "System", ForwardingStatus, system_forwarding,
         "Forwarding to a remote site and OSC: counters and the last error.";
     session: "/session", "Session", Session, session, "Game state, menu, game mode, shard.";
@@ -70,7 +71,7 @@ reads! {
     ship: "/ship", "Vehicle", Vehicle, ship,
         "Same as `/vehicle`, available only while the vehicle is a spaceship.";
     flight: "/vehicle/flight", "Vehicle", Flight, flight,
-        "Speed, altitude (null far from a surface), radar altitude, vertical speed, heading, G load, and how far the pilot's stick is pushed (`controls`, read by ScMon).";
+        "Speed, altitude (null far from a surface), radar altitude, vertical speed, heading, G load, and how far the pilot's stick is pushed (`controls`, read by SC Monitor).";
     assists: "/vehicle/flight/assists", "Vehicle", Assists, assists,
         "IFCS assists, each `{enabled, active}`: coupled, ESP, G-safe, cruise, speed limiter, proximity...";
     boost: "/vehicle/flight/boost", "Vehicle", Boost, boost, "Afterburner: engaged, output, reserves.";
@@ -88,7 +89,7 @@ reads! {
     warnings: "/vehicle/warnings", "Vehicle", Warnings, warnings,
         "Cockpit annunciators: nominal, off, minor, major (and flashing).";
     messages: "/vehicle/messages", "Vehicle", Messages, messages,
-        "What ScMon warns of, the most urgent first: missile, proximity, terrain, hull and shields. Only what the player switched on; the thresholds are in the settings.";
+        "What SC Monitor warns of, the most urgent first: missile, proximity, terrain, hull and shields. Only what the player switched on; the thresholds are in the settings.";
     hud: "/vehicle/hud", "Vehicle", Hud, hud, "Advanced HUD, labels, course prediction, night vision.";
     weapons: "/vehicle/weapons", "Weapons", Weapons, weapons,
         "Weapon preset, weapons (powered, ready, in preset), weapon settings.";
@@ -117,6 +118,21 @@ pub async fn events(State(c): State<Ctx>, Query(q): Query<EventsQuery>) -> Json<
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ShardsQuery {
+    /// At most this many (default 100, up to 1000).
+    limit: Option<usize>,
+}
+
+/// The shards the player was on, the newest first, with the server's frame rate, the ping, the
+/// packet loss and the traffic of each visit (lowest, average, highest). The one the player is on
+/// has no `left_unix_ms`. Visits from before SC Monitor, found in the game's logs, have no statistics.
+#[utoipa::path(get, path = "/session/shards", tag = "Session", params(ShardsQuery),
+    responses((status = 200, body = [ShardVisit])))]
+pub async fn shards(State(c): State<Ctx>, Query(q): Query<ShardsQuery>) -> Json<Vec<ShardVisit>> {
+    Json(c.hub.shards.visits(q.limit.unwrap_or(100).min(1000)))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
 pub struct ClipQuery {
     /// `female` (default) or `male`.
     #[serde(default)]
@@ -127,7 +143,7 @@ pub struct ClipQuery {
     alien: bool,
 }
 
-/// The recording ScMon says a message with (`speech.clip`), a 16-bit mono wav file: the player's
+/// The recording SC Monitor says a message with (`speech.clip`), a 16-bit mono wav file: the player's
 /// own, else the built-in one. With its `ETag` in `If-None-Match` it answers 304 while it is the
 /// same. `speaking.clips` of `/vehicle/messages` changes when one of them may have.
 #[utoipa::path(get, path = "/vehicle/messages/clips/{clip}", tag = "Vehicle",

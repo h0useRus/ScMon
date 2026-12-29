@@ -124,8 +124,8 @@ pub fn session(game: Option<&pb::GameFrame>, header: Option<&pb::FrameHeader>) -
         if let Some(d) = &g.debug {
             s.universe_time_unix_ms =
                 (d.universe_time_unix_ms > 0).then_some(d.universe_time_unix_ms);
-            s.shard_id = d.shard_id.clone();
-            s.shard_name = d.shard_name.clone();
+            s.shard_id = d.shard_id.as_deref().and_then(text);
+            s.shard_name = d.shard_name.as_deref().and_then(text);
         }
     }
     s
@@ -151,7 +151,11 @@ pub fn network(d: &pb::GameDebugInfo) -> Option<m::Network> {
     let s = d.server.as_ref();
     Some(m::Network {
         ping_ms: n.map(|n| n.ping_ms),
-        packet_loss_ratio: n.map(|n| (n.packet_loss_percent / 100.0).clamp(0.0, 1.0)),
+        // Before the clamp: no value comes as the largest number.
+        packet_loss_ratio: n
+            .map(|n| n.packet_loss_percent)
+            .filter(|p| (0.0..1e6).contains(p))
+            .map(|p| (p / 100.0).min(1.0)),
         bits_per_second_in: n.map(|n| n.bits_per_second_in),
         bits_per_second_out: n.map(|n| n.bits_per_second_out),
         server_fps: s.map(|s| s.fps),

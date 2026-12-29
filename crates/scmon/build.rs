@@ -31,8 +31,11 @@ fn main() {
         write_ico(&out, [0x4f, 0xa3, 0xe0]);
         let mut res = winresource::WindowsResource::new();
         res.set_icon(out.to_str().unwrap());
-        res.set("ProductName", "ScMon")
-            .set("FileDescription", "ScMon - Star Citizen telemetry gateway")
+        res.set("ProductName", "SC Monitor")
+            .set(
+                "FileDescription",
+                "SC Monitor - telemetry gateway for Star Citizen",
+            )
             .set("InternalName", "ScMon")
             .set("OriginalFilename", "ScMon.exe")
             .set("ProductVersion", &version);

@@ -86,6 +86,50 @@ pub fn local_time() -> (u16, u16, u16) {
     )
 }
 
+/// Unix seconds as seconds of the wall clock here, with the offset of that time (summer time).
+#[cfg(windows)]
+pub fn local_secs(utc: i64) -> i64 {
+    use scmon_model::{civil_from_days, days_from_civil};
+    use windows::Win32::Foundation::SYSTEMTIME;
+    use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
+    let (y, m, d) = civil_from_days(utc.div_euclid(86_400));
+    let s = utc.rem_euclid(86_400);
+    let from = SYSTEMTIME {
+        wYear: y as u16,
+        wMonth: m as u16,
+        wDay: d as u16,
+        wHour: (s / 3600) as u16,
+        wMinute: (s % 3600 / 60) as u16,
+        wSecond: (s % 60) as u16,
+        ..Default::default()
+    };
+    let mut t = SYSTEMTIME::default();
+    // SAFETY: both structs live here.
+    if unsafe { SystemTimeToTzSpecificLocalTime(None, &from, &mut t) }.is_err() {
+        return utc;
+    }
+    let days = days_from_civil(i64::from(t.wYear), u32::from(t.wMonth), u32::from(t.wDay));
+    days * 86_400 + i64::from(t.wHour) * 3600 + i64::from(t.wMinute) * 60 + i64::from(t.wSecond)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn local_secs(utc: i64) -> i64 {
+    let at = utc as libc::time_t;
+    // SAFETY: localtime_r fills the struct it is given.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&at, &mut tm).is_null() {
+            return utc;
+        }
+        utc + tm.tm_gmtoff as i64
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+pub fn local_secs(utc: i64) -> i64 {
+    utc
+}
+
 #[cfg(windows)]
 pub fn system_language() -> &'static str {
     // SAFETY: plain query.

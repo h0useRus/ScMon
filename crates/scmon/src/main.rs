@@ -25,6 +25,7 @@ mod platform;
 mod resources;
 mod scan;
 mod settings;
+mod shards;
 mod status;
 mod sticks;
 mod tray;
@@ -41,7 +42,7 @@ pub mod pb {
     tonic::include_proto!("sc.game.telemetry.v1");
 }
 
-pub const APP_NAME: &str = "ScMon";
+pub const APP_NAME: &str = "SC Monitor";
 pub const VERSION: &str = env!("SCMON_VERSION");
 
 /// The built-in UI languages.
@@ -179,6 +180,7 @@ fn main() -> eframe::Result {
     start_core(hub.clone(), link);
     messages::start(hub.clone());
     scan::start(hub.clone());
+    shards::start(hub.clone());
 
     if args.iter().any(|a| a == "--headless") {
         // No window, no tray: for servers and tests.
@@ -213,7 +215,9 @@ mod tests {
     #[test]
     fn issue_link_carries_the_version() {
         let url = crate::app::new_issue_url();
-        assert!(url.starts_with("https://github.com/h0useRus/ScMon/issues/new?body=ScMon%20"));
+        assert!(
+            url.starts_with("https://github.com/h0useRus/ScMon/issues/new?body=SC%20Monitor%20")
+        );
         assert!(!url.contains(' ') && !url.contains('\n'));
     }
 

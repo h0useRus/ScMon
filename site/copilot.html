@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ScCoPilot — ScMon</title>
-<meta name="description" content="ScCoPilot: a Star Citizen telemetry dashboard for a second screen, in the game's colors.">
-<meta property="og:title" content="ScCoPilot — ScMon">
-<meta property="og:description" content="ScCoPilot: a Star Citizen telemetry dashboard for a second screen, in the game's colors.">
+<title>SC Co-Pilot — SC Monitor</title>
+<meta name="description" content="SC Co-Pilot: a Star Citizen telemetry dashboard for a second screen, in the game's colors.">
+<meta property="og:title" content="SC Co-Pilot — SC Monitor">
+<meta property="og:description" content="SC Co-Pilot: a Star Citizen telemetry dashboard for a second screen, in the game's colors.">
 <meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
@@ -15,20 +15,20 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
-  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html" aria-current="page">ScCoPilot</a><a href="android.html">Android</a></nav>
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SC MONITOR</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html" aria-current="page">SC Co-Pilot</a><a href="android.html">Android</a></nav>
   <div class="actions">
     <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
     <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
   </div>
 </header>
 <main id="main" class="page">
-<h1>ScCoPilot</h1>
-<p class="lead">A dashboard in the game's colors for a second screen. It reads everything from ScMon and sends your clicks back (5.x).</p>
+<h1>SC Co-Pilot</h1>
+<p class="lead">A dashboard in the game's colors for a second screen. It reads everything from SC Monitor and sends your clicks back (5.x).</p>
 <p>Three panels, each in the iPad's 4:3 so a tablet or a small second screen shows it whole: <b>MFD</b>, <b>INTERACTION</b> and <b>TELEMETRY</b> (the tabs in the top bar). Only what the game really reports is shown.</p>
 <h2 id="android">On an Android phone or tablet</h2>
-<img src="img/copilot-phone.png" alt="ScCoPilot on a phone: two MFDs with the warning lamps and the main actions between them" loading="lazy">
-<p>The same dashboard, laid out for touch, beside your keyboard. It reads ScMon on your gaming PC over your own Wi-Fi.</p>
+<img src="img/copilot-phone.png" alt="SC Co-Pilot on a phone: two MFDs with the warning lamps and the main actions between them" loading="lazy">
+<p>The same dashboard, laid out for touch, beside your keyboard. It reads SC Monitor on your gaming PC over your own Wi-Fi.</p>
 <p><a class="btn btn-primary" href="android.html"><i class="ph ph-android-logo" aria-hidden="true"></i> Download and install the Android app</a></p>
 <h2>MFD</h2>
 <img src="img/copilot-mfd.png" alt="MFD panel in atmospheric flight" loading="lazy">
@@ -37,12 +37,12 @@
 <h3>NAVIGATION</h3>
 <img src="img/copilot-flight.png" alt="Primary flight display" loading="lazy">
 <p>A primary flight display laid out like an airliner's. From the left a G gauge against the ship's limit, the speed tape with a trend arrow, the horizon, the altitude tape with the terrain and the vertical speed; the heading tape below, a mode strip on top (coupled, ESP, G-safe, speed limiter or cruise, landed) and the warnings in the middle (missile, terrain, low hull, shields or fuel, a ship system's fault and more). See <a href="#messages">Messages</a> to choose them and have them spoken. The game reports no pitch or roll, so the horizon shows your flight path angle.</p>
-<p id="joystick">In open space there is no horizon: the display goes dark, and boost and shields take the place of the altitude. The game sends no rotation there, so the aircraft symbol rests in the middle. On Windows, ScMon's <b>Game</b> page has <b>Joystick data</b>: it reads the pitch, roll and yaw axes you fly with, and the symbol banks and moves with them, only where the game sends nothing. It shows where your stick is, not how the ship lies, so it is marked <b>EST</b>. Near a planet or moon the horizon and the altitude fade in. It finds axes you bound yourself in the game's settings, not the default bindings.</p>
+<p id="joystick">In open space there is no horizon: the display goes dark, and boost and shields take the place of the altitude. The game sends no rotation there, so the aircraft symbol rests in the middle. On Windows, SC Monitor's <b>Game</b> page has <b>Joystick data</b>: it reads the pitch, roll and yaw axes you fly with, and the symbol banks and moves with them, only where the game sends nothing. It shows where your stick is, not how the ship lies, so it is marked <b>EST</b>. Near a planet or moon the horizon and the altitude fade in. It finds axes you bound yourself in the game's settings, not the default bindings.</p>
 <img src="img/copilot-ground.png" alt="Drive display of a ground vehicle" loading="lazy">
 <p>In a ground vehicle, grav-lev bike or boat it becomes a drive display: speed in km/h, a compass rose, the grade of the slope and the elevation.</p>
 <h3 id="messages">Messages</h3>
-<img src="img/scmon-messages.png" alt="The Messages page of ScMon: a threshold, show and voice switches and a test button for every message" width="612" loading="lazy">
-<p>ScMon finds the messages and shows them on the flight display and on the <a href="start.html#overlay">overlay in the game</a>. Its <b>Messages</b> page lists them all. Each one can be shown or not and spoken or not, and the button under <b>Test</b> tries it out.</p>
+<img src="img/scmon-messages.png" alt="The Messages page of SC Monitor: a threshold, show and voice switches and a test button for every message" width="612" loading="lazy">
+<p>SC Monitor finds the messages and shows them on the flight display and on the <a href="start.html#overlay">overlay in the game</a>. Its <b>Messages</b> page lists them all. Each one can be shown or not and spoken or not, and the button under <b>Test</b> tries it out.</p>
 <table>
   <tr><th>Message</th><th>When</th><th>Begins at</th></tr>
   <tr><td>PULL UP</td><td>Less than 10 s to the ground</td><td></td></tr>
@@ -63,7 +63,7 @@
   <tr><td>NEW CONTRACT, NEW OBJECTIVE</td><td>The tracked contract changed; off until you switch them on</td><td></td></tr>
 </table>
 <p>The last column is the default; change it under <b>Threshold</b>. The three ground messages stay quiet with the landing gear down. The messages about you (health, hydration, nutrition, radiation and air) come on foot, in EVA and in a seat, and are shown on the overlay only, not on the flight display.</p>
-<p>The voice is off until you switch on <b>Speak the messages</b>: then ScMon speaks on its own computer. With <b>Speak on other devices</b> a phone, a tablet or a second computer with ScCoPilot speaks too. There is nothing to set up on them: they show and say what ScMon sends, with ScMon's recordings. Both have to be version 0.4.0 or newer for that. Choose a female or a male ship's computer; in an alien ship it sounds half synthetic, except for the messages about you. <b>Volume</b> sets how loud ScMon speaks on its own computer; the other devices have their own. Below 100 % a recording of yours in a compressed format gives way to the built-in one. To use your own recordings on Windows, put them in a <code>sounds</code> folder next to ScMon's settings or program, named <code>pull_up.wav</code>, <code>hull_low.wav</code> and so on; the other devices get them from ScMon within seconds, without an update of the app. Speech works on Windows and Android, not on Linux yet.</p>
+<p>The voice is off until you switch on <b>Speak the messages</b>: then SC Monitor speaks on its own computer. With <b>Speak on other devices</b> a phone, a tablet or a second computer with SC Co-Pilot speaks too. There is nothing to set up on them: they show and say what SC Monitor sends, with SC Monitor's recordings. Both have to be version 0.4.0 or newer for that. Choose a female or a male ship's computer; in an alien ship it sounds half synthetic, except for the messages about you. <b>Volume</b> sets how loud SC Monitor speaks on its own computer; the other devices have their own. Below 100 % a recording of yours in a compressed format gives way to the built-in one. To use your own recordings on Windows, put them in a <code>sounds</code> folder next to SC Monitor's settings or program, named <code>pull_up.wav</code>, <code>hull_low.wav</code> and so on; the other devices get them from SC Monitor within seconds, without an update of the app. Speech works on Windows and Android, not on Linux yet.</p>
 <h3>STATUS</h3>
 <p>The ship's name with its manufacturer under it, the ship from above in rings: the shield faces outside, then the armour (once the game sends it) and the hull; below, the shield and hull levels and the state of every subsystem. Top left, your CrimeStat in its shield and the armistice mark.</p>
 <h3>WEAPONS</h3>
@@ -74,27 +74,28 @@
 <p>On foot or in EVA, NAVIGATION shows <b>BIOMETRICS</b>: a live body figure, health, pulse, hydration, nutrition, body temperature, oxygen, radiation and intoxication, with the outside temperature, gravity and pressure. STATUS shows <b>PLAYER</b>: your name, CrimeStat, wallet, location and tracked contract side by side, the journal of game events (boarding, quantum jumps, objectives) you can clear and filter by type, and the session: shard, FPS, ping and server FPS.</p>
 <h2>TELEMETRY</h2>
 <img src="img/copilot-telemetry.png" alt="TELEMETRY panel" loading="lazy">
-<p>On top what does not change during a session: game, shard, mode, player, the telemetry link and ScMon. Below, two minutes of live charts like a task manager: FPS, frame time, ping, server FPS, inbound and outbound bandwidth, packet loss and VRAM. Pick one on the left to see it large, with its average, low and high.</p>
+<p>On top what does not change during a session: game, shard, mode, player, the telemetry link and SC Monitor. Below, two minutes of live charts like a task manager: FPS, frame time, ping, server FPS, inbound and outbound bandwidth, packet loss and VRAM. Pick one on the left to see it large, with its average, low and high.</p>
+<p><b>SHARD</b> under the charts is the server you are on: its friendly name and region, how long you have been there, and the lowest, average and highest server FPS, server frame time, ping, packet loss and bandwidth of the whole visit. <b>Servers History</b> lists the servers of earlier visits; click one to see its numbers, or pick a region. The average server FPS is green from 20 and red below 10, the ping amber from 80 ms and red from 150, the packet loss red above 5 %. SC Monitor measures and keeps all this on its own computer, in <code>shards.json</code> next to its settings, also while SC Co-Pilot is closed; every SC Co-Pilot shows the same list. Visits from before SC Monitor come from the game's own logs, with the time but without FPS and ping. The game shows a shard's name only for a moment while joining: SC Monitor remembers it, and knows some names collected by players; without a name you see the shard's number.</p>
 <h2>INTERACTION</h2>
 <img src="img/copilot-interaction.png" alt="INTERACTION panel" loading="lazy">
 <p>The character's actions (mobiGlas, inventory, helmet, visor wipe, flashlight, starmap) and every emote, grouped as greetings, feelings and fun. A tile works when the game lists its action.</p>
 <h2>Your own layout</h2>
 <p>The pencil in the top bar opens the layout editor. Drag a block onto another to swap them, onto its edge to put it beside, onto a tab to move it to that screen, or into the tray to hide it; drag the gaps to resize columns and rows. Add columns and screens of your own, rename them (right click a tab), or reset the layout. The arrow button (or a tab's right click menu) opens a screen in its own window, for another monitor; close that window to bring the screen back. All of it is kept in the settings.</p>
 <h2>Settings</h2>
-<p>The gear button opens the settings: ScMon's address (another PC works too), the access token (the key button asks ScMon for one; ScCoPilot also asks by itself when ScMon wants a token), language, zoom, always on top, support the project. <b>LIVE / PTU / AUTO</b> in the top bar tells ScMon which client to follow. F11: full screen.</p>
+<p>The gear button opens the settings: SC Monitor's address (another PC works too), the access token (the key button asks SC Monitor for one; SC Co-Pilot also asks by itself when SC Monitor wants a token), language, zoom, always on top, support the project. <b>LIVE / PTU / AUTO</b> in the top bar tells SC Monitor which client to follow. F11: full screen.</p>
 
 </main>
 <footer>
   <div>
-    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
-    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <b style="color:var(--text);letter-spacing:.3em">SC MONITOR</b>
+    <p>Star Citizen telemetry as a local API, and SC Co-Pilot, a dashboard that shows it. Free and open source (MIT).</p>
     <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" class="community" title="Star Citizen, with the author's referral link" rel="noopener"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>New to Star Citizen? <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" rel="noopener">Enlist with the author's referral link</a>.</p>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>
     <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
-    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li><li><a href="android.html">ScCoPilot for Android</a></li></ul></div>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">SC Co-Pilot</a></li><li><a href="android.html">SC Co-Pilot for Android</a></li></ul></div>
   <div><h3>Project</h3><ul>
     <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
     <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>

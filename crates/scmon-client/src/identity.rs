@@ -95,7 +95,7 @@ fn check(agent: &ureq::Agent, base: &str, token: &str, key: &str) -> Result<(), 
     match r.status().as_u16() {
         200 => {}
         // ScMon does not know the game's passphrase yet and cannot check tokens: later.
-        503 => return Err(Error::Unreachable("ScMon is not ready".into())),
+        503 => return Err(Error::Unreachable("SC Monitor is not ready".into())),
         _ => return Err(Error::Unproven),
     }
     let v: Value = r.body_mut().read_json().map_err(|_| Error::Unproven)?;

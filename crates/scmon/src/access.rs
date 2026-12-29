@@ -112,11 +112,11 @@ pub enum Refused {
 impl Refused {
     pub fn message(self) -> &'static str {
         match self {
-            Refused::Invalid => "the token is not valid for this ScMon",
+            Refused::Invalid => "the token is not valid for this SC Monitor",
             Refused::Expired => "the token has expired",
             Refused::Revoked => "the token was revoked",
             Refused::NoKey => {
-                "ScMon cannot check tokens until it knows the game's telemetry passphrase"
+                "SC Monitor cannot check tokens until it knows the game's telemetry passphrase"
             }
         }
     }
@@ -509,7 +509,7 @@ impl Access {
             return Err("temporarily_unavailable");
         }
         let approval = Approval {
-            name: "ScCoPilot".into(),
+            name: "SC Co-Pilot".into(),
             scopes: copilot_scopes().into_iter().map(str::to_string).collect(),
             lifetime: Some(COMPANION_LIFETIME),
         };

@@ -377,7 +377,7 @@ jobs:
           fi
           if [ "$ANDROID_BUILD" != "true" ]; then
             page="https://github.com/${{ github.repository }}/releases/tag/$ANDROID_TAG"
-            printf '**ScCoPilot for Android** has not changed: the app from [%s](%s) is still the newest.\n\n' \
+            printf '**SC Co-Pilot for Android** has not changed: the app from [%s](%s) is still the newest.\n\n' \
               "${ANDROID_TAG#v}" "$page" >> release-notes.md
           fi
 
@@ -385,7 +385,7 @@ jobs:
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: v${{ env.VERSION }}
-          name: ScMon ${{ env.VERSION }}
+          name: SC Monitor ${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ needs.windows.outputs.prerelease }}
           # Before GitHub's generated notes, if there are any.

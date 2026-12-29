@@ -46,7 +46,7 @@ impl IntoResponse for Fail {
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "ScMon API",
+        title = "SC Monitor API",
         description = "Star Citizen telemetry as resources: the player, the wallet, the \
             vehicle and its systems, weapons, the session.\n\n\
             Every GET answers `{data, meta}`; `meta.available=false` with `data: null` means \
@@ -55,11 +55,11 @@ impl IntoResponse for Fail {
             `<resource>/stream` (e.g. `/api/v1/vehicle/flight/stream?rate_hz=10&changes_only=true`); \
             `/stream?resources=a,b` multiplexes several; `/ws` is a two-way WebSocket \
             (subscribe, get, patch, invoke).\n\n\
-            **Changes:** PATCH/PUT the wanted state; ScMon sends only the game \
+            **Changes:** PATCH/PUT the wanted state; SC Monitor sends only the game \
             actions that make a difference. With Game Telemetry Actions off, changes answer 501 \
             `actions_unsupported`.\n\n\
             **Access:** send `Authorization: Bearer <token>`; without one, this computer gets the \
-            level set in ScMon (everything, read only or nothing) and other computers nothing. A \
+            level set in SC Monitor (everything, read only or nothing) and other computers nothing. A \
             token lacking a scope answers 403 `insufficient_scope`. Programs get a token by OAuth \
             2.0 (code + PKCE): `/oauth/authorize`, `/oauth/token`, \
             `/.well-known/oauth-authorization-server`.",
@@ -67,7 +67,7 @@ impl IntoResponse for Fail {
     ),
     servers((url = "/api/v1")),
     tags(
-        (name = "System", description = "ScMon and the detected game client"),
+        (name = "System", description = "SC Monitor and the detected game client"),
         (name = "Session", description = "Game session, performance, network"),
         (name = "Player", description = "The player's character"),
         (name = "Wallet", description = "aUEC balance"),
@@ -121,7 +121,7 @@ impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Ends {
     }
 }
 
-/// The address the program reached ScMon at.
+/// The address the program reached SC Monitor at.
 #[derive(Clone, Copy)]
 struct LocalAddr(SocketAddr);
 
@@ -170,7 +170,7 @@ async fn guard(
             LocalAccess::Full => Grant::level(Level::Full),
             LocalAccess::Read => Grant::level(Level::Read),
             LocalAccess::None => {
-                return refused(401, "unauthorized", "ScMon wants an access token");
+                return refused(401, "unauthorized", "SC Monitor wants an access token");
             }
         },
         None => {
@@ -225,6 +225,7 @@ fn needed(method: &axum::http::Method, path: &str) -> Option<&'static str> {
     if *method == Method::GET || *method == Method::HEAD {
         return Some(match p {
             "events" | "events/stream" => "events.read",
+            "session/shards" => "session.read",
             "telemetry/raw" => "telemetry.raw.read",
             "actions" | "vehicle/actions" | "player/actions" => "system.read",
             "system/config" => CONFIG,

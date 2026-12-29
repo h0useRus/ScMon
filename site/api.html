@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>API reference — ScMon</title>
-<meta name="description" content="ScMon's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
-<meta property="og:title" content="API reference — ScMon">
-<meta property="og:description" content="ScMon's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
+<title>API reference — SC Monitor</title>
+<meta name="description" content="SC Monitor's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
+<meta property="og:title" content="API reference — SC Monitor">
+<meta property="og:description" content="SC Monitor's resource API for Star Citizen telemetry: envelope, resources, streams, WebSocket, changes, errors.">
 <meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
@@ -15,8 +15,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
-  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html" aria-current="page">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a><a href="android.html">Android</a></nav>
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SC MONITOR</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html">Getting started</a><a href="api.html" aria-current="page">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">SC Co-Pilot</a><a href="android.html">Android</a></nav>
   <div class="actions">
     <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
     <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
@@ -24,7 +24,7 @@
 </header>
 <main id="main" class="page">
 <h1>API reference</h1>
-<p class="lead">Base URL <code>http://127.0.0.1:8740/api/v1</code>. The full, runnable reference is in ScMon itself at <a href="http://127.0.0.1:8740/docs"><code>/docs</code></a> (OpenAPI 3.1 at <code>/openapi.json</code>).</p>
+<p class="lead">Base URL <code>http://127.0.0.1:8740/api/v1</code>. The full, runnable reference is in SC Monitor itself at <a href="http://127.0.0.1:8740/docs"><code>/docs</code></a> (OpenAPI 3.1 at <code>/openapi.json</code>).</p>
 <div class="toc"><a href="#envelope">Envelope</a><a href="#resources">Resources</a><a href="#values">Values</a><a href="#streams">Streams</a><a href="#ws">WebSocket</a><a href="#changes">Changes</a><a href="#errors">Errors</a><a href="#access">Access</a></div>
 
 <h2 id="envelope">The envelope</h2>
@@ -42,8 +42,9 @@
   <tr><td><code>/system/status</code></td><td>Tray state (gray/blue/green/red), reason, frame rate, uptime</td><td></td></tr>
   <tr><td><code>/system/client</code></td><td>Running client: channel, version, build, gRPC port, capabilities, hint</td><td></td></tr>
   <tr><td><code>/system/forwarding</code></td><td>Forwarding and OSC counters</td><td><code>PATCH {enabled, osc_enabled}</code></td></tr>
-  <tr><td><code>/system/config</code></td><td>ScMon settings (this PC only)</td><td><code>PUT</code> (partial merge)</td></tr>
+  <tr><td><code>/system/config</code></td><td>SC Monitor settings (this PC only)</td><td><code>PUT</code> (partial merge)</td></tr>
   <tr><td><code>/session</code></td><td>Game state, menu, mode, shard</td><td></td></tr>
+  <tr><td><code>/session/shards</code></td><td>The shards you were on, the newest first, with server FPS, ping, packet loss and bandwidth (lowest, average, highest) of each visit; <code>?limit=</code> up to 1000. A plain list, not streamed or forwarded</td><td></td></tr>
   <tr><td><code>/session/performance</code></td><td>FPS, frame times, VRAM (5.x debug info)</td><td></td></tr>
   <tr><td><code>/session/network</code></td><td>Ping, packet loss, bandwidth, server FPS</td><td></td></tr>
   <tr><td><code>/player</code></td><td>Name, locomotion, crew role, seat, operator mode, CrimeStat</td><td></td></tr>
@@ -55,7 +56,7 @@
   <tr><td><code>/contracts/tracked</code></td><td>Tracked contract and objective (5.x)</td><td></td></tr>
   <tr><td><code>/vehicle</code></td><td>Name, class, manufacturer, kind, hull, landed</td><td></td></tr>
   <tr><td><code>/ship</code></td><td>Same, while the vehicle is a spaceship</td><td></td></tr>
-  <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G. <code>controls</code>: how far your stick is pushed (pitch, roll, yaw, -1..1), read by ScMon on Windows, not from the game; only with <b>Joystick data</b> on in ScMon's Game settings, and only in space, where the game sends no rotation</td><td></td></tr>
+  <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G. <code>controls</code>: how far your stick is pushed (pitch, roll, yaw, -1..1), read by SC Monitor on Windows, not from the game; only with <b>Joystick data</b> on in SC Monitor's Game settings, and only in space, where the game sends no rotation</td><td></td></tr>
   <tr><td><code>/vehicle/flight/assists</code></td><td>IFCS assists <code>{enabled, active}</code></td><td><code>PATCH {coupled, g_safe, esp, proximity_assist}</code></td></tr>
   <tr><td><code>/vehicle/flight/boost</code></td><td>Boost engaged, output, reserves</td><td></td></tr>
   <tr><td><code>/vehicle/fuel</code></td><td>Hydrogen and quantum fuel</td><td></td></tr>
@@ -72,7 +73,7 @@
   <tr><td><code>/vehicle/countermeasures</code></td><td>Decoys, noise</td><td></td></tr>
   <tr><td><code>/vehicle/turret</code></td><td>Turret night vision</td><td></td></tr>
   <tr><td><code>/vehicle/haptics</code></td><td>Force feedback requests</td><td></td></tr>
-  <tr><td><code>/navigation/heading-marker</code></td><td>A heading to fly, shown on ScCoPilot's heading tape (purple diamond)</td><td><code>PUT {heading_deg, label}</code>, <code>DELETE</code></td></tr>
+  <tr><td><code>/navigation/heading-marker</code></td><td>A heading to fly, shown on SC Co-Pilot's heading tape (purple diamond)</td><td><code>PUT {heading_deg, label}</code>, <code>DELETE</code></td></tr>
   <tr><td><code>/vehicle/radar/ping</code></td><td>Radar ping</td><td><code>POST {hold_ms}</code></td></tr>
   <tr><td><code>/vehicle/emergency/eject</code>, <code>…/exit</code></td><td>Eject, emergency exit</td><td><code>POST {confirm: true}</code></td></tr>
   <tr><td><code>/vehicle/actions</code>, <code>/player/actions</code></td><td>Ship / character actions from the game's catalog</td><td><code>POST …/{name}</code></td></tr>
@@ -107,7 +108,7 @@
 ← {"type":"result","id":2,"ok":true,"body":{"sent":[{"action":"v_lights_on","status":"ok"}],…}}</code></pre>
 
 <h2 id="changes">Changes (game 5.x)</h2>
-<p>Send the state you want. ScMon reads the current state from the telemetry and sends only the game actions needed — explicit <code>*_on</code>/<code>*_off</code> where the game has them, a toggle only when nothing else exists.</p>
+<p>Send the state you want. SC Monitor reads the current state from the telemetry and sends only the game actions needed — explicit <code>*_on</code>/<code>*_off</code> where the game has them, a toggle only when nothing else exists.</p>
 <pre><code>PUT   /api/v1/vehicle/lights            {"on": true}
 PATCH /api/v1/vehicle/flight/assists    {"g_safe": true, "coupled": false}
 PUT   /api/v1/vehicle/master-mode       {"mode": "scm"}
@@ -131,8 +132,8 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
 <pre><code>{ "error": "actions_unsupported", "message": "the running game client does not accept actions …" }</code></pre>
 
 <h2 id="access">Access</h2>
-<p>Every request is checked against <b>scopes</b>. A request with <code>Authorization: Bearer &lt;token&gt;</code> (or <code>?token=</code> for EventSource) gets its token's scopes; one from this computer without a token gets the level chosen on ScMon's <b>Access</b> page: <b>Everything</b> (the default), <b>Read only</b> or <b>Nothing</b>. Other computers always need a token, and only with <b>Allow access from the local network</b> on. CORS is open, but without a token changes, the WebSocket and the settings are refused to other web sites.</p>
-<p>Tokens are JWTs (HS256) signed with a key made from the game's telemetry passphrase and a random salt of the install (PBKDF2). The passphrase never leaves ScMon and is not in the token; a new passphrase voids every token. ScMon keeps only a record of each token: revoking one (Access page, or <code>POST /oauth/revoke</code>) closes its streams at once. Claims: <code>sub</code> (<code>sc:handle:&lt;in-game name&gt;</code>), <code>aud</code> (the program), <code>scp</code> (the scopes), <code>iat</code>, <code>exp</code>, <code>jti</code>.</p>
+<p>Every request is checked against <b>scopes</b>. A request with <code>Authorization: Bearer &lt;token&gt;</code> (or <code>?token=</code> for EventSource) gets its token's scopes; one from this computer without a token gets the level chosen on SC Monitor's <b>Access</b> page: <b>Everything</b> (the default), <b>Read only</b> or <b>Nothing</b>. Other computers always need a token, and only with <b>Allow access from the local network</b> on. CORS is open, but without a token changes, the WebSocket and the settings are refused to other web sites.</p>
+<p>Tokens are JWTs (HS256) signed with a key made from the game's telemetry passphrase and a random salt of the install (PBKDF2). The passphrase never leaves SC Monitor and is not in the token; a new passphrase voids every token. SC Monitor keeps only a record of each token: revoking one (Access page, or <code>POST /oauth/revoke</code>) closes its streams at once. Claims: <code>sub</code> (<code>sc:handle:&lt;in-game name&gt;</code>), <code>aud</code> (the program), <code>scp</code> (the scopes), <code>iat</code>, <code>exp</code>, <code>jti</code>.</p>
 <h3>Scopes</h3>
 <p>A scope is <code>&lt;group&gt;.&lt;area&gt;.&lt;read|write&gt;</code>; a group scope such as <code>vehicle.read</code> covers every area of its group, except <code>vehicle.emergency.write</code> and <code>system.config.write</code>, which are only granted by name. The levels: <b>Read</b> = every <code>.read</code> scope; <b>Control</b> = Read and every write except those two; <b>Full</b> = everything.</p>
 <table>
@@ -152,7 +153,7 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
   <tr><td><code>vehicle.combat.read / .write</code></td><td>master mode, weapons, countermeasures, turret</td></tr>
   <tr><td><code>vehicle.quantum.read / .write</code></td><td><code>vehicle/quantum</code>; engage</td></tr>
   <tr><td><code>vehicle.haptics.read</code></td><td><code>vehicle/haptics</code></td></tr>
-  <tr><td><code>vehicle.emergency.write</code></td><td>eject, emergency exit, self-destruct, actions ScMon does not know</td></tr>
+  <tr><td><code>vehicle.emergency.write</code></td><td>eject, emergency exit, self-destruct, actions SC Monitor does not know</td></tr>
   <tr><td><code>session.read</code></td><td><code>session/*</code></td></tr>
   <tr><td><code>events.read</code></td><td><code>events</code>, event streams</td></tr>
   <tr><td><code>navigation.read / .write</code></td><td><code>navigation/heading-marker</code></td></tr>
@@ -161,7 +162,7 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
   <tr><td><code>system.config.write</code></td><td><code>system/config</code> (only from this computer)</td></tr>
 </table>
 <h3>Asking for a token (OAuth 2.0)</h3>
-<p>Programs ask with the authorization code flow and PKCE (S256); ScMon shows the request in its window, where the player approves it (and may turn scopes off) or denies it. Redirects go back to this computer only (<code>http://127.0.0.1:&lt;port&gt;/…</code>). Metadata: <code>/.well-known/oauth-authorization-server</code>.</p>
+<p>Programs ask with the authorization code flow and PKCE (S256); SC Monitor shows the request in its window, where the player approves it (and may turn scopes off) or denies it. Redirects go back to this computer only (<code>http://127.0.0.1:&lt;port&gt;/…</code>). Metadata: <code>/.well-known/oauth-authorization-server</code>.</p>
 <pre><code>GET  /oauth/authorize?response_type=code&amp;client_id=my-tool&amp;client_name=My%20Tool
        &amp;redirect_uri=http://127.0.0.1:51234/cb&amp;scope=player.vitals.read%20vehicle.read
        &amp;state=…&amp;code_challenge=…&amp;code_challenge_method=S256
@@ -171,25 +172,25 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
 POST /oauth/token   grant_type=authorization_code&amp;code=…&amp;redirect_uri=…&amp;client_id=my-tool&amp;code_verifier=…
      → {"access_token": "…", "token_type": "Bearer", "expires_in": 7776000, "scope": "…", "identity_key": "…"}
 POST /oauth/revoke  token=…</code></pre>
-<p>Over the network, check that ScMon is the one that gave the token before you send it: on another network its address may be another computer's. Ask with the token's id (<code>jti</code>) and 16 to 64 random characters of your own:</p>
+<p>Over the network, check that SC Monitor is the one that gave the token before you send it: on another network its address may be another computer's. Ask with the token's id (<code>jti</code>) and 16 to 64 random characters of your own:</p>
 <pre><code>GET  /oauth/identity?token_id=…&amp;nonce=…
      → {"address": "192.168.1.20:8740", "proof": "…"}</code></pre>
-<p><code>proof</code> is <code>HMAC-SHA256(identity_key, "scmon identity\n" + nonce + "\n" + address)</code>, base64url without padding (the key is the text as received). Go on only when it matches and <code>address</code> is the one you connected to. 404: ScMon does not know the token; 503: it does not know the game's passphrase yet, try later. Behind a port forward the address is ScMon's own, not the one you used; with HTTPS the certificate vouches for it instead. Tokens made by hand and the fixed token have no identity key and are sent unchecked: keep them to a network you trust.</p>
-<p>ScCoPilot from ScMon's own folder is the one exception: it takes its token without asking (grant <code>urn:scmon:params:oauth:grant-type:companion</code>, which ScMon gives only to the program at the other end of the connection when that is ScCoPilot from its folder), and renews it before it expires. Revoking that token, or the switch on the Access page, stops this; ScCoPilot then asks like any program.</p>
+<p><code>proof</code> is <code>HMAC-SHA256(identity_key, "scmon identity\n" + nonce + "\n" + address)</code>, base64url without padding (the key is the text as received). Go on only when it matches and <code>address</code> is the one you connected to. 404: SC Monitor does not know the token; 503: it does not know the game's passphrase yet, try later. Behind a port forward the address is SC Monitor's own, not the one you used; with HTTPS the certificate vouches for it instead. Tokens made by hand and the fixed token have no identity key and are sent unchecked: keep them to a network you trust.</p>
+<p>SC Co-Pilot from SC Monitor's own folder is the one exception: it takes its token without asking (grant <code>urn:scmon:params:oauth:grant-type:companion</code>, which SC Monitor gives only to the program at the other end of the connection when that is SC Co-Pilot from its folder), and renews it before it expires. Revoking that token, or the switch on the Access page, stops this; SC Co-Pilot then asks like any program.</p>
 <p>A token can also be made by hand on the Access page and pasted into a tool. The fixed token of the <b>Local API</b> page still works and has every right.</p>
 
 </main>
 <footer>
   <div>
-    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
-    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <b style="color:var(--text);letter-spacing:.3em">SC MONITOR</b>
+    <p>Star Citizen telemetry as a local API, and SC Co-Pilot, a dashboard that shows it. Free and open source (MIT).</p>
     <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" class="community" title="Star Citizen, with the author's referral link" rel="noopener"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>New to Star Citizen? <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" rel="noopener">Enlist with the author's referral link</a>.</p>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>
     <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
-    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li><li><a href="android.html">ScCoPilot for Android</a></li></ul></div>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">SC Co-Pilot</a></li><li><a href="android.html">SC Co-Pilot for Android</a></li></ul></div>
   <div><h3>Project</h3><ul>
     <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
     <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>

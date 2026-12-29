@@ -167,6 +167,8 @@ pub struct CoPilot {
     /// The last two minutes of the changing values (TELEMETRY), and the one shown large.
     pub history: crate::telemetry::History,
     pub chart: usize,
+    /// The shards the player was on (TELEMETRY).
+    pub shards: crate::shards::Shards,
     /// Journal entries closed by the user: (seq, time), as seq starts over with ScMon.
     pub dismissed: HashSet<(u64, i64)>,
     /// "Clear": events up to this time are hidden.
@@ -223,7 +225,7 @@ pub(crate) fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
 /// device's random id, for two of the same model.
 fn program(device: Option<String>, own: &str) -> (String, String) {
     let Some(device) = device else {
-        return (COPILOT.into(), "ScCoPilot".into());
+        return (COPILOT.into(), "SC Co-Pilot".into());
     };
     let id: String = device
         .chars()
@@ -238,7 +240,7 @@ fn program(device: Option<String>, own: &str) -> (String, String) {
         .collect();
     (
         format!("{COPILOT}-{id}-{own}"),
-        format!("ScCoPilot · {device} ({own})"),
+        format!("SC Co-Pilot · {device} ({own})"),
     )
 }
 
@@ -293,6 +295,7 @@ impl CoPilot {
             mfd_pages: Default::default(),
             history: Default::default(),
             chart: 0,
+            shards: Default::default(),
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
             game_actions: None,
@@ -344,6 +347,7 @@ impl CoPilot {
         self.old_told = false;
         self.game_actions = None;
         self.actions_rx = None;
+        self.shards = Default::default();
     }
 
     /// Saves the settings after another ScMon was chosen and connects to it.
@@ -1035,7 +1039,7 @@ impl CoPilot {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(crate::DONATE_URL));
                             }
                             ui.label(
-                                RichText::new(format!("ScCoPilot {}", crate::VERSION))
+                                RichText::new(format!("{} {}", crate::APP_NAME, crate::VERSION))
                                     .small()
                                     .color(col::muted()),
                             );

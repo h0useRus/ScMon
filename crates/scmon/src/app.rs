@@ -28,7 +28,7 @@ pub const REPO_URL: &str = "https://github.com/h0useRus/ScMon";
 /// about the user).
 pub(crate) fn new_issue_url() -> String {
     let body = format!(
-        "ScMon {} ({})\n\nWhat happened:\n\nWhat I expected:\n\nSteps:\n",
+        "SC Monitor {} ({})\n\nWhat happened:\n\nWhat I expected:\n\nSteps:\n",
         crate::VERSION,
         std::env::consts::OS
     );
@@ -1056,7 +1056,10 @@ impl eframe::App for ScMonApp {
         if let Some(prepared) = self.updater.poll(ctx) {
             match crate::update::apply(&prepared) {
                 // The new version starts (the installer, or the swapped exe) once this one is gone.
-                Ok(()) => std::process::exit(0),
+                Ok(()) => {
+                    self.hub.shards.save();
+                    std::process::exit(0)
+                }
                 Err(e) => {
                     let text = self
                         .i18n

@@ -117,7 +117,7 @@ pub fn armistice_mark(p: &Painter, c: egui::Pos2, r: f32, color: Color32) {
 }
 
 /// One line, cut with an ellipsis where it does not fit `w`.
-fn line(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> Arc<Galley> {
+pub(crate) fn line(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> Arc<Galley> {
     lines(p, text, size, color, w, 1)
 }
 
@@ -184,9 +184,9 @@ pub fn ping_color(ms: f32) -> Color32 {
 }
 
 pub fn server_fps_color(fps: f32) -> Color32 {
-    if fps >= 15.0 {
+    if fps >= 20.0 {
         col::ok()
-    } else if fps >= 6.0 {
+    } else if fps >= 10.0 {
         col::warn()
     } else {
         col::bad()
@@ -463,6 +463,7 @@ mod tests {
         assert_eq!(ping_color(40.0), col::ok());
         assert_eq!(ping_color(200.0), col::bad());
         assert_eq!(server_fps_color(30.0), col::ok());
-        assert_eq!(server_fps_color(3.0), col::bad());
+        assert_eq!(server_fps_color(15.0), col::warn());
+        assert_eq!(server_fps_color(9.0), col::bad());
     }
 }

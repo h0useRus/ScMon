@@ -10,7 +10,7 @@ pub const DISCOVERY_PORT: u16 = 8740;
 
 pub const DISCOVERY_ASK: &[u8] = b"scmon.discover/1";
 
-/// ScMon's answer.
+/// SC Monitor's answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hello {
     /// Always `scmon`.

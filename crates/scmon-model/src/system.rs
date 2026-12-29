@@ -30,7 +30,7 @@ pub struct SystemStatus {
     pub frame_rate_hz: f32,
     pub frames_total: u64,
     pub uptime_s: u64,
-    /// ScMon version.
+    /// SC Monitor version.
     pub version: String,
 }
 
