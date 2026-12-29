@@ -1,7 +1,7 @@
 # main: release v<version>, dev: pre-release v<version>-alpha.<run number>. The version comes
 # from the Conventional Commits since the last release (.github/scripts/next-version.sh).
 # Builds ScMon and ScCoPilot: the Windows installer and portable zip, the Linux AppImage and
-# ScCoPilot's Android APK, after
+# ScCoPilot's Android APK (only when that app changed: .github/scripts/android-app.sh), after
 # the same checks as CI. Same pipeline as Joystick Gobloon: the Linux and Windows builds run side
 # by side; `publish` waits for all, then announces the release on Discord.
 name: Release
@@ -232,11 +232,30 @@ jobs:
   # release fails rather than ship an APK nobody could update.
   android:
     runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.app.outputs.build }}
+      # The earlier release whose APK is still the newest one, if this one builds none.
+      tag: ${{ steps.app.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Changed since the last APK
+        id: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # With pipefail: a failed check stops the release.
+        shell: bash
+        run: bash .github/scripts/android-app.sh "${{ github.ref_name }}" | tee -a "$GITHUB_OUTPUT"
+      # A final release always has the file (the website links to the latest one's).
+      - name: The APK of the last final release
+        if: steps.app.outputs.build != 'true' && github.ref_name == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.app.outputs.tag }}
+        run: gh release download "$TAG" --pattern ScCoPilot.apk --dir target/android
       - name: Signing key set
+        if: steps.app.outputs.build == 'true'
         env:
           SET: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
         run: |
@@ -246,18 +265,22 @@ jobs:
           fi
       # Installs the Rust version pinned in rust-toolchain.toml.
       - name: Rust toolchain
+        if: steps.app.outputs.build == 'true'
         run: rustup toolchain install && rustup target add aarch64-linux-android && rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.app.outputs.build == 'true'
         with:
           workspaces: ". -> target/android/cargo"
       # The NDK and build tools come with the runner; the platform may not.
       - name: Android platform
+        if: steps.app.outputs.build == 'true'
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           [ -f "$ANDROID_HOME/platforms/android-34/android.jar" ] || (yes || true) | "$sdkmanager" "platforms;android-34" > /dev/null
 
       # Same version as the other jobs: same script, commit and run number.
       - name: Version
+        if: steps.app.outputs.build == 'true'
         id: version
         run: |
           base=$(bash .github/scripts/next-version.sh)
@@ -271,11 +294,17 @@ jobs:
       # The run number only grows, on dev and main alike: every build updates the ones before it.
       # The file name has no version: the website links to the latest release's.
       - name: APK
+        if: steps.app.outputs.build == 'true'
         shell: pwsh
         run: tools/android/build.ps1 -NoSign -Version "${{ steps.version.outputs.version }}" -VersionCode ${{ github.run_number }}
 
+      - name: Everything it is made from is known
+        if: steps.app.outputs.build == 'true'
+        run: bash .github/scripts/android-app.sh --check target/android/cargo/aarch64-linux-android/release/libsccopilot.d
+
       # Only this step sees the key: the build before it runs code of every dependency.
       - name: Sign
+        if: steps.app.outputs.build == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -289,6 +318,7 @@ jobs:
           "$tools/apksigner" verify --print-certs target/android/ScCoPilot.apk
 
       - uses: actions/upload-artifact@v7
+        if: steps.app.outputs.build == 'true' || github.ref_name == 'main'
         with:
           name: android
           path: target/android/ScCoPilot.apk
@@ -304,6 +334,8 @@ jobs:
       pull-requests: read
     env:
       VERSION: ${{ needs.windows.outputs.version }}
+      # No APK in an alpha build that did not change the Android app.
+      APK: ${{ needs.android.outputs.build == 'true' || needs.windows.outputs.prerelease != 'true' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -315,6 +347,7 @@ jobs:
           name: windows
           path: target/release-files
       - uses: actions/download-artifact@v8
+        if: env.APK == 'true'
         with:
           name: android
           path: target/release-files
@@ -326,6 +359,8 @@ jobs:
         id: notes
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_BUILD: ${{ needs.android.outputs.build }}
+          ANDROID_TAG: ${{ needs.android.outputs.tag }}
         run: |
           body=""
           if [ "${{ needs.windows.outputs.prerelease }}" != "true" ]; then
@@ -333,10 +368,17 @@ jobs:
               --jq '[.[] | select(.base.ref == "main")][0].body // ""')
           fi
           if [ -n "$(tr -d '[:space:]' <<< "$body")" ]; then
-            printf '%s\n' "$body" > release-notes.md
-            echo "file=release-notes.md" >> "$GITHUB_OUTPUT"
+            printf '%s\n\n' "$body" > release-notes.md
+            echo "generate=false" >> "$GITHUB_OUTPUT"
           else
             echo "No release request text: GitHub's generated notes."
+            : > release-notes.md
+            echo "generate=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$ANDROID_BUILD" != "true" ]; then
+            page="https://github.com/${{ github.repository }}/releases/tag/$ANDROID_TAG"
+            printf '**ScCoPilot for Android** has not changed: the app from [%s](%s) is still the newest.\n\n' \
+              "${ANDROID_TAG#v}" "$page" >> release-notes.md
           fi
 
       - name: Publish
@@ -346,8 +388,9 @@ jobs:
           name: ScMon ${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
           prerelease: ${{ needs.windows.outputs.prerelease }}
-          body_path: ${{ steps.notes.outputs.file }}
-          generate_release_notes: ${{ steps.notes.outputs.file == '' }}
+          # Before GitHub's generated notes, if there are any.
+          body_path: release-notes.md
+          generate_release_notes: ${{ steps.notes.outputs.generate }}
           # A missing file fails the release instead of publishing it without that file.
           fail_on_unmatched_files: true
           # The windows artifact keeps its folders below target/: the installer is in installer/.
@@ -355,7 +398,7 @@ jobs:
             target/release-files/installer/ScMon-${{ env.VERSION }}-setup.exe
             target/release-files/ScMon-${{ env.VERSION }}-portable.zip
             target/release-files/ScMon-${{ env.VERSION }}-x86_64.AppImage
-            target/release-files/ScCoPilot.apk
+            ${{ env.APK == 'true' && 'target/release-files/ScCoPilot.apk' || '' }}
 
       # Discord: final releases to DISCORD_WEBHOOK, alpha builds to DISCORD_WEBHOOK_ALPHA
       # (repository secrets; without the matching one nothing is posted).
@@ -365,6 +408,7 @@ jobs:
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           DISCORD_WEBHOOK_ALPHA: ${{ secrets.DISCORD_WEBHOOK_ALPHA }}
+          APK_TAG: ${{ needs.android.outputs.build != 'true' && needs.android.outputs.tag || '' }}
         run: |
           $pre = "${{ needs.windows.outputs.prerelease }}" -eq "true"
-          .github/scripts/discord-announce.ps1 -Version "${{ env.VERSION }}" -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre
+          .github/scripts/discord-announce.ps1 -Version "${{ env.VERSION }}" -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre -ApkTag "$env:APK_TAG"
