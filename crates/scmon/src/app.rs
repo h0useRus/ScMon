@@ -113,6 +113,10 @@ pub struct ScMonApp {
     overlay_look: sc_ui::switcher::Switcher,
     /// The overlay's new key combination is being pressed.
     overlay_key_wait: bool,
+    /// The Windows key was held in the last frame of that.
+    overlay_win_key: bool,
+    /// Messages that did not get onto the screen, for the log.
+    overlay_watch: overlay::Watch,
 }
 
 impl ScMonApp {
@@ -194,6 +198,8 @@ impl ScMonApp {
             overlay: Default::default(),
             overlay_look: Default::default(),
             overlay_key_wait: false,
+            overlay_win_key: false,
+            overlay_watch: Default::default(),
         };
         // A new version found on start installs right away (Windows: the setup's UAC prompt).
         if app.draft.general.check_updates && crate::update::enabled() {

@@ -522,7 +522,8 @@ impl Mock {
             environment: Some(pb::ActorEnvironment {
                 external_temperature: wave(200.0, -15.0, 25.0),
                 ambient_radiation_rate: wave(40.0, 0.0, 0.3),
-                breathable_atmosphere: !flying,
+                // In a seat it is the cabin's.
+                breathable_atmosphere: true,
             }),
         };
 
@@ -1112,8 +1113,9 @@ fn fly_area18(f: &mut pb::TelemetryStreamResponse, t: f32) {
                 };
         }
         if let Some(e) = a.environment.as_mut() {
-            e.breathable_atmosphere = false;
-            e.external_temperature = if in_air { 18.0 } else { -150.0 };
+            // The cabin's, in space too, as the game sends it in a seat.
+            e.breathable_atmosphere = true;
+            e.external_temperature = 21.0;
         }
     }
     let Some(v) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()) else {

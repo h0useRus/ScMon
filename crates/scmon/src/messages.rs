@@ -1,5 +1,5 @@
 //! The messages (`/vehicle/messages`): the dangers and the systems' lamps, terrain (gpws.rs), hull,
-//! shields and fuel (level.rs), the player on foot (body.rs), and what happened (quantum travel, contracts), found in the
+//! shields and fuel (level.rs), the player (body.rs), and what happened (quantum travel, contracts), found in the
 //! telemetry on a thread of their own, for the overlay, ScCoPilot and any other program. Each goes
 //! out complete, as the player set it up here: the displays only show it. Said aloud here
 //! (sc-voice) when the player wants it, whatever window is open and in the tray.

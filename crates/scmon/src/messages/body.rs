@@ -1,5 +1,5 @@
-//! The player on foot or in EVA: health, hydration, nutrition, radiation and the air (for
-//! messages.rs). In a seat the ship looks after them, and nothing is said.
+//! The player, on foot, in EVA or in a seat: health, hydration, nutrition, radiation and the air
+//! (for messages.rs). The game sends them everywhere.
 
 use scmon_model::{Environment, Gauge, Locomotion, Message, MessageSettings, MessageStyle, Vitals};
 
@@ -80,12 +80,15 @@ impl Monitor {
     ) -> Vec<Found> {
         let ratio = |g: fn(&Vitals) -> Option<Gauge>| vitals.and_then(g).and_then(|g| g.ratio);
         let health = ratio(|v| v.health);
-        // In a seat, or dead: over, and from the start afterwards.
-        if locomotion == Some(Locomotion::Seated) || health.is_some_and(|h| h <= 0.0) {
+        // Dead: over, and from the start afterwards.
+        if health.is_some_and(|h| h <= 0.0) {
             *self = Self::default();
             return Vec::new();
         }
-        let walks = matches!(locomotion, Some(Locomotion::OnFoot | Locomotion::Eva));
+        let there = matches!(
+            locomotion,
+            Some(Locomotion::OnFoot | Locomotion::Eva | Locomotion::Seated)
+        );
         let mut found = Vec::new();
         for (monitor, value, critical, low) in [
             (
@@ -107,7 +110,7 @@ impl Monitor {
                 Message::NutritionLow,
             ),
         ] {
-            let level = monitor.update(t, "", value.filter(|_| walks), limits(s, critical, low));
+            let level = monitor.update(t, "", value.filter(|_| there), limits(s, critical, low));
             if level == Some(Level::Critical) {
                 found.push(Found::new(critical).flashing(true));
             }
@@ -115,7 +118,7 @@ impl Monitor {
                 found.push(Found::new(low));
             }
         }
-        let around = around.filter(|_| walks);
+        let around = around.filter(|_| there);
         let radiation = around.map(|e| 1.0 - e.radiation_rate);
         let level = self.radiation.update(t, "", radiation, RADIATION);
         let dangerous = level == Some(Level::Critical);
@@ -201,13 +204,15 @@ mod tests {
         assert_eq!(hold(&mut m, 10.0, 1.0, &thirst(29.0)), [HydrationLow]);
         let critical = [HydrationCritical, HydrationLow];
         assert_eq!(hold(&mut m, 12.0, 1.0, &thirst(14.0)), critical);
-        // In a seat nothing, and outside again.
-        let seated = Player {
+        // In a seat too: the same one goes on.
+        let seated = |thirst| Player {
+            thirst,
             locomotion: Locomotion::Seated,
-            ..thirst(14.0)
+            ..FINE
         };
-        assert_eq!(hold(&mut m, 14.0, 1.0, &seated), []);
-        assert_eq!(hold(&mut m, 16.0, 1.0, &thirst(14.0)), critical);
+        assert_eq!(hold(&mut m, 14.0, 1.0, &seated(14.0)), critical);
+        let mut m = Monitor::default();
+        assert_eq!(hold(&mut m, 0.0, 1.0, &seated(22.5)), [HydrationLow]);
     }
 
     #[test]
@@ -256,8 +261,13 @@ mod tests {
         assert_eq!(hold(&mut m, 60.0, 2.0, &FINE), []);
         assert_eq!(hold(&mut m, 63.0, 2.0, &bad), [Message::AirBad]);
         assert_eq!(hold(&mut m, 90.0, 2.0, &bad), [Message::AirBad]);
-        // Out of a ship into bad air.
+        // Bad to begin with, then into a ship's seat.
         let mut m = Monitor::default();
         assert_eq!(hold(&mut m, 0.0, 2.0, &bad), [Message::AirBad]);
+        let seated = Player {
+            locomotion: Locomotion::Seated,
+            ..FINE
+        };
+        assert_eq!(hold(&mut m, 2.5, 2.0, &seated), [Message::AirOk]);
     }
 }

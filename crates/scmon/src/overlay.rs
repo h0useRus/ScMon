@@ -8,6 +8,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
@@ -32,6 +33,8 @@ const AREA_STEP: f32 = 5.0;
 const MESSAGE_WIDTH: f32 = 900.0;
 /// The room for a result under it.
 const SCAN_RESULT: f32 = 44.0;
+/// How long the game shows that the key combination has hidden the overlay, or shown it again.
+const NOTICE: Duration = Duration::from_secs(3);
 /// The corner that changes the size, in points.
 const GRIP: f32 = 18.0;
 
@@ -117,6 +120,8 @@ pub struct Overlay {
     slots: [Arc<Mutex<Slot>>; 3],
     /// Flipped by the key combination.
     hidden: Arc<AtomicBool>,
+    /// When it was.
+    pressed: Arc<Mutex<Option<Instant>>>,
     hotkey: Option<HotkeyThread>,
     /// The combination the system has now.
     hotkey_set: Option<Hotkey>,
@@ -131,6 +136,7 @@ impl Default for Overlay {
         Self {
             slots: Default::default(),
             hidden: Default::default(),
+            pressed: Default::default(),
             hotkey: None,
             hotkey_set: None,
             editing: false,
@@ -147,9 +153,11 @@ impl Overlay {
             return;
         }
         if self.hotkey.is_none() {
-            let (hidden, ctx) = (self.hidden.clone(), ctx.clone());
+            let (hidden, pressed) = (self.hidden.clone(), self.pressed.clone());
+            let ctx = ctx.clone();
             self.hotkey = platform::hotkey(Box::new(move || {
                 hidden.fetch_xor(true, Ordering::Relaxed);
+                *pressed.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
                 ctx.request_repaint();
             }));
         }
@@ -173,6 +181,17 @@ impl Overlay {
         self.hidden.load(Ordering::Relaxed)
     }
 
+    /// The key combination was just pressed: the game shows what it did.
+    pub fn notice(&self) -> bool {
+        let pressed = self.pressed.lock().unwrap_or_else(PoisonError::into_inner);
+        pressed.is_some_and(|at| at.elapsed() < NOTICE)
+    }
+
+    /// Whether the element has a window.
+    pub fn is_open(ctx: &egui::Context, element: Element) -> bool {
+        ctx.input(|i| i.raw.viewports.contains_key(&element.viewport()))
+    }
+
     /// Shows the elements that have something to say on `screen` and closes the windows of the
     /// others; called on every frame of the main window. While editing, `settings` gets where
     /// the elements were dragged and their new sizes.
@@ -184,6 +203,7 @@ impl Overlay {
         content: impl Fn(Element) -> Option<Content>,
     ) {
         let panel = settings.panel.show;
+        let notice = self.notice();
         for (element, slot) in Element::ALL.into_iter().zip(&self.slots) {
             let mut area = settings.scan_area;
             let look = element.settings_mut(settings);
@@ -200,7 +220,9 @@ impl Overlay {
             }
             let look = *look;
             // The panel needs the place of the scanned number too.
-            let show = look.show || (self.editing && panel && element == Element::Scan);
+            let show = look.show
+                || (self.editing && panel && element == Element::Scan)
+                || (notice && element == Element::Warnings);
             let frame = screen.filter(|_| show).and_then(|screen| {
                 Some(Frame {
                     content: content(element)?,

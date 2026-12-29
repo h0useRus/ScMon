@@ -45,7 +45,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   messages.rs finds the messages (`Message` in scmon-model messages.rs, order = urgency) on its own thread: gpws.rs
-  terrain, level.rs hull, shields and fuel, body.rs the player on foot or in EVA (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
+  terrain, level.rs hull, shields and fuel, body.rs the player, in a seat too (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
   8 s with the engines on; RADR is no fault but somebody's radar lock, at once), events; resource `vehicle/messages` (only what is switched on, and the one tried out), the
   overlay, and the voice on this computer. A message goes out complete (`ActiveMessage`: text, style, color, `speech`), so a
   display shows and says one it never heard of: all choices are ScMon's. app/messages.rs the Messages page (show, voice,
@@ -54,7 +54,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
   panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
   are fractions of the free space in the game's window (scmon-model overlay.rs), app/overlay.rs its page with the layout
-  editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey).
+  editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey;
+  Win+Alt+O, on Windows never with Ctrl, an action key in the game).
   Its font is `ScMonHud.ttf`, near the game's notices, made from Chakra Petch by tools/font/make.py (OFL, NOTICE).
   `SCMON_OVERLAY_DEMO=1` (debug builds) shows the samples without editing;
   scan.rs the scan signature, read off the screen on its own thread (the telemetry has none; `platform::capture`, our own

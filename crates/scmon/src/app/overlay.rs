@@ -1,20 +1,66 @@
 //! The Overlay page: on or off, its key combination, the layout editor, and what each element
 //! looks like. The windows themselves are in [`crate::overlay`].
 
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, RichText};
 use sc_ui::icon;
 use sc_ui::switcher::Seat;
 use scmon_model::{
-    ActiveMessage, Hotkey, HotkeyKey, Locomotion, Message, Messages, OVERLAY_OPACITY,
+    ActiveMessage, Hotkey, Locomotion, Message, MessageStyle, Messages, OVERLAY_OPACITY,
     OVERLAY_SCALE, OverlaySettings, Player,
 };
 
 use super::{BAD, MUTED, Page, ScMonApp};
 use crate::hub::Hub;
-use crate::overlay::{self, Content, Element};
+use crate::overlay::{self, Content, Element, Overlay};
 use crate::platform::{self, Screen};
 use crate::resources::View;
 use crate::scan::{Reading, Target};
+
+/// How long a message may wait for its window before that is a fault.
+const WINDOW_LATE: Duration = Duration::from_secs(2);
+
+/// Why a message in force is not on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unseen {
+    Hidden,
+    NotInFront,
+    NoWindow,
+}
+
+/// What the log knows about messages that are not on the screen: each reason is told once, until
+/// one is seen again.
+#[derive(Default)]
+pub(super) struct Watch {
+    told: Option<Unseen>,
+    /// Since when a message waits for its window.
+    waiting: Option<Instant>,
+}
+
+impl Watch {
+    /// With a message in force; returns a reason not told yet.
+    fn look(&mut self, now: Instant, hidden: bool, in_front: bool, open: bool) -> Option<Unseen> {
+        let why = if hidden {
+            Unseen::Hidden
+        } else if !in_front {
+            Unseen::NotInFront
+        } else if open {
+            *self = Self::default();
+            return None;
+        } else {
+            let since = *self.waiting.get_or_insert(now);
+            if now - since < WINDOW_LATE {
+                return None;
+            }
+            Unseen::NoWindow
+        };
+        if why != Unseen::NoWindow {
+            self.waiting = None;
+        }
+        (self.told.replace(why) != Some(why)).then_some(why)
+    }
+}
 
 fn name_key(e: Element) -> &'static str {
     match e {
@@ -35,6 +81,15 @@ impl ScMonApp {
         let label = self.tr("overlay-enabled");
         ui.add(sc_ui::switch(&mut self.draft.overlay.enabled, label));
         self.help(ui, "overlay-enabled-help");
+        if self.overlay.hidden() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(self.tr("overlay-hidden-now")).color(BAD));
+                let show = format!("{}  {}", icon::EYE, self.tr("overlay-show"));
+                if ui.button(show).clicked() {
+                    self.overlay.unhide();
+                }
+            });
+        }
         ui.add_space(6.0);
         self.hotkey_field(ui);
         ui.horizontal(|ui| {
@@ -126,8 +181,13 @@ impl ScMonApp {
             );
         }
         if !self.overlay_key_wait {
+            self.overlay_win_key = false;
             return;
         }
+        // Let go before this frame, it still belongs to the key pressed with it: every change of the
+        // modifiers draws a frame, so the last one saw it held.
+        let held = platform::win_key();
+        let win = std::mem::replace(&mut self.overlay_win_key, held) || held;
         let pressed = ui.input_mut(|i| {
             let at = i
                 .events
@@ -145,7 +205,7 @@ impl ScMonApp {
                 self.overlay_key_wait = false;
             }
             Some((key, m)) => {
-                if let Some(k) = combination(key, m) {
+                if let Some(k) = combination(key, m, win) {
                     self.draft.overlay.hotkey = k.to_string();
                     self.overlay_key_wait = false;
                 }
@@ -194,7 +254,9 @@ impl ScMonApp {
         let testing = messages.test.is_some();
         // Left on without the developer's switch the simulation does not count (detect.rs).
         let simulated = saved.game.assume_running && saved.general.developer;
-        let screen = if editing || testing || (saved.overlay.enabled && !self.overlay.hidden()) {
+        let hidden = self.overlay.hidden();
+        let notice = saved.overlay.enabled && self.overlay.notice();
+        let screen = if editing || testing || notice || (saved.overlay.enabled && !hidden) {
             self.overlay_screen(editing || testing, simulated)
         } else {
             None
@@ -205,7 +267,7 @@ impl ScMonApp {
         let samples = editing || demo();
         // The screen is read only while there is a place to show what is found.
         let look = &saved.overlay;
-        let scanning = !samples && !testing && (look.scan.show || look.panel.show);
+        let scanning = !samples && !testing && !hidden && (look.scan.show || look.panel.show);
         let target = screen.map(|picture| Target {
             picture,
             zone: overlay::scan_zone(&look.scan, look.scan_area, picture),
@@ -217,9 +279,19 @@ impl ScMonApp {
                 return Some(sample(e, editing, |key| i18n.tr(key)));
             }
             match e {
+                Element::Warnings if notice && !testing => {
+                    let key = if hidden {
+                        "overlay-hidden"
+                    } else {
+                        "overlay-shown"
+                    };
+                    let text = i18n.trf(key, &[("keys", saved.overlay.hotkey.clone().into())]);
+                    let messages = (look.warnings.show && !hidden).then_some(&messages);
+                    Some(noticed(text, messages))
+                }
                 Element::Warnings => warnings(&messages),
                 // Only the message is tried out.
-                _ if testing => None,
+                _ if testing || hidden => None,
                 Element::Scan => self.hub.scan.now().map(|r| scan(&r, |key| i18n.tr(key))),
                 Element::Panel => results(&self.hub.scan.recent(), |key| i18n.tr(key)),
             }
@@ -230,6 +302,27 @@ impl ScMonApp {
         } else {
             self.overlay
                 .update(ctx, &mut saved.overlay.clone(), screen, content);
+        }
+        let expected = saved.overlay.enabled && look.warnings.show && !messages.active.is_empty();
+        if !expected {
+            self.overlay_watch.waiting = None;
+        } else if !samples && !testing {
+            let open = Overlay::is_open(ctx, Element::Warnings);
+            let now = Instant::now();
+            match self.overlay_watch.look(now, hidden, screen.is_some(), open) {
+                Some(Unseen::Hidden) => {
+                    log::info!(
+                        "overlay: a message is not shown, the key combination has hidden it"
+                    );
+                }
+                Some(Unseen::NotInFront) => {
+                    log::debug!("overlay: a message is not shown, the game is not in front");
+                }
+                Some(Unseen::NoWindow) => {
+                    log::warn!("overlay: a message is not shown, its window did not open");
+                }
+                None => {}
+            }
         }
         editing || testing || saved.overlay.enabled
     }
@@ -306,13 +399,47 @@ fn seat(hub: &Hub) -> Seat {
 /// How many messages at once.
 const WARNINGS: usize = 3;
 
+/// The most urgent ones. News is over in seconds: if there is no room for it, it takes the last
+/// place of a caution, which is still in force afterwards (hydration, until the player drinks).
+fn shown(active: &[ActiveMessage]) -> Vec<ActiveMessage> {
+    let (first, rest) = active.split_at(active.len().min(WARNINGS));
+    let mut list = first.to_vec();
+    let news = rest.iter().find(|m| m.style == MessageStyle::Notice);
+    if let (Some(news), Some(last)) = (news, list.last_mut())
+        && last.style == MessageStyle::Caution
+        && !last.ground
+    {
+        *last = news.clone();
+    }
+    list
+}
+
 /// The messages in force, or the one tried out.
 fn warnings(m: &Messages) -> Option<Content> {
     if let Some(t) = &m.test {
         return Some(Content::Warnings(vec![t.clone()]));
     }
-    let list: Vec<_> = m.active.iter().take(WARNINGS).cloned().collect();
+    let list = shown(&m.active);
     (!list.is_empty()).then_some(Content::Warnings(list))
+}
+
+/// What the key combination did, over the messages in force.
+fn noticed(text: String, m: Option<&Messages>) -> Content {
+    let notice = ActiveMessage {
+        id: "overlay".into(),
+        text,
+        style: MessageStyle::Notice,
+        color: None,
+        urgency: 0,
+        flashing: false,
+        worse: 0,
+        ground: false,
+        overlay_only: true,
+        speech: None,
+    };
+    let active = m.map_or_else(Vec::new, |m| shown(&m.active));
+    let list = std::iter::once(notice).chain(active);
+    Content::Warnings(list.collect())
 }
 
 /// `10,200`, as the game writes it.
@@ -403,17 +530,17 @@ fn percent(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f
     }
 }
 
-/// The combination of a key press, if it can be one.
-fn combination(key: egui::Key, m: egui::Modifiers) -> Option<Hotkey> {
+/// The combination of a key press, if it can be one: on Windows not with Ctrl, which the game uses.
+fn combination(key: egui::Key, m: egui::Modifiers, win: bool) -> Option<Hotkey> {
     let key = key.name();
-    let plain = Hotkey::parse(&format!("Ctrl+{key}"))?;
-    let alone = matches!(plain.key, HotkeyKey::F(_));
-    (m.ctrl || m.alt || alone).then_some(Hotkey {
+    let pressed = Hotkey {
         ctrl: m.ctrl,
+        win,
         alt: m.alt,
         shift: m.shift,
-        ..plain
-    })
+        ..Hotkey::parse(&format!("Alt+{key}"))?
+    };
+    Hotkey::parse(&pressed.to_string())
 }
 
 #[cfg(test)]
@@ -444,19 +571,73 @@ mod tests {
     }
 
     #[test]
+    fn unseen_messages_are_told_once() {
+        let (mut w, t) = (Watch::default(), Instant::now());
+        let late = t + WINDOW_LATE;
+        assert_eq!(w.look(t, true, true, false), Some(Unseen::Hidden));
+        assert_eq!(w.look(late, true, true, false), None, "told already");
+        assert_eq!(w.look(t, false, true, false), None, "it may still open");
+        assert_eq!(w.look(late, false, true, false), Some(Unseen::NoWindow));
+        assert_eq!(w.look(late, false, false, false), Some(Unseen::NotInFront));
+        assert_eq!(w.look(late, false, true, true), None, "seen");
+        assert_eq!(w.look(late, true, true, false), Some(Unseen::Hidden));
+    }
+
+    #[test]
+    fn news_gets_a_place() {
+        use Message::{FuelCritical, FuelLow, HullCritical, HydrationLow, Missile};
+        use Message::{NutritionLow, QuantumArrived};
+        let ids = |list: &[Message]| {
+            let active: Vec<_> = list.iter().copied().map(ActiveMessage::new).collect();
+            shown(&active).into_iter().map(|m| m.id).collect::<Vec<_>>()
+        };
+        let id = |list: [Message; 3]| list.map(|m| m.id().to_owned());
+        assert_eq!(
+            ids(&[FuelLow, HydrationLow, NutritionLow, QuantumArrived]),
+            id([FuelLow, HydrationLow, QuantumArrived])
+        );
+        // Never in the place of a warning.
+        assert_eq!(
+            ids(&[Missile, HullCritical, FuelCritical, QuantumArrived]),
+            id([Missile, HullCritical, FuelCritical])
+        );
+        assert_eq!(ids(&[QuantumArrived]).len(), 1);
+        assert!(ids(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_notice_goes_first() {
+        let m = Messages {
+            active: vec![ActiveMessage::new(Message::PullUp)],
+            ..Default::default()
+        };
+        let texts = |c| match c {
+            Content::Warnings(l) => l.into_iter().map(|m| m.text).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        assert_eq!(texts(noticed("Hidden".into(), None)), ["Hidden"]);
+        assert_eq!(
+            texts(noticed("Shown".into(), Some(&m))),
+            ["Shown", "PULL UP"]
+        );
+    }
+
+    #[test]
     fn pressed_keys() {
-        let text = |k, m| combination(k, m).map(|k| k.to_string());
-        let ctrl_alt = egui::Modifiers::CTRL | egui::Modifiers::ALT;
-        assert_eq!(text(egui::Key::O, ctrl_alt).as_deref(), Some("Ctrl+Alt+O"));
-        assert_eq!(
-            text(egui::Key::Num1, ctrl_alt).as_deref(),
-            Some("Ctrl+Alt+1")
-        );
-        assert_eq!(
-            text(egui::Key::F9, egui::Modifiers::NONE).as_deref(),
-            Some("F9")
-        );
-        assert_eq!(text(egui::Key::O, egui::Modifiers::SHIFT), None);
-        assert_eq!(text(egui::Key::Space, ctrl_alt), None);
+        use egui::{Key, Modifiers};
+        let text = |k, m, win| combination(k, m, win).map(|k| k.to_string());
+        let alt = Modifiers::ALT;
+        assert_eq!(text(Key::O, alt, true).as_deref(), Some("Win+Alt+O"));
+        assert_eq!(text(Key::Num1, alt, false).as_deref(), Some("Alt+1"));
+        assert_eq!(text(Key::F9, Modifiers::NONE, false).as_deref(), Some("F9"));
+        assert_eq!(text(Key::O, Modifiers::SHIFT, false), None);
+        assert_eq!(text(Key::Space, alt, false), None);
+        // On Windows never with an action key of the game.
+        let ctrl = |k, m, t: &str| {
+            let expected = (!cfg!(windows)).then(|| t.to_owned());
+            assert_eq!(text(k, Modifiers::CTRL | m, false), expected);
+        };
+        ctrl(Key::O, alt, "Ctrl+Alt+O");
+        ctrl(Key::F9, Modifiers::NONE, "Ctrl+F9");
     }
 }
