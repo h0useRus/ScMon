@@ -90,6 +90,8 @@ pub struct ScMonApp {
     first_passphrase: Option<String>,
     usage: crate::usage::UsageMeter,
     trimmer: crate::usage::Trimmer,
+    /// Started in the tray, and the window is not there yet: see `logic`.
+    to_tray: Option<ToTray>,
     updater: crate::update::Updater,
     /// The logo of the About page.
     logo: about::Logo,
@@ -114,6 +116,7 @@ impl ScMonApp {
         minimized: bool,
     ) -> Self {
         sc_ui::install_with(&cc.egui_ctx, crate::overlay::add_fonts);
+        cc.egui_ctx.add_plugin(SmallTextures);
 
         let settings = hub.settings();
         let mut i18n = I18n::new(crate::LANGUAGES, None);
@@ -182,6 +185,7 @@ impl ScMonApp {
             first_passphrase: None,
             usage: Default::default(),
             trimmer: Default::default(),
+            to_tray: minimized.then_some(ToTray::First),
             updater: Default::default(),
             logo: about::Logo::default(),
             token_editor: None,
@@ -1002,6 +1006,33 @@ fn random_token() -> String {
     out
 }
 
+/// The frames of a start in the tray before the window is there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ToTray {
+    First,
+    Second,
+}
+
+/// egui makes the texture of its glyphs as wide as the graphics card can (16384 pixels), nearly
+/// all of it empty: megabytes in memory, in the driver and on the card. For every window alike,
+/// or each frame would make it anew.
+struct SmallTextures;
+
+impl SmallTextures {
+    const SIDE: usize = 2048;
+}
+
+impl egui::Plugin for SmallTextures {
+    fn debug_name(&self) -> &'static str {
+        "small textures"
+    }
+
+    fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        let side = input.max_texture_side.unwrap_or(Self::SIDE);
+        input.max_texture_side = Some(side.min(Self::SIDE));
+    }
+}
+
 /// How often the overlay looks which window is in front.
 const OVERLAY_EVERY: Duration = Duration::from_millis(250);
 
@@ -1037,6 +1068,20 @@ impl eframe::App for ScMonApp {
             // Soon enough after the game comes to the front.
             ctx.request_repaint_after(OVERLAY_EVERY);
         }
+        // eframe shows the window once its first frame is drawn, whatever it was before: into
+        // the tray (again) in the second one.
+        match self.to_tray.take() {
+            Some(ToTray::First) => {
+                self.to_tray = Some(ToTray::Second);
+                ctx.request_repaint();
+            }
+            Some(ToTray::Second) => {
+                if let Some(w) = self.window {
+                    platform::hide_to_tray(w);
+                }
+            }
+            None => {}
+        }
         let in_tray = self.window.is_some_and(platform::in_tray);
         if let Some(after) = self.trimmer.tick(in_tray) {
             ctx.request_repaint_after(after);
@@ -1047,7 +1092,7 @@ impl eframe::App for ScMonApp {
     }
 
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if self.window.is_some_and(platform::in_tray) {
+        if self.to_tray.is_some() || self.window.is_some_and(platform::in_tray) {
             return;
         }
         egui::Panel::left("nav")
