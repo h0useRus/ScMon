@@ -122,6 +122,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   stay on 127.0.0.1 (no firewall prompt in tests).
 - tools/android/build.ps1 builds and signs the APK (aapt2, no Gradle; `-Abi`, `-Version`, `-Dev`) into target/android;
   the key from `ANDROID_KEYSTORE`, else a throwaway debug key (such an APK cannot be updated by one with another key).
+  A release builds it only if the app changed since the last APK (.github/scripts/android-app.sh, `paths`: all it is made
+  from): an alpha then has none, a final release the last final one's file.
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps. skin.rs the skins:
   the default and one per vehicle manufacturer (colors, corners, title mark, backdrop; our own approximations). ScCoPilot
   draws only with `col::*()` and `Skinned` (`skin_fill`, `skin_frame`), never with the constants, which are the default

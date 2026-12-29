@@ -23,7 +23,10 @@ jobs:
           DISCORD_WEBHOOK_ALPHA: ${{ secrets.DISCORD_WEBHOOK_ALPHA }}
           # Typed by whoever runs the workflow: an environment variable, never pasted into the script.
           VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $v = $env:VERSION
           $pre = $v.Contains("-")
-          .github/scripts/discord-announce.ps1 -Version $v -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre
+          $files = gh release view "v$v" --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .github/scripts/discord-announce.ps1 -Version $v -Repo "${{ github.repository }}" -Sha "${{ github.sha }}" -Prerelease:$pre -NoApk:($files -notcontains "ScCoPilot.apk")
