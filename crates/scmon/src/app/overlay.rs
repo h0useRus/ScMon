@@ -399,12 +399,27 @@ fn seat(hub: &Hub) -> Seat {
 /// How many messages at once.
 const WARNINGS: usize = 3;
 
+/// The most urgent ones. News is over in seconds: if there is no room for it, it takes the last
+/// place of a caution, which is still in force afterwards (hydration, until the player drinks).
+fn shown(active: &[ActiveMessage]) -> Vec<ActiveMessage> {
+    let (first, rest) = active.split_at(active.len().min(WARNINGS));
+    let mut list = first.to_vec();
+    let news = rest.iter().find(|m| m.style == MessageStyle::Notice);
+    if let (Some(news), Some(last)) = (news, list.last_mut())
+        && last.style == MessageStyle::Caution
+        && !last.ground
+    {
+        *last = news.clone();
+    }
+    list
+}
+
 /// The messages in force, or the one tried out.
 fn warnings(m: &Messages) -> Option<Content> {
     if let Some(t) = &m.test {
         return Some(Content::Warnings(vec![t.clone()]));
     }
-    let list: Vec<_> = m.active.iter().take(WARNINGS).cloned().collect();
+    let list = shown(&m.active);
     (!list.is_empty()).then_some(Content::Warnings(list))
 }
 
@@ -422,8 +437,8 @@ fn noticed(text: String, m: Option<&Messages>) -> Content {
         overlay_only: true,
         speech: None,
     };
-    let active = m.map_or(&[][..], |m| &m.active);
-    let list = std::iter::once(notice).chain(active.iter().take(WARNINGS).cloned());
+    let active = m.map_or_else(Vec::new, |m| shown(&m.active));
+    let list = std::iter::once(notice).chain(active);
     Content::Warnings(list.collect())
 }
 
@@ -566,6 +581,28 @@ mod tests {
         assert_eq!(w.look(late, false, false, false), Some(Unseen::NotInFront));
         assert_eq!(w.look(late, false, true, true), None, "seen");
         assert_eq!(w.look(late, true, true, false), Some(Unseen::Hidden));
+    }
+
+    #[test]
+    fn news_gets_a_place() {
+        use Message::{FuelCritical, FuelLow, HullCritical, HydrationLow, Missile};
+        use Message::{NutritionLow, QuantumArrived};
+        let ids = |list: &[Message]| {
+            let active: Vec<_> = list.iter().copied().map(ActiveMessage::new).collect();
+            shown(&active).into_iter().map(|m| m.id).collect::<Vec<_>>()
+        };
+        let id = |list: [Message; 3]| list.map(|m| m.id().to_owned());
+        assert_eq!(
+            ids(&[FuelLow, HydrationLow, NutritionLow, QuantumArrived]),
+            id([FuelLow, HydrationLow, QuantumArrived])
+        );
+        // Never in the place of a warning.
+        assert_eq!(
+            ids(&[Missile, HullCritical, FuelCritical, QuantumArrived]),
+            id([Missile, HullCritical, FuelCritical])
+        );
+        assert_eq!(ids(&[QuantumArrived]).len(), 1);
+        assert!(ids(&[]).is_empty());
     }
 
     #[test]
