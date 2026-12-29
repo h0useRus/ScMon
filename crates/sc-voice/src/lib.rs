@@ -291,11 +291,11 @@ fn speak(rx: Receiver<Line>, shelf: &Shelf, mut player: impl Play) {
         let volume = line.volume;
         let own = shelf.own(&line);
         let said = own.is_some_and(|p| {
-            // One of an unknown kind cannot be made quieter: as it is.
-            match (volume < 100).then(|| shelf::read_own(&p)).flatten() {
-                Some(wav) => player.clip(quieter(&wav, volume)),
-                None => player.file(&p),
+            if volume >= 100 {
+                return player.file(&p);
             }
+            // One of an unknown kind cannot be made quieter: ours instead, not a loud one.
+            shelf::read_own(&p).is_some_and(|wav| player.clip(quieter(&wav, volume)))
         });
         if !said {
             let wav = shelf.wav(&line);
@@ -380,6 +380,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (hull, own) = (line(Message::HullLow, WHO), line(Message::Hit, WHO));
         std::fs::write(dir.join("hit.wav"), built_in(&own)).unwrap();
+        // Compressed (the tag of ADPCM): nobody here can make it quieter.
+        let packed = line(Message::Power, WHO);
+        let mut wav = built_in(&packed).to_vec();
+        wav[20] = 2;
+        std::fs::write(dir.join("power.wav"), wav).unwrap();
         let heard = Heard::default();
         let (tx, rx) = mpsc::channel();
         for (l, volume) in [
@@ -388,6 +393,8 @@ mod tests {
             (&hull, 0),
             (&own, 100),
             (&own, 50),
+            (&packed, 100),
+            (&packed, 50),
         ] {
             tx.send(l.clone().at_volume(volume)).unwrap();
         }
@@ -402,6 +409,8 @@ mod tests {
         // A clip of the player's is played as it is, or made quieter too.
         assert_eq!(&*heard[3], b"file");
         assert!((peak(&heard[4]) - peak(built_in(&own)) / 4).abs() <= 1);
+        assert_eq!(&*heard[5], b"file");
+        assert!((peak(&heard[6]) - peak(built_in(&packed)) / 4).abs() <= 1);
     }
 
     const WHO: Speaker = Speaker {
