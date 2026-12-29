@@ -22,10 +22,18 @@ struct Air {
     /// Since when it is another one.
     other: Option<f64>,
     news: Option<(Message, f64)>,
+    seen: f64,
 }
 
 impl Air {
     fn update(&mut self, t: f64, breathable: Option<bool>) -> Option<Message> {
+        // Without data for long it may be another place: from the start.
+        if t - self.seen > level::KEEP_S {
+            *self = Self::default();
+        }
+        if breathable.is_some() {
+            self.seen = t;
+        }
         match breathable {
             Some(now) if self.breathable != Some(now) => {
                 if t - *self.other.get_or_insert(t) >= AIR_S {
@@ -52,6 +60,9 @@ pub struct Monitor {
     hydration: level::Monitor,
     nutrition: level::Monitor,
     radiation: level::Monitor,
+    /// It is dangerous now, and how often it became so since it began.
+    dangerous: bool,
+    worse: u32,
     air: Air,
 }
 
@@ -104,14 +115,21 @@ impl Monitor {
         }
         let around = around.filter(|_| walks);
         let radiation = around.map(|e| 1.0 - e.radiation_rate);
-        match self.radiation.update(t, "", radiation, RADIATION) {
-            Some(Level::Critical) => found.push(Found {
-                style: MessageStyle::Warning,
-                worse: 1,
-                ..Found::new(Message::Radiation).flashing(true)
-            }),
-            Some(Level::Low) => found.push(Found::new(Message::Radiation)),
-            None => {}
+        let level = self.radiation.update(t, "", radiation, RADIATION);
+        let dangerous = level == Some(Level::Critical);
+        if level.is_none() {
+            self.worse = 0;
+        } else if dangerous && !self.dangerous {
+            self.worse += 1;
+        }
+        self.dangerous = dangerous;
+        if level.is_some() {
+            let mut f = Found::new(Message::Radiation).flashing(dangerous);
+            f.worse = self.worse;
+            if dangerous {
+                f.style = MessageStyle::Warning;
+            }
+            found.push(f);
         }
         let air = self.air.update(t, around.map(|e| e.breathable));
         found.extend(air.map(Found::new));
@@ -192,16 +210,23 @@ mod tests {
         let rate = |radiation| Player { radiation, ..FINE };
         assert_eq!(hold(&mut m, 0.0, 1.0, &rate(0.04)), []);
         assert_eq!(hold(&mut m, 2.0, 1.0, &rate(0.1)), [Message::Radiation]);
-        let around = Environment {
-            radiation_rate: 3.0,
-            breathable: true,
-            ..Default::default()
-        };
         let s = MessageSettings::default();
-        let mut at = |t| m.update(t, Some(Locomotion::Eva), None, Some(&around), &s);
-        at(4.0);
-        let found = at(5.0);
-        assert_eq!((found[0].style, found[0].worse), (MessageStyle::Warning, 1));
+        let mut at = |t, radiation_rate| {
+            let around = Environment {
+                radiation_rate,
+                breathable: true,
+                ..Default::default()
+            };
+            m.update(t, Some(Locomotion::Eva), None, Some(&around), &s);
+            let found = m.update(t + 1.0, Some(Locomotion::Eva), None, Some(&around), &s);
+            found.first().map(|f| (f.style, f.worse))
+        };
+        assert_eq!(at(4.0, 3.0), Some((MessageStyle::Warning, 1)));
+        assert_eq!(at(6.0, 0.2), Some((MessageStyle::Caution, 1)));
+        // Dangerous again: said again.
+        assert_eq!(at(8.0, 3.0), Some((MessageStyle::Warning, 2)));
+        assert_eq!(at(10.0, 0.0), None);
+        assert_eq!(at(12.0, 3.0), Some((MessageStyle::Warning, 1)));
     }
 
     #[test]
@@ -218,6 +243,11 @@ mod tests {
         assert_eq!(hold(&mut m, 6.0, 2.0, &bad), [Message::AirBad]);
         assert_eq!(hold(&mut m, 9.0, 8.0, &bad), []);
         assert_eq!(hold(&mut m, 18.0, 2.0, &FINE), [Message::AirOk]);
+        // Away for a while, then in another place: from the start.
+        assert_eq!(hold(&mut m, 21.0, 2.0, &bad), [Message::AirBad]);
+        assert_eq!(hold(&mut m, 60.0, 2.0, &FINE), []);
+        assert_eq!(hold(&mut m, 63.0, 2.0, &bad), [Message::AirBad]);
+        assert_eq!(hold(&mut m, 90.0, 2.0, &bad), [Message::AirBad]);
         // Out of a ship into bad air.
         let mut m = Monitor::default();
         assert_eq!(hold(&mut m, 0.0, 2.0, &bad), [Message::AirBad]);
