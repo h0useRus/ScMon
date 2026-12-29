@@ -424,7 +424,7 @@ pub enum Voice {
     Male,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
 pub struct MessageSettings {
@@ -433,8 +433,23 @@ pub struct MessageSettings {
     /// Have the other devices say them: phones, tablets and computers with ScCoPilot.
     pub devices: bool,
     pub voice: Voice,
+    /// How loud this computer says them, percent (100: as recorded); the other devices have a
+    /// volume of their own.
+    pub volume: u8,
     /// The switches by message (`pull_up`, `hull_low`...); one not listed is as by default.
     pub list: MessageChoice,
+}
+
+impl Default for MessageSettings {
+    fn default() -> Self {
+        Self {
+            sound: false,
+            devices: false,
+            voice: Voice::default(),
+            volume: 100,
+            list: MessageChoice::default(),
+        }
+    }
 }
 
 impl MessageSettings {

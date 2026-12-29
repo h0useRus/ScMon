@@ -43,10 +43,25 @@ impl ScMonApp {
                         .on_hover_text(self.tr("message-voice-alien-tip"))
                         .clicked()
                 {
-                    let voice = self.draft.messages.voice;
-                    self.hub.messages.say(Message::HullLow, voice, true);
+                    let how = &self.draft.messages;
+                    self.hub.messages.say(Message::HullLow, how, true);
                 }
             });
+            if sound {
+                ui.horizontal(|ui| {
+                    ui.label(self.tr("message-volume"));
+                    sc_ui::slider(ui, &mut self.draft.messages.volume, 0..=100, 5.0, " %");
+                    if ui
+                        .button(icon::PLAY)
+                        .on_hover_text(self.tr("message-volume-tip"))
+                        .clicked()
+                    {
+                        let how = &self.draft.messages;
+                        self.hub.messages.say(Message::HullLow, how, false);
+                    }
+                });
+                self.help(ui, "message-volume-help");
+            }
         }
         self.section(ui, icon::WARNING, "message-title");
         self.help(ui, "message-help");
@@ -96,7 +111,7 @@ impl ScMonApp {
             .on_hover_text(self.tr("message-test-tip"))
             .clicked()
         {
-            self.hub.messages.try_out(m, self.draft.messages.voice);
+            self.hub.messages.try_out(m, &self.draft.messages);
         }
     }
 

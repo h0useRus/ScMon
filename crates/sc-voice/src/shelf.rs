@@ -3,7 +3,7 @@
 //! Only what differs and is said is ever sent, and it is kept in memory, never in a file.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use scmon_model::{Message, Voice};
@@ -101,15 +101,19 @@ pub fn built_in_tag(l: &Line) -> Option<String> {
     clips(&l.clip).map(|all| tag(pick(all, l.who)))
 }
 
+/// A recording of the player's as 16-bit mono; `None` for one that cannot be made that.
+pub(crate) fn read_own(path: &Path) -> Option<Vec<u8>> {
+    if path.metadata().ok()?.len() > MAX_FILE {
+        return None;
+    }
+    mono16(&std::fs::read(path).ok()?).filter(|wav| playable(wav))
+}
+
 /// The recording this computer says a clip with, as every device can play it: the player's own
 /// from `dirs`, else the built-in one. `None`: no such clip.
 pub fn offered(dirs: &[PathBuf], clip: &str, voice: Voice, alien: bool) -> Option<Vec<u8>> {
     let all = clips(clip)?;
-    let own = own_clip(dirs, clip)
-        .filter(|p| p.metadata().is_ok_and(|m| m.len() <= MAX_FILE))
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|wav| mono16(&wav))
-        .filter(|wav| playable(wav));
+    let own = own_clip(dirs, clip).and_then(|p| read_own(&p));
     let male = voice == Voice::Male;
     Some(own.unwrap_or_else(|| pick(all, Speaker { male, alien }).to_vec()))
 }
