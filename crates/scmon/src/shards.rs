@@ -50,6 +50,8 @@ struct Inner {
     hitches: Option<u32>,
     /// What Game.log says: the shard and when it was joined.
     log: Option<(String, i64)>,
+    /// Game.log is still being read: what it says so far may be long over.
+    behind: bool,
 }
 
 #[derive(Default)]
@@ -70,9 +72,11 @@ impl State {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What Game.log says now (none: no game, or in its menu).
-    pub fn set_log(&self, shard: Option<(String, i64)>) {
-        self.lock().log = shard;
+    /// What Game.log says now (none: no game, or in its menu); `behind`: not read to its end.
+    pub fn set_log(&self, shard: Option<(String, i64)>, behind: bool) {
+        let mut s = self.lock();
+        s.log = shard.filter(|_| !behind);
+        s.behind = behind;
     }
 
     /// The shard Game.log has the player on.
@@ -186,9 +190,24 @@ impl Inner {
         true
     }
 
-    /// Adds the visits of old logs that are not known yet.
+    /// Adds the visits of old logs that are not known yet; one ScMon saw only a part of gets its
+    /// whole length.
     fn add_old(&mut self, folder: &str, old: Vec<ShardVisit>, read_to: i64) {
-        let known = std::mem::take(&mut self.saved.visits);
+        let mut known = std::mem::take(&mut self.saved.visits);
+        // The visit going on is the log's of now.
+        let over = known.len() - usize::from(self.on && !known.is_empty());
+        for o in &old {
+            let same = |k: &ShardVisit| {
+                k.shard_id == o.shard_id && (k.joined_unix_ms - o.joined_unix_ms).abs() <= SAME
+            };
+            let Some(i) = known[..over].iter().position(same) else {
+                continue;
+            };
+            let next = known.get(i + 1).map_or(i64::MAX, |n| n.joined_unix_ms);
+            let k = &mut known[i];
+            k.joined_unix_ms = k.joined_unix_ms.min(o.joined_unix_ms);
+            k.left_unix_ms = k.left_unix_ms.max(o.left_unix_ms.map(|l| l.min(next)));
+        }
         let end = |v: &ShardVisit| v.left_unix_ms.unwrap_or(v.joined_unix_ms);
         let fresh = old.into_iter().filter(|o| {
             !known
@@ -257,15 +276,40 @@ fn path() -> Option<PathBuf> {
     crate::settings::data_dir().map(|d| d.join(FILE))
 }
 
-fn read(path: &Path) -> Saved {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Saved::default();
+/// The file; nothing if there is none yet. An error: it is there and cannot be read now.
+fn read(path: &Path) -> std::io::Result<Saved> {
+    let text = match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Saved::default()),
+        text => text?,
     };
-    serde_json::from_str(&text).unwrap_or_else(|e| {
+    Ok(serde_json::from_slice(&text).unwrap_or_else(|e| {
         log::warn!("{FILE} is invalid, kept as shards.bad.json: {e}");
         let _ = std::fs::copy(path, path.with_extension("bad.json"));
         Saved::default()
-    })
+    }))
+}
+
+/// Loads the file. One that is locked is waited for: a history begun without it would be
+/// written over it.
+fn load(hub: &Hub) {
+    let Some(path) = path() else {
+        return;
+    };
+    let mut told = false;
+    loop {
+        match read(&path) {
+            Ok(saved) => {
+                hub.shards.lock().saved = saved;
+                return;
+            }
+            Err(e) if !told => {
+                log::warn!("{FILE} cannot be read, nothing is recorded until it can: {e}");
+                told = true;
+            }
+            Err(_) => {}
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 /// The whole file at once (temp file + rename), so a crash never leaves half of it.
@@ -280,11 +324,8 @@ fn write(saved: &Saved) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
-/// Loads the file and starts the thread.
+/// Starts the thread, which loads the file first.
 pub fn start(hub: Arc<Hub>) {
-    if let Some(p) = path() {
-        hub.shards.lock().saved = read(&p);
-    }
     let spawned = std::thread::Builder::new()
         .name("shards".into())
         .spawn(move || watch(&hub));
@@ -294,6 +335,7 @@ pub fn start(hub: Arc<Hub>) {
 }
 
 fn watch(hub: &Arc<Hub>) {
+    load(hub);
     let mut written = Instant::now();
     // The running game's folder, since when, and whether its old logs were read.
     let mut game: Option<(PathBuf, Instant, bool)> = None;
@@ -323,7 +365,7 @@ fn watch(hub: &Arc<Hub>) {
                     net: net.as_ref().filter(|_| state == GameState::InGame),
                 },
             };
-            let changed = s.step(&look, now);
+            let changed = !s.behind && s.step(&look, now);
             changed || learned || (s.on && written.elapsed() >= SAVE)
         };
         if write {
@@ -642,10 +684,34 @@ mod tests {
         s.step(&on("pub_apse2a_13459838_040"), second + 500);
         s.add_old("LIVE", old.clone(), 7);
         let at: Vec<i64> = s.saved.visits.iter().map(|v| v.joined_unix_ms).collect();
-        assert_eq!(at, [first, second + 500]);
+        assert_eq!(at, [first, second + 500], "the one going on is left alone");
+        // ScMon ended before the player left: the log knows how long it was.
+        s.on = false;
+        s.add_old("LIVE", old.clone(), 8);
+        let v = &s.saved.visits[1];
+        assert_eq!(v.joined_unix_ms, second);
+        assert_eq!(v.left_unix_ms, old[1].left_unix_ms);
         s.add_old("LIVE", old, 8);
         assert_eq!(s.saved.visits.len(), 2);
         assert_eq!(s.saved.logs["LIVE"], 8);
+    }
+
+    #[test]
+    fn a_locked_file_is_no_empty_one() {
+        let dir = std::env::temp_dir().join(format!("scmon-shards-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read(&dir.join("none.json")).unwrap(), Saved::default());
+        assert!(read(&dir).is_err(), "there, but not readable");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_log_not_read_to_its_end_says_nothing() {
+        let s = State::default();
+        s.set_log(Some((A.into(), 5)), true);
+        assert!(s.logged().is_none() && s.lock().behind);
+        s.set_log(Some((A.into(), 5)), false);
+        assert_eq!(s.logged().as_deref(), Some(A));
     }
 
     #[test]

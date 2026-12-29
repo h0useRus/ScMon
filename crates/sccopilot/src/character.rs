@@ -243,23 +243,9 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// A time (Unix ms) as seconds since 1970 of the local wall clock, with the offset of now.
+/// A time (Unix ms) as seconds since 1970 of the local wall clock.
 pub fn local_secs(ms: i64) -> i64 {
-    let (h, m, s) = crate::platform::local_time();
-    let local = i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
-    ms / 1000 + offset(local, now_ms() / 1000)
-}
-
-/// Seconds the wall clock (`local`, seconds of its day) is ahead of UTC (`now`): from 12 hours
-/// behind to 14 ahead, as the time zones are.
-fn offset(local: i64, now: i64) -> i64 {
-    let ahead = (local - now.rem_euclid(86_400)).rem_euclid(86_400);
-    // The two clocks are read one after the other: a second off is no other zone.
-    if ahead > 14 * 3600 + 60 {
-        ahead - 86_400
-    } else {
-        ahead
-    }
+    crate::platform::local_secs(ms.div_euclid(1000))
 }
 
 pub fn clock(ms: i64) -> String {
@@ -312,12 +298,17 @@ pub fn collapse(events: &[GameEvent]) -> Vec<(GameEvent, Vec<(u64, i64)>)> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_wall_clock_keeps_the_day() {
-        let day = 20_000 * 86_400;
-        // Sydney, 11 ahead; Los Angeles, 8 behind; UTC read a second late.
-        assert_eq!(super::offset(9 * 3600, day + 22 * 3600), 11 * 3600);
-        assert_eq!(super::offset(20 * 3600, day + 4 * 3600), -8 * 3600);
-        assert_eq!(super::offset(99, day + 100), -1);
+    fn the_wall_clock_is_the_systems() {
+        let now = super::local_secs(super::now_ms()).rem_euclid(86_400);
+        let (h, m, s) = crate::platform::local_time();
+        let clock = i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
+        assert!((clock - now).rem_euclid(86_400) <= 2, "{clock} {now}");
+        // Whole quarters of an hour, in every season.
+        for month in 0..12 {
+            let at = 1_780_000_000 + month * 30 * 86_400;
+            let ahead = crate::platform::local_secs(at) - at;
+            assert!(ahead % 900 == 0 && ahead.abs() <= 14 * 3600, "{ahead}");
+        }
     }
 
     #[test]

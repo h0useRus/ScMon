@@ -220,7 +220,15 @@ impl CoPilot {
         cell_card(ui, "SHARD", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
-            let fs = (r.width() / 78.0).min(r.height() / 22.0).clamp(8.0, 18.0);
+            // A small window of its own: one under the other, or the visit alone.
+            let wide = r.width() >= 600.0;
+            let stacked = !wide && r.width() >= 370.0 && r.height() >= 380.0;
+            let (across, down) = match (wide, stacked) {
+                (true, _) => (78.0, 22.0),
+                (_, true) => (46.0, 44.0),
+                _ => (32.0, 22.0),
+            };
+            let fs = (r.width() / across).min(r.height() / down).clamp(8.0, 18.0);
             if let Some(hint) = hint {
                 let font = FontId::proportional(fs * 1.1);
                 let g = ui
@@ -230,9 +238,21 @@ impl CoPilot {
                 ui.painter().galley(at, g, col::muted());
                 return;
             }
-            let cut = r.left() + r.width() * 0.4;
-            let left = Rect::from_min_max(r.min, pos2(cut - fs * 0.7, r.bottom()));
-            let right = Rect::from_min_max(pos2(cut + fs * 0.7, r.top()), r.max);
+            let (left, right) = if wide {
+                let cut = r.left() + r.width() * 0.4;
+                (
+                    Rect::from_min_max(r.min, pos2(cut - fs * 0.7, r.bottom())),
+                    Rect::from_min_max(pos2(cut + fs * 0.7, r.top()), r.max),
+                )
+            } else if stacked {
+                let cut = r.top() + r.height() * 0.5;
+                (
+                    Rect::from_min_max(r.min, pos2(r.right(), cut - fs * 0.5)),
+                    Rect::from_min_max(pos2(r.left(), cut + fs * 0.5), r.max),
+                )
+            } else {
+                (r, Rect::NOTHING)
+            };
             let s = &mut self.shards;
             let chosen = s
                 .chosen
@@ -242,7 +262,9 @@ impl CoPilot {
             if let Some(v) = chosen {
                 visit(ui.painter(), left, v, fs);
             }
-            history(ui, right, s, fs);
+            if right.is_positive() {
+                history(ui, right, s, fs);
+            }
         });
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }

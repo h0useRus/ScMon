@@ -740,6 +740,8 @@ fn block_size(id: &str) -> [f32; 2] {
     match id {
         id if crate::actions::is_mfd(id) => [520.0, (520.0 * (1.0 + crate::ship::MFD_BAR)).round()],
         "journal" | "conditions" | "annunciators" | "power" => [460.0, 520.0],
+        "shard-stats" => [900.0, 420.0],
+        "live-charts" => [820.0, 460.0],
         _ => [380.0, 320.0],
     }
 }

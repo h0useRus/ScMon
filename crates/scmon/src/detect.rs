@@ -303,10 +303,15 @@ pub async fn run(hub: Arc<Hub>) {
                 if last_pid != Some(pid) {
                     log::info!("game found: pid {pid}, {}", exe.display());
                     last_pid = Some(pid);
-                    tail = ch.as_ref().map(|(_, dir)| Tail::new(dir.join("Game.log")));
+                    let since = sys.process(sysinfo::Pid::from_u32(pid));
+                    let since = since.map_or(0, |p| p.start_time());
+                    tail = ch
+                        .as_ref()
+                        .map(|(_, dir)| Tail::new(dir.join("Game.log"), since));
                 }
                 let info = tail.as_mut().map(Tail::poll).unwrap_or_default();
-                hub.shards.set_log(info.shard.clone());
+                let behind = tail.as_ref().is_some_and(|t| t.behind);
+                hub.shards.set_log(info.shard.clone(), behind);
                 let link = hub.link();
                 let actions = hub.client().capabilities.actions;
                 let (channel, dir) = match &ch {
@@ -339,7 +344,7 @@ pub async fn run(hub: Arc<Hub>) {
                     log::info!("game process gone");
                 }
                 tail = None;
-                hub.shards.set_log(None);
+                hub.shards.set_log(None, false);
                 let assume = hub.settings().game.assume_running;
                 let connected = hub.link().connected;
                 hub.update_client(|c| {
@@ -364,15 +369,22 @@ pub async fn run(hub: Arc<Hub>) {
 /// Follows Game.log as it grows; starts over when it is replaced (new session).
 struct Tail {
     path: PathBuf,
+    /// When the game started, Unix s: a log last written before is of the session before (the
+    /// game moves it away only a moment after its start).
+    since: u64,
+    /// There is more to read: what `info` says may be long over.
+    behind: bool,
     offset: u64,
     info: LogInfo,
     rest: String,
 }
 
 impl Tail {
-    fn new(path: PathBuf) -> Self {
+    fn new(path: PathBuf, since: u64) -> Self {
         Self {
             path,
+            since,
+            behind: false,
             offset: 0,
             info: LogInfo::default(),
             rest: String::new(),
@@ -383,9 +395,18 @@ impl Tail {
         let Ok(mut f) = std::fs::File::open(&self.path) else {
             return self.info.clone();
         };
-        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let meta = f.metadata().ok();
+        let len = meta.as_ref().map_or(0, |m| m.len());
+        let written = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
+        // The two clocks may differ a little.
+        if written.is_some_and(|w| w + 2 < self.since) {
+            return self.info.clone();
+        }
         if len < self.offset {
-            *self = Self::new(self.path.clone());
+            *self = Self::new(self.path.clone(), self.since);
         }
         if len > self.offset && f.seek(SeekFrom::Start(self.offset)).is_ok() {
             let mut buf = Vec::new();
@@ -405,6 +426,7 @@ impl Tail {
                 }
             }
         }
+        self.behind = self.offset < len;
         self.info.clone()
     }
 }
@@ -412,6 +434,33 @@ impl Tail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_of_the_session_before_is_not_read() {
+        let path = std::env::temp_dir().join(format!("scmon-tail-{}.log", std::process::id()));
+        let line = "<2026-12-20T10:25:21.210Z> <Join PU> shard[pub_apse2a_13459838_040] x\n";
+        std::fs::write(&path, line).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(Tail::new(path.clone(), now + 60).poll().shard.is_none());
+        let mut tail = Tail::new(path.clone(), now);
+        assert!(tail.poll().shard.is_some() && !tail.behind);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_long_log_is_read_in_parts() {
+        let path = std::env::temp_dir().join(format!("scmon-long-{}.log", std::process::id()));
+        std::fs::write(&path, "0123456789abcde\n".repeat((8 << 16) + 1)).unwrap();
+        let mut tail = Tail::new(path.clone(), 0);
+        tail.poll();
+        assert!(tail.behind);
+        tail.poll();
+        assert!(!tail.behind);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

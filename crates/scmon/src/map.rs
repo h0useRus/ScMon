@@ -151,7 +151,11 @@ pub fn network(d: &pb::GameDebugInfo) -> Option<m::Network> {
     let s = d.server.as_ref();
     Some(m::Network {
         ping_ms: n.map(|n| n.ping_ms),
-        packet_loss_ratio: n.map(|n| (n.packet_loss_percent / 100.0).clamp(0.0, 1.0)),
+        // Before the clamp: no value comes as the largest number.
+        packet_loss_ratio: n
+            .map(|n| n.packet_loss_percent)
+            .filter(|p| (0.0..1e6).contains(p))
+            .map(|p| (p / 100.0).min(1.0)),
         bits_per_second_in: n.map(|n| n.bits_per_second_in),
         bits_per_second_out: n.map(|n| n.bits_per_second_out),
         server_fps: s.map(|s| s.fps),

@@ -419,9 +419,10 @@ impl CoPilot {
             ui.allocate_rect(r, Sense::hover());
             let p = ui.painter().clone();
             let gap = 8.0;
-            // Low (the shards under it): the list in two columns.
+            // Low (the shards under it): the list in two columns, if they are wide enough to read.
             let n = METRICS.len();
-            let columns = if r.height() < n as f32 * 52.0 { 2 } else { 1 };
+            let low = r.height() < n as f32 * 52.0;
+            let columns = if low && r.width() >= 600.0 { 2 } else { 1 };
             let lw = if columns == 2 {
                 r.width() * 0.4
             } else {

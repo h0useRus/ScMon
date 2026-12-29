@@ -28,6 +28,7 @@ impl View {
         let debug = snap.game.as_ref().and_then(|g| g.value.debug.as_ref());
         let id = debug
             .and_then(|d| d.shard_id.as_deref())
+            .filter(|id| !id.is_empty())
             .or(logged.as_deref());
         let name = id.and_then(|id| hub.shards.name(id));
         Self {
