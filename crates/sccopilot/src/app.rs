@@ -167,6 +167,8 @@ pub struct CoPilot {
     /// The last two minutes of the changing values (TELEMETRY), and the one shown large.
     pub history: crate::telemetry::History,
     pub chart: usize,
+    /// The shards the player was on (TELEMETRY).
+    pub shards: crate::shards::Shards,
     /// Journal entries closed by the user: (seq, time), as seq starts over with ScMon.
     pub dismissed: HashSet<(u64, i64)>,
     /// "Clear": events up to this time are hidden.
@@ -293,6 +295,7 @@ impl CoPilot {
             mfd_pages: Default::default(),
             history: Default::default(),
             chart: 0,
+            shards: Default::default(),
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
             game_actions: None,
@@ -344,6 +347,7 @@ impl CoPilot {
         self.old_told = false;
         self.game_actions = None;
         self.actions_rx = None;
+        self.shards = Default::default();
     }
 
     /// Saves the settings after another ScMon was chosen and connects to it.

@@ -44,6 +44,7 @@
   <tr><td><code>/system/forwarding</code></td><td>Forwarding and OSC counters</td><td><code>PATCH {enabled, osc_enabled}</code></td></tr>
   <tr><td><code>/system/config</code></td><td>ScMon settings (this PC only)</td><td><code>PUT</code> (partial merge)</td></tr>
   <tr><td><code>/session</code></td><td>Game state, menu, mode, shard</td><td></td></tr>
+  <tr><td><code>/session/shards</code></td><td>The shards you were on, the newest first, with server FPS, ping, packet loss and bandwidth (lowest, average, highest) of each visit; <code>?limit=</code> up to 1000. A plain list, not streamed or forwarded</td><td></td></tr>
   <tr><td><code>/session/performance</code></td><td>FPS, frame times, VRAM (5.x debug info)</td><td></td></tr>
   <tr><td><code>/session/network</code></td><td>Ping, packet loss, bandwidth, server FPS</td><td></td></tr>
   <tr><td><code>/player</code></td><td>Name, locomotion, crew role, seat, operator mode, CrimeStat</td><td></td></tr>

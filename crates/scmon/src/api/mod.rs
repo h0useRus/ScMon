@@ -225,6 +225,7 @@ fn needed(method: &axum::http::Method, path: &str) -> Option<&'static str> {
     if *method == Method::GET || *method == Method::HEAD {
         return Some(match p {
             "events" | "events/stream" => "events.read",
+            "session/shards" => "session.read",
             "telemetry/raw" => "telemetry.raw.read",
             "actions" | "vehicle/actions" | "player/actions" => "system.read",
             "system/config" => CONFIG,

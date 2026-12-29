@@ -12,6 +12,7 @@ use regex::Regex;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::hub::Hub;
+use crate::shards::{Mark, mark};
 
 const EXE: &str = "StarCitizen.exe";
 
@@ -75,6 +76,8 @@ pub struct LogInfo {
     pub build: Option<String>,
     pub port: Option<u16>,
     pub telemetry_enabled: Option<bool>,
+    /// The shard the player is on, and since when (Unix ms).
+    pub shard: Option<(String, i64)>,
 }
 
 fn re(pattern: &'static str, cell: &'static OnceLock<Regex>) -> &'static Regex {
@@ -121,6 +124,19 @@ impl LogInfo {
             }
             if let Some(c) = build.captures(line) {
                 self.build = Some(c[1].to_string());
+            }
+            match mark(line) {
+                Some(Mark::Off(_)) => self.shard = None,
+                // Said twice while joining: the first time counts.
+                Some(Mark::On(id, at))
+                    if self
+                        .shard
+                        .as_ref()
+                        .is_none_or(|(on, _)| on != id || line.contains("<Join PU>")) =>
+                {
+                    self.shard = Some((id.into(), at));
+                }
+                _ => {}
             }
         }
     }
@@ -290,6 +306,7 @@ pub async fn run(hub: Arc<Hub>) {
                     tail = ch.as_ref().map(|(_, dir)| Tail::new(dir.join("Game.log")));
                 }
                 let info = tail.as_mut().map(Tail::poll).unwrap_or_default();
+                hub.shards.set_log(info.shard.clone());
                 let link = hub.link();
                 let actions = hub.client().capabilities.actions;
                 let (channel, dir) = match &ch {
@@ -322,6 +339,7 @@ pub async fn run(hub: Arc<Hub>) {
                     log::info!("game process gone");
                 }
                 tail = None;
+                hub.shards.set_log(None);
                 let assume = hub.settings().game.assume_running;
                 let connected = hub.link().connected;
                 hub.update_client(|c| {
@@ -443,6 +461,20 @@ mod tests {
         assert_eq!(info.build.as_deref(), Some("13468618"));
         assert_eq!(info.port, Some(2942));
         assert_eq!(info.telemetry_enabled, Some(true));
+    }
+
+    #[test]
+    fn the_shard_from_the_log() {
+        let mut info = LogInfo::default();
+        info.feed(
+            "<2026-12-20T10:26:23.207Z> [Notice] <Join PU> address[1.2.3.4] port[64322] shard[pub_apse2a_13459838_040] locationId[1]\n\
+             <2026-12-20T10:26:23.433Z> [Notice] <Update Shard Id> New Shard Id: pub_apse2a_13459838_040. Old Shard Id [Team_OnlineTech]\n",
+        );
+        let (id, at) = info.shard.clone().unwrap();
+        assert_eq!(id, "pub_apse2a_13459838_040");
+        assert_eq!(at % 60_000, 23_207);
+        info.feed("<2026-12-20T11:53:39.871Z> [CSessionManager::RequestFrontEnd] Started - RequestFrontEndReason=\"OnLobbyPostGameUnload\"!\n");
+        assert_eq!(info.shard, None);
     }
 
     #[test]

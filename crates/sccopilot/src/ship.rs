@@ -504,6 +504,11 @@ impl CoPilot {
             .as_ref()
             .map(|l| l.hierarchy.iter().map(|p| p.name.as_str()).collect())
             .unwrap_or_default();
+        let shard = session.as_ref().and_then(|s| {
+            let id = s.shard_id.as_deref();
+            (id.is_some() || s.shard_name.is_some())
+                .then(|| shard_title(id.unwrap_or("—"), s.shard_name.as_deref()))
+        });
         let data = crate::playerview::PlayerData {
             name: player.as_ref().and_then(|p| p.name.as_deref()),
             crime_stat: player.as_ref().map(|p| p.crime_stat),
@@ -542,9 +547,7 @@ impl CoPilot {
                 total: c.objectives_total,
                 progress: c.progress_ratio,
             }),
-            shard: session
-                .as_ref()
-                .and_then(|s| s.shard_name.as_deref().or(s.shard_id.as_deref())),
+            shard: shard.as_deref(),
             fps: perf.map(|p| p.fps),
             ping_ms: net.as_ref().and_then(|n| n.ping_ms),
             server_fps: net.as_ref().and_then(|n| n.server_fps),

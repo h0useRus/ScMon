@@ -85,6 +85,7 @@ impl CoPilot {
             "main-actions" => self.main_actions(ui, todo),
             "session-info" => self.session_info(ui),
             "live-charts" => self.live_charts(ui),
+            "shard-stats" => self.shard_stats(ui),
             "character-actions" => self.character_actions(ui, todo),
             "emotes" => self.emotes(ui, todo),
             _ => {}

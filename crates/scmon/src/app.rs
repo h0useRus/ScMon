@@ -1056,7 +1056,10 @@ impl eframe::App for ScMonApp {
         if let Some(prepared) = self.updater.poll(ctx) {
             match crate::update::apply(&prepared) {
                 // The new version starts (the installer, or the swapped exe) once this one is gone.
-                Ok(()) => std::process::exit(0),
+                Ok(()) => {
+                    self.hub.shards.save();
+                    std::process::exit(0)
+                }
                 Err(e) => {
                     let text = self
                         .i18n

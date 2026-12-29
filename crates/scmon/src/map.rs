@@ -124,8 +124,8 @@ pub fn session(game: Option<&pb::GameFrame>, header: Option<&pb::FrameHeader>) -
         if let Some(d) = &g.debug {
             s.universe_time_unix_ms =
                 (d.universe_time_unix_ms > 0).then_some(d.universe_time_unix_ms);
-            s.shard_id = d.shard_id.clone();
-            s.shard_name = d.shard_name.clone();
+            s.shard_id = d.shard_id.as_deref().and_then(text);
+            s.shard_name = d.shard_name.as_deref().and_then(text);
         }
     }
     s

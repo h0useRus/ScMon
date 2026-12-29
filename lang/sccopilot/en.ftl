@@ -117,6 +117,8 @@ balance = Balance
 
 no-vehicle = Not in a vehicle
 no-data = No data
+tel-shards-none = No shards yet: ScMon records them while you play.
+tel-shards-old = This ScMon does not record the shards yet: update it.
 tel-no-debug = No FPS, ping or network data from the game: switch on Debug Info in Options > Comms, FOIP, VR & Head Tracking (or add server.game.telemetry.debug.displayinfo = 1 to user.cfg).
 not-available = not available
 vehicle = Vehicle
@@ -186,6 +188,7 @@ block-warning-lamps = Warning lamps
 block-main-actions = Main actions
 block-session-info = Session info
 block-live-charts = Live charts
+block-shard-stats = Shard statistics
 block-character-actions = Character
 block-emotes = Emotes
 block-unknown = Block

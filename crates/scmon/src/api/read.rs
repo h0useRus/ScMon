@@ -28,13 +28,14 @@ macro_rules! reads {
         )*
 
         #[derive(OpenApi)]
-        #[openapi(paths($($name,)* events, raw, values, clip))]
+        #[openapi(paths($($name,)* events, shards, raw, values, clip))]
         pub struct ReadDoc;
 
         pub fn routes() -> Router<Ctx> {
             Router::new()
                 $( .route($path, get($name)) )*
                 .route("/events", get(events))
+                .route("/session/shards", get(shards))
                 .route("/telemetry/raw", get(raw))
                 .route("/values", get(values))
                 .route("/vehicle/messages/clips/{clip}", get(clip))
@@ -114,6 +115,21 @@ pub struct EventsQuery {
     responses((status = 200, body = [GameEvent])))]
 pub async fn events(State(c): State<Ctx>, Query(q): Query<EventsQuery>) -> Json<Vec<GameEvent>> {
     Json(c.hub.recent_events(q.limit.unwrap_or(50).min(200), q.since))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ShardsQuery {
+    /// At most this many (default 100, up to 1000).
+    limit: Option<usize>,
+}
+
+/// The shards the player was on, the newest first, with the server's frame rate, the ping, the
+/// packet loss and the traffic of each visit (lowest, average, highest). The one the player is on
+/// has no `left_unix_ms`. Visits from before ScMon, found in the game's logs, have no statistics.
+#[utoipa::path(get, path = "/session/shards", tag = "Session", params(ShardsQuery),
+    responses((status = 200, body = [ShardVisit])))]
+pub async fn shards(State(c): State<Ctx>, Query(q): Query<ShardsQuery>) -> Json<Vec<ShardVisit>> {
+    Json(c.hub.shards.visits(q.limit.unwrap_or(100).min(1000)))
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

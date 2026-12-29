@@ -64,6 +64,10 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   read twice; scan/reader.rs + digits.txt the digit reader and scan/signatures.rs the table, ported from Smart Citizen
   (Apache-2.0: keep NOTICE and the file headers). After a change run the ignored test `real_pictures` on its pictures
   (`SCAN_PICTURES`, a clone of Smart Citizen; they are not ours to copy);
+  shards.rs the shards the player was on (`/session/shards`, no `RESOURCES` entry: never forwarded nor streamed), with
+  the statistics of each visit, in `shards.json` next to the settings; the shard from the telemetry and Game.log (its old
+  logs give the visits from before ScMon). The game sends a shard's friendly name only for a second while joining: kept
+  there, else from shards/names.txt (collected by players, BSD: keep NOTICE); what an id says is in scmon-model shards.rs;
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
   app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the About page
   with the updates, as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
@@ -107,7 +111,10 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   ready / off, in the preset), decoy and noise counts, the 8 weapon settings as switches (explicit on/off catalog
   actions; the fallback convergence has none and is only shown).
   telemetry.rs the TELEMETRY panel: session-info (what does not change: game, shard, mode, player, link, ScMon) over
-  live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
+  shard-stats (shards.rs, below) and live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
+  shards.rs the SHARD block: the present visit (or the one chosen) and Servers History, asked of ScMon while shown
+  (GET, not the stream: an older ScMon would refuse the whole stream); ScCoPilot keeps nothing of it. Labels: FPS and
+  SERVER FPS, always in capitals; gFPS / sFPS only where there is no room.
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
   plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
   StarDeck icons may not be reused).

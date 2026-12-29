@@ -236,15 +236,34 @@ pub fn group(n: i64, lang: &str) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-pub fn clock(ms: i64) -> String {
-    // Local offset from the local wall clock vs UTC now.
-    let (h, m, s) = crate::platform::local_time();
-    let now = std::time::SystemTime::now()
+/// Unix ms now.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let local_secs = (h as i64) * 3600 + (m as i64) * 60 + s as i64;
-    let offset = (local_secs - now.rem_euclid(86_400)).rem_euclid(86_400);
-    let t = (ms / 1000 + offset).rem_euclid(86_400);
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// A time (Unix ms) as seconds since 1970 of the local wall clock, with the offset of now.
+pub fn local_secs(ms: i64) -> i64 {
+    let (h, m, s) = crate::platform::local_time();
+    let local = i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
+    ms / 1000 + offset(local, now_ms() / 1000)
+}
+
+/// Seconds the wall clock (`local`, seconds of its day) is ahead of UTC (`now`): from 12 hours
+/// behind to 14 ahead, as the time zones are.
+fn offset(local: i64, now: i64) -> i64 {
+    let ahead = (local - now.rem_euclid(86_400)).rem_euclid(86_400);
+    // The two clocks are read one after the other: a second off is no other zone.
+    if ahead > 14 * 3600 + 60 {
+        ahead - 86_400
+    } else {
+        ahead
+    }
+}
+
+pub fn clock(ms: i64) -> String {
+    let t = local_secs(ms).rem_euclid(86_400);
     format!("{:02}:{:02}:{:02}", t / 3600, t % 3600 / 60, t % 60)
 }
 
@@ -293,8 +312,18 @@ pub fn collapse(events: &[GameEvent]) -> Vec<(GameEvent, Vec<(u64, i64)>)> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_wall_clock_keeps_the_day() {
+        let day = 20_000 * 86_400;
+        // Sydney, 11 ahead; Los Angeles, 8 behind; UTC read a second late.
+        assert_eq!(super::offset(9 * 3600, day + 22 * 3600), 11 * 3600);
+        assert_eq!(super::offset(20 * 3600, day + 4 * 3600), -8 * 3600);
+        assert_eq!(super::offset(99, day + 100), -1);
+    }
+
+    #[test]
     fn journal_types_have_their_own_ids() {
         use super::JournalType;
+
         let ids: std::collections::BTreeSet<_> = JournalType::ALL.iter().map(|t| t.id()).collect();
         assert_eq!(ids.len(), JournalType::ALL.len());
     }

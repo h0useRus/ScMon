@@ -25,6 +25,7 @@ mod platform;
 mod resources;
 mod scan;
 mod settings;
+mod shards;
 mod status;
 mod sticks;
 mod tray;
@@ -179,6 +180,7 @@ fn main() -> eframe::Result {
     start_core(hub.clone(), link);
     messages::start(hub.clone());
     scan::start(hub.clone());
+    shards::start(hub.clone());
 
     if args.iter().any(|a| a == "--headless") {
         // No window, no tray: for servers and tests.

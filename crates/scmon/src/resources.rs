@@ -17,12 +17,22 @@ pub struct View {
     pub heading_marker: Option<(HeadingMarker, i64)>,
     pub controls: Option<Controls>,
     pub messages: Messages,
+    /// The shard by Game.log, and the friendly name of the one the player is on.
+    pub shard: (Option<String>, Option<String>),
 }
 
 impl View {
     pub fn new(hub: &Hub) -> Self {
+        let snap = hub.snapshot();
+        let logged = hub.shards.logged();
+        let debug = snap.game.as_ref().and_then(|g| g.value.debug.as_ref());
+        let id = debug
+            .and_then(|d| d.shard_id.as_deref())
+            .or(logged.as_deref());
+        let name = id.and_then(|id| hub.shards.name(id));
         Self {
-            snap: hub.snapshot(),
+            snap,
+            shard: (logged, name),
             writable: hub.writable(),
             status: hub.status.borrow().clone(),
             client: hub.client(),
@@ -87,7 +97,16 @@ impl View {
     }
     pub fn session(&self) -> Envelope<Session> {
         let header = self.snap.header.as_ref().map(|h| &h.value);
-        self.sec(&self.snap.game, |g| Some(map::session(Some(g), header)))
+        self.sec(&self.snap.game, |g| {
+            let mut s = map::session(Some(g), header);
+            if s.state != GameState::FrontEnd {
+                // The game sends the id only with its Debug Info, the name only while joining.
+                let (id, name) = &self.shard;
+                s.shard_id = s.shard_id.or_else(|| id.clone());
+                s.shard_name = s.shard_name.or_else(|| name.clone());
+            }
+            Some(s)
+        })
     }
     pub fn session_performance(&self) -> Envelope<Performance> {
         self.sec(&self.snap.game, |g| g.debug.as_ref().map(map::performance))

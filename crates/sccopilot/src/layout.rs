@@ -12,6 +12,7 @@ pub const BLOCKS: &[(&str, &str)] = &[
     ("main-actions", "block-main-actions"),
     ("session-info", "block-session-info"),
     ("live-charts", "block-live-charts"),
+    ("shard-stats", "block-shard-stats"),
     ("character-actions", "block-character-actions"),
     ("emotes", "block-emotes"),
 ];
@@ -168,7 +169,11 @@ impl Default for Layout {
                     "telemetry",
                     vec![col(
                         1.0,
-                        vec![row(0.15, &["session-info"]), row(0.85, &["live-charts"])],
+                        vec![
+                            row(0.125, &["session-info"]),
+                            row(0.41, &["live-charts"]),
+                            row(0.465, &["shard-stats"]),
+                        ],
                     )],
                 ),
             ],
@@ -775,7 +780,7 @@ mod tests {
         assert_eq!(l.screens[s].id, "interaction");
         assert_eq!(l.screens[s].columns[c].rows[r].blocks[p - 1], "emotes");
         // The telemetry column lost a row.
-        assert_eq!(l.screens[2].columns[0].rows.len(), 1);
+        assert_eq!(l.screens[2].columns[0].rows.len(), 2);
 
         l.apply(Op::Move(
             "live-charts".into(),
@@ -884,6 +889,25 @@ mod tests {
         for (r, w) in rows.iter().zip([0.17, 0.83]) {
             assert!((r.height / total - w).abs() < 0.01, "{:?}", rows);
         }
+    }
+
+    #[test]
+    fn the_shard_comes_under_the_charts() {
+        // The TELEMETRY panel up to 0.5.0-alpha.29.
+        let mut l = Layout::default();
+        l.screens[2].columns[0].rows =
+            vec![row(0.15, &["session-info"]), row(0.85, &["live-charts"])];
+        l.normalize();
+        let heights: Vec<f32> = l.screens[2].columns[0]
+            .rows
+            .iter()
+            .map(|r| r.height)
+            .collect();
+        assert_eq!(l.find("shard-stats"), Some((2, 0, 2, 0)));
+        for (h, want) in heights.iter().zip([0.125, 0.41, 0.465]) {
+            assert!((h - want).abs() < 0.01, "{heights:?}");
+        }
+        every_block_once(&l);
     }
 
     #[test]

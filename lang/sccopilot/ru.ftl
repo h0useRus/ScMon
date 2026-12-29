@@ -117,6 +117,8 @@ balance = Баланс
 
 no-vehicle = Не в транспорте
 no-data = Нет данных
+tel-shards-none = Шардов пока нет: ScMon записывает их, пока вы играете.
+tel-shards-old = Этот ScMon ещё не записывает шарды: обновите его.
 tel-no-debug = Игра не присылает FPS, пинг и данные сети: включите Debug Info в Options > Comms, FOIP, VR & Head Tracking (или добавьте server.game.telemetry.debug.displayinfo = 1 в user.cfg).
 not-available = недоступно
 vehicle = Транспорт
@@ -186,6 +188,7 @@ block-warning-lamps = Предупреждения
 block-main-actions = Основные действия
 block-session-info = Сведения о сессии
 block-live-charts = Графики
+block-shard-stats = Статистика шардов
 block-character-actions = Персонаж
 block-emotes = Эмоции
 block-unknown = Блок

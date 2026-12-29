@@ -28,6 +28,7 @@ mod preview;
 mod qtd;
 mod screens;
 mod settings;
+mod shards;
 mod ship;
 mod shipview;
 mod skin;
