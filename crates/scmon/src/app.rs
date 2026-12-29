@@ -1022,8 +1022,10 @@ impl egui::Plugin for SmallTextures {
     }
 
     fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
-        let side = input.max_texture_side.unwrap_or(Self::SIDE);
-        input.max_texture_side = Some(side.min(Self::SIDE));
+        // Only in a window's first pass; without it egui keeps what it had.
+        if let Some(side) = &mut input.max_texture_side {
+            *side = (*side).min(Self::SIDE);
+        }
     }
 }
 
