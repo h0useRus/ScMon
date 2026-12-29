@@ -36,7 +36,7 @@ const NARROW: f64 = 0.34;
 const MIN_SCORE: f64 = 0.80;
 /// For a number no deposit has: every digit at least this good.
 const MIN_UNKNOWN_SCORE: f64 = 0.85;
-/// Or this good and this much better than any other digit.
+/// Or, only for such a number, this good and this much better than any other digit.
 const CLEAR_SCORE: f64 = 0.70;
 const CLEAR_LEAD: f64 = 0.20;
 const FRINGE_PX: usize = 2;
@@ -488,7 +488,7 @@ fn read_row(p: &Picture, channel: &[u8], row: &Row, threshold: u8) -> Option<(f6
         }
     }
     known.filter(|k| k.0 >= MIN_SCORE).or_else(|| {
-        any.filter(|a| clear || a.1 >= MIN_UNKNOWN_SCORE)
+        any.filter(|a| a.1 >= MIN_UNKNOWN_SCORE || clear && decode(a.2).is_empty())
             .map(|a| (a.0, a.2))
     })
 }
@@ -548,7 +548,9 @@ pub fn read(p: &Picture, digit: f64) -> Option<u32> {
                     better(&mut known, r);
                 }
             }
-            unknown = unknown.or(here);
+            if let Some(r) = here {
+                better(&mut unknown, r);
+            }
         }
         if let Some((_, value)) = known {
             return Some(value);

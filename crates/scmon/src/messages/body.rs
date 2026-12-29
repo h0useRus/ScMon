@@ -12,6 +12,8 @@ const RADIATION: level::Limits = level::Limits {
     low: 1.0 - 0.05,
     critical: 1.0 - 0.5,
 };
+/// Dangerous again only after this long below it, s: not at each step along its edge.
+const AGAIN_S: f64 = 30.0;
 /// The air is another one after this long, s: a door or an airlock flickers.
 const AIR_S: f64 = 1.0;
 
@@ -60,8 +62,8 @@ pub struct Monitor {
     hydration: level::Monitor,
     nutrition: level::Monitor,
     radiation: level::Monitor,
-    /// It is dangerous now, and how often it became so since it began.
-    dangerous: bool,
+    /// When it was last dangerous, and how often it became so since it began.
+    danger: Option<f64>,
     worse: u32,
     air: Air,
 }
@@ -119,10 +121,14 @@ impl Monitor {
         let dangerous = level == Some(Level::Critical);
         if level.is_none() {
             self.worse = 0;
-        } else if dangerous && !self.dangerous {
-            self.worse += 1;
+            self.danger = None;
         }
-        self.dangerous = dangerous;
+        if dangerous {
+            if self.danger.is_none_or(|last| t - last >= AGAIN_S) {
+                self.worse += 1;
+            }
+            self.danger = Some(t);
+        }
         if level.is_some() {
             let mut f = Found::new(Message::Radiation).flashing(dangerous);
             f.worse = self.worse;
@@ -223,10 +229,12 @@ mod tests {
         };
         assert_eq!(at(4.0, 3.0), Some((MessageStyle::Warning, 1)));
         assert_eq!(at(6.0, 0.2), Some((MessageStyle::Caution, 1)));
-        // Dangerous again: said again.
-        assert_eq!(at(8.0, 3.0), Some((MessageStyle::Warning, 2)));
-        assert_eq!(at(10.0, 0.0), None);
-        assert_eq!(at(12.0, 3.0), Some((MessageStyle::Warning, 1)));
+        // Along the edge of it, not said each time; after a while it is.
+        assert_eq!(at(8.0, 3.0), Some((MessageStyle::Warning, 1)));
+        assert_eq!(at(10.0, 0.2), Some((MessageStyle::Caution, 1)));
+        assert_eq!(at(39.0, 3.0), Some((MessageStyle::Warning, 2)));
+        assert_eq!(at(42.0, 0.0), None);
+        assert_eq!(at(44.0, 3.0), Some((MessageStyle::Warning, 1)));
     }
 
     #[test]
