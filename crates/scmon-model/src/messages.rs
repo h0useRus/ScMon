@@ -48,6 +48,15 @@ pub enum Message {
     QuantumArrived,
     Contract,
     Objective,
+    HealthLow,
+    HealthCritical,
+    HydrationLow,
+    HydrationCritical,
+    NutritionLow,
+    NutritionCritical,
+    Radiation,
+    AirBad,
+    AirOk,
 }
 
 /// TERRAIN is never said higher than this radar altitude.
@@ -57,19 +66,26 @@ pub const TOO_LOW_M: f32 = 25.0;
 
 impl Message {
     /// The most urgent first: said in this order.
-    pub const ALL: [Message; 24] = [
+    pub const ALL: [Message; 33] = [
         Message::PullUp,
         Message::Missile,
         Message::Terrain,
         Message::TooLowTerrain,
         Message::HullCritical,
         Message::ShieldsCritical,
+        Message::HealthCritical,
         Message::Hit,
         Message::FuelCritical,
         Message::QuantumInterrupted,
+        Message::HydrationCritical,
+        Message::NutritionCritical,
         Message::HullLow,
         Message::ShieldsLow,
         Message::Proximity,
+        Message::Radiation,
+        // Over in seconds: before what stays until the player eats or heals.
+        Message::AirBad,
+        Message::HealthLow,
         Message::Power,
         Message::Thrusters,
         Message::ShieldGenerator,
@@ -79,6 +95,9 @@ impl Message {
         Message::QuantumDrive,
         Message::FuelLow,
         Message::BoostLow,
+        Message::HydrationLow,
+        Message::NutritionLow,
+        Message::AirOk,
         Message::QuantumArrived,
         Message::Contract,
         Message::Objective,
@@ -86,7 +105,7 @@ impl Message {
 
     /// The same, as the settings list them: by group (its name there), what belongs together one
     /// under another.
-    pub const GROUPS: [(&'static str, &'static [Message]); 4] = [
+    pub const GROUPS: [(&'static str, &'static [Message]); 5] = [
         (
             "danger",
             &[
@@ -120,6 +139,20 @@ impl Message {
                 Message::Cooling,
                 Message::Radar,
                 Message::QuantumDrive,
+            ],
+        ),
+        (
+            "on-foot",
+            &[
+                Message::HealthLow,
+                Message::HealthCritical,
+                Message::HydrationLow,
+                Message::HydrationCritical,
+                Message::NutritionLow,
+                Message::NutritionCritical,
+                Message::Radiation,
+                Message::AirBad,
+                Message::AirOk,
             ],
         ),
         (
@@ -161,6 +194,15 @@ impl Message {
             Message::QuantumArrived => "quantum_arrived",
             Message::Contract => "contract",
             Message::Objective => "objective",
+            Message::HealthLow => "health_low",
+            Message::HealthCritical => "health_critical",
+            Message::HydrationLow => "hydration_low",
+            Message::HydrationCritical => "hydration_critical",
+            Message::NutritionLow => "nutrition_low",
+            Message::NutritionCritical => "nutrition_critical",
+            Message::Radiation => "radiation",
+            Message::AirBad => "air_bad",
+            Message::AirOk => "air_ok",
         }
     }
 
@@ -191,6 +233,15 @@ impl Message {
             Message::QuantumArrived => "QUANTUM COMPLETE",
             Message::Contract => "NEW CONTRACT",
             Message::Objective => "NEW OBJECTIVE",
+            Message::HealthLow => "HEALTH LOW",
+            Message::HealthCritical => "HEALTH CRITICAL",
+            Message::HydrationLow => "HYDRATION LOW",
+            Message::HydrationCritical => "HYDRATION CRITICAL",
+            Message::NutritionLow => "NUTRITION LOW",
+            Message::NutritionCritical => "NUTRITION CRITICAL",
+            Message::Radiation => "RADIATION",
+            Message::AirBad => "AIR BAD",
+            Message::AirOk => "AIR OK",
         }
     }
 
@@ -204,10 +255,15 @@ impl Message {
             | Message::Hit
             | Message::FuelCritical
             | Message::QuantumInterrupted
+            | Message::HealthCritical
+            | Message::HydrationCritical
+            | Message::NutritionCritical
             | Message::Proximity => MessageStyle::Warning,
-            Message::QuantumArrived | Message::Contract | Message::Objective => {
-                MessageStyle::Notice
-            }
+            Message::QuantumArrived
+            | Message::Contract
+            | Message::Objective
+            | Message::AirBad
+            | Message::AirOk => MessageStyle::Notice,
             _ => MessageStyle::Caution,
         }
     }
@@ -218,6 +274,13 @@ impl Message {
             self,
             Message::PullUp | Message::Terrain | Message::TooLowTerrain
         )
+    }
+
+    /// About the player on foot or in EVA, not the ship.
+    pub fn is_on_foot(self) -> bool {
+        Self::GROUPS
+            .iter()
+            .any(|(group, list)| *group == "on-foot" && list.contains(&self))
     }
 
     /// The value it begins at, if the player can set one.
@@ -232,8 +295,16 @@ impl Message {
         Some(match self {
             Message::FuelLow => percent(20.0),
             Message::FuelCritical => percent(10.0),
-            Message::HullLow | Message::ShieldsLow => percent(30.0),
-            Message::HullCritical | Message::ShieldsCritical => percent(15.0),
+            Message::HealthLow => percent(50.0),
+            Message::HealthCritical => percent(30.0),
+            Message::HullLow
+            | Message::ShieldsLow
+            | Message::HydrationLow
+            | Message::NutritionLow => percent(30.0),
+            Message::HullCritical
+            | Message::ShieldsCritical
+            | Message::HydrationCritical
+            | Message::NutritionCritical => percent(15.0),
             Message::Terrain => Threshold {
                 default: TERRAIN_M,
                 min: 100.0,
@@ -258,6 +329,9 @@ impl Message {
             Message::HullCritical => Some(Message::HullLow),
             Message::ShieldsCritical => Some(Message::ShieldsLow),
             Message::FuelCritical => Some(Message::FuelLow),
+            Message::HealthCritical => Some(Message::HealthLow),
+            Message::HydrationCritical => Some(Message::HydrationLow),
+            Message::NutritionCritical => Some(Message::NutritionLow),
             _ => None,
         }
     }
@@ -281,13 +355,17 @@ impl Message {
                 Message::PullUp => Some(1.85),
                 Message::Missile => Some(5.0),
                 Message::Terrain => Some(7.0),
-                Message::HullCritical | Message::ShieldsCritical => Some(15.0),
+                Message::HullCritical | Message::ShieldsCritical | Message::HealthCritical => {
+                    Some(15.0)
+                }
                 Message::FuelCritical => Some(60.0),
+                // Hours go by like this.
+                Message::HydrationCritical | Message::NutritionCritical => Some(300.0),
                 _ => None,
             },
             // Shields come and go in a fight, and so do hits and the boost.
             quiet_s: match self {
-                Message::Hit | Message::BoostLow => 30.0,
+                Message::Hit | Message::BoostLow | Message::Radiation => 30.0,
                 Message::Missile => 0.0,
                 _ if ground || self.style() == MessageStyle::Notice => 0.0,
                 _ => 10.0,
@@ -419,6 +497,9 @@ pub struct ActiveMessage {
     /// About the ground: for the middle of an attitude display.
     #[serde(default)]
     pub ground: bool,
+    /// Shown on the overlay in the game alone; other displays only say it.
+    #[serde(default)]
+    pub overlay_only: bool,
     /// Without: only shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech: Option<Speech>,
@@ -437,6 +518,7 @@ impl ActiveMessage {
             flashing: false,
             worse: 0,
             ground: m.is_terrain(),
+            overlay_only: m.is_on_foot(),
             speech: Some(m.speech()),
         }
     }
@@ -514,6 +596,12 @@ mod tests {
         let own = ActiveMessage::new(Message::HullCritical);
         let back = serde_json::from_value(serde_json::to_value(&own).unwrap()).unwrap();
         assert_eq!(own, back);
+    }
+
+    #[test]
+    fn on_foot_only_on_the_overlay() {
+        assert!(ActiveMessage::new(Message::HealthLow).overlay_only);
+        assert!(!ActiveMessage::new(Message::HullLow).overlay_only);
     }
 
     #[test]

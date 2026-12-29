@@ -323,8 +323,12 @@ fn number(v: u32) -> String {
     }
 }
 
-/// What a scan signature can be, each as `Lindinium x3`.
+/// What a scan signature can be, each as `Lindinium x3`; `Unknown 2,142` for one that nothing
+/// known has.
 fn names(r: &Reading, tr: impl Fn(&str) -> String) -> Vec<String> {
+    if r.found.is_empty() {
+        return vec![format!("{} {}", tr("scan-unknown"), number(r.value))];
+    }
     r.found
         .iter()
         .map(|(count, d)| format!("{} x{count}", tr(&format!("scan-{}", d.id()))))
@@ -427,6 +431,11 @@ mod tests {
         };
         let words = ["scan-salvage x6", "scan-gold x3"];
         assert_eq!(names(&found, tr), words);
+        let unknown = Reading {
+            value: 2_142,
+            found: Vec::new(),
+        };
+        assert_eq!(names(&unknown, tr), ["scan-unknown 2,142"]);
         assert!(results(&[], tr).is_none());
         let Some(Content::Panel { rows, .. }) = results(&[found], tr) else {
             panic!("no panel");

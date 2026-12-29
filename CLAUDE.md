@@ -45,7 +45,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   messages.rs finds the messages (`Message` in scmon-model messages.rs, order = urgency) on its own thread: gpws.rs
-  terrain, level.rs hull, shields and fuel (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
+  terrain, level.rs hull, shields and fuel, body.rs the player on foot or in EVA (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
   8 s with the engines on), events; resource `vehicle/messages` (only what is switched on, and the one tried out), the
   overlay, and the voice on this computer. A message goes out complete (`ActiveMessage`: text, style, color, `speech`), so a
   display shows and says one it never heard of: all choices are ScMon's. app/messages.rs the Messages page (show, voice,

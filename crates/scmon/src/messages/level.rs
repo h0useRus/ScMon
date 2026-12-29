@@ -19,7 +19,7 @@ const HYSTERESIS: f32 = 0.02;
 /// One odd frame is no damage.
 const RAISE_S: f64 = 0.3;
 /// Without data the warning stays this long (a dropout), then ends (the player left the ship).
-const KEEP_S: f64 = 4.0;
+pub const KEEP_S: f64 = 4.0;
 
 #[derive(Debug, Default)]
 pub struct Monitor {

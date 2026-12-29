@@ -108,15 +108,9 @@ impl ScMonApp {
             return;
         };
         let other = |m| self.draft.messages.threshold(m);
-        let (min, max) = match m {
-            Message::HullLow => (other(Message::HullCritical) + t.step, t.max),
-            Message::ShieldsLow => (other(Message::ShieldsCritical) + t.step, t.max),
-            Message::FuelLow => (other(Message::FuelCritical) + t.step, t.max),
-            Message::HullCritical => (t.min, other(Message::HullLow) - t.step),
-            Message::FuelCritical => (t.min, other(Message::FuelLow) - t.step),
-            Message::ShieldsCritical => (t.min, other(Message::ShieldsLow) - t.step),
-            _ => (t.min, t.max),
-        };
+        let worse = Message::ALL.into_iter().find(|c| c.milder() == Some(m));
+        let min = worse.map_or(t.min, |c| other(c) + t.step);
+        let max = m.milder().map_or(t.max, |low| other(low) - t.step);
         let mut value = other(m);
         let field = sc_ui::Spin::new(&mut value)
             .range(min..=max.max(min))

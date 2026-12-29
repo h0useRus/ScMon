@@ -1,8 +1,9 @@
 //! Reads the scan signature ("7,200") off a picture of the cockpit's scanner.
 //!
 //! Adapted from Smart Citizen (`src/utils/sco_digit_reader.py`), Copyright 2026 Osiris DevWorks,
-//! LLC, Apache License 2.0 (see NOTICE); changed: ported to Rust. How it works, and every number
-//! below, are theirs, found on many real pictures:
+//! LLC, Apache License 2.0 (see NOTICE); changed: ported to Rust, Drake's digits (tools/scan) and
+//! `CLEAR_*` added. How it works, and every other number below, are theirs, found on many real
+//! pictures:
 //!
 //! 1. The pixels brighter than a threshold are ink. Red first: the digits have a white core, and
 //!    red keeps their shape best. Blue where red gives nothing known (over snow the panel is as
@@ -35,6 +36,9 @@ const NARROW: f64 = 0.34;
 const MIN_SCORE: f64 = 0.80;
 /// For a number no deposit has: every digit at least this good.
 const MIN_UNKNOWN_SCORE: f64 = 0.85;
+/// Or, only for such a number, this good and this much better than any other digit.
+const CLEAR_SCORE: f64 = 0.70;
+const CLEAR_LEAD: f64 = 0.20;
 const FRINGE_PX: usize = 2;
 const WHITE_LEVEL: f64 = 0.7;
 const MIN_WHITE: f64 = 0.45;
@@ -430,6 +434,7 @@ fn rank(pixels: &[u8], w: usize) -> Vec<(f64, u8)> {
 fn read_row(p: &Picture, channel: &[u8], row: &Row, threshold: u8) -> Option<(f64, u32)> {
     let at = |x: i32, y: i32| channel[y as usize * p.width + x as usize];
     let mut options: Vec<Vec<(f64, u8)>> = Vec::new();
+    let mut clear = true;
     for b in &row.digits {
         let inked = |x: &i32| (row.top..row.base).any(|y| at(*x, y) >= threshold);
         let from = (b.x..b.right()).find(inked)?;
@@ -438,7 +443,13 @@ fn read_row(p: &Picture, channel: &[u8], row: &Row, threshold: u8) -> Option<(f6
             .flat_map(|y| (from..=to).map(move |x| at(x, y)))
             .collect();
         let mut ranked = rank(&pixels, (to - from + 1) as usize);
+        let good = ranked[0].0;
+        clear &=
+            good >= MIN_UNKNOWN_SCORE || (good >= CLEAR_SCORE && good - ranked[1].0 >= CLEAR_LEAD);
+        // No number begins with a zero: the best digits are not what is read.
+        clear &= !options.is_empty() || ranked[0].1 != 0;
         if f64::from(b.w) < NARROW * f64::from(row.base - row.top) {
+            clear &= ranked[0].1 == 1;
             ranked.retain(|(_, d)| *d == 1);
         } else {
             let best = ranked[0].0;
@@ -476,9 +487,10 @@ fn read_row(p: &Picture, channel: &[u8], row: &Row, threshold: u8) -> Option<(f6
             known = Some((score, value));
         }
     }
-    known
-        .filter(|k| k.0 >= MIN_SCORE)
-        .or_else(|| any.filter(|a| a.1 >= MIN_UNKNOWN_SCORE).map(|a| (a.0, a.2)))
+    known.filter(|k| k.0 >= MIN_SCORE).or_else(|| {
+        any.filter(|a| a.1 >= MIN_UNKNOWN_SCORE || clear && decode(a.2).is_empty())
+            .map(|a| (a.0, a.2))
+    })
 }
 
 /// Most of the row's ink is white, not a red warning or a green marker.
@@ -536,7 +548,9 @@ pub fn read(p: &Picture, digit: f64) -> Option<u32> {
                     better(&mut known, r);
                 }
             }
-            unknown = unknown.or(here);
+            if let Some(r) = here {
+                better(&mut unknown, r);
+            }
         }
         if let Some((_, value)) = known {
             return Some(value);

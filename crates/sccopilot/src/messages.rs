@@ -47,12 +47,15 @@ impl Messages {
 
     /// The messages to show, the most urgent first.
     pub fn shown(&self) -> Vec<ActiveMessage> {
-        lock(&self.state).now.active.clone()
+        let mut list = lock(&self.state).now.active.clone();
+        list.retain(|m| !m.overlay_only);
+        list
     }
 
     /// The message being tried out in ScMon's settings.
     pub fn test(&self) -> Option<ActiveMessage> {
-        lock(&self.state).now.test.clone()
+        let test = lock(&self.state).now.test.clone();
+        test.filter(|m| !m.overlay_only)
     }
 
     /// This ScMon does not send messages yet, or as the first 0.4 alphas did: there is none to

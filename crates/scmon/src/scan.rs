@@ -29,6 +29,10 @@ const AGAIN: Duration = Duration::from_millis(60);
 const HOLD: Duration = Duration::from_millis(1500);
 /// The window says where to read a few times a second; not for this long: it is stuck.
 const TARGET: Duration = Duration::from_secs(3);
+/// How often in a row a number is read to be believed; one that no deposit has may be a misread
+/// or something else on the HUD.
+const READS: u32 = 2;
+const READS_UNKNOWN: u32 = 4;
 /// How many results are kept.
 const RECENT: usize = 8;
 
@@ -61,6 +65,7 @@ impl Target {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub value: u32,
+    /// Nothing for a number that no known deposit has.
     pub found: Vec<(u32, Deposit)>,
 }
 
@@ -96,11 +101,13 @@ impl State {
     }
 }
 
-/// Which number to believe: a new one only when it was read twice in a row.
+/// Which number to believe: a new one only when it was read a few times in a row, and one that no
+/// deposit has not while a known one is shown.
 #[derive(Default)]
 struct Steady {
     shown: Option<(u32, Instant)>,
-    candidate: Option<(u32, Instant)>,
+    /// With how often it was read.
+    candidate: Option<(u32, Instant, u32)>,
 }
 
 impl Steady {
@@ -108,15 +115,24 @@ impl Steady {
     fn read(&mut self, value: Option<u32>, t: Instant) -> bool {
         let old = |at: Instant| t.saturating_duration_since(at) > HOLD;
         self.shown = self.shown.filter(|(_, at)| !old(*at));
-        self.candidate = self.candidate.filter(|(_, at)| !old(*at));
+        self.candidate = self.candidate.filter(|(_, at, _)| !old(*at));
         let Some(value) = value else { return false };
-        let is = |v: Option<(u32, Instant)>| v.is_some_and(|(v, _)| v == value);
-        if is(self.shown) || is(self.candidate) {
+        let known = |v: u32| !signatures::decode(v).is_empty();
+        let reads = match self.candidate {
+            Some((v, _, n)) if v == value => n + 1,
+            _ => 1,
+        };
+        let enough = if known(value) { READS } else { READS_UNKNOWN };
+        if self.shown.is_some_and(|(v, _)| v == value) || reads >= enough {
             self.shown = Some((value, t));
             self.candidate = None;
             return false;
         }
-        self.candidate = Some((value, t));
+        if !known(value) && self.shown.is_some_and(|(v, _)| known(v)) {
+            self.candidate = None;
+            return false;
+        }
+        self.candidate = Some((value, t, reads));
         true
     }
 }
@@ -201,18 +217,15 @@ fn watch(hub: &Hub) {
             continue;
         }
         last = shown;
-        // A number that no deposit has is something else on the HUD, or misread: no result.
-        let now = shown
-            .map(|value| (value, signatures::decode(value)))
-            .filter(|(_, found)| !found.is_empty())
-            .map(|(value, found)| Reading {
-                value,
-                found: signatures::plausible(found, in_space(&View::new(hub))),
-            });
+        // A number that no deposit has is shown as it is, but is no result to keep.
+        let now = shown.map(|value| Reading {
+            value,
+            found: signatures::plausible(signatures::decode(value), in_space(&View::new(hub))),
+        });
         log::debug!("scan: {now:?}");
         {
             let mut s = hub.scan.lock();
-            if let Some(r) = &now {
+            if let Some(r) = now.as_ref().filter(|r| !r.found.is_empty()) {
                 remember(&mut s.recent, r);
             }
             s.now = now;
@@ -238,9 +251,9 @@ mod tests {
         assert_eq!(read(Some(7_200), 0), (None, true));
         assert_eq!(read(Some(7_200), 60), (Some(7_200), false));
         // A misread between two good ones changes nothing.
-        assert_eq!(read(Some(7_280), 300), (Some(7_200), true));
+        assert_eq!(read(Some(3_170), 300), (Some(7_200), true));
         assert_eq!(read(Some(7_200), 360), (Some(7_200), false));
-        assert_eq!(read(Some(7_280), 600), (Some(7_200), true));
+        assert_eq!(read(Some(3_170), 600), (Some(7_200), true));
         assert_eq!(read(Some(10_200), 660), (Some(7_200), true));
         assert_eq!(read(Some(10_200), 720), (Some(10_200), false));
         // Gone for a moment, then for good.
@@ -249,6 +262,27 @@ mod tests {
         // Seen once long ago is not seen twice.
         assert_eq!(read(Some(3_170), 3_000), (None, true));
         assert_eq!(read(Some(3_170), 9_000), (None, true));
+    }
+
+    #[test]
+    fn an_unknown_number_has_to_be_read_more_often() {
+        let start = Instant::now();
+        let mut s = Steady::default();
+        let mut read = |value, ms| {
+            let again = s.read(Some(value), start + Duration::from_millis(ms));
+            (s.shown.map(|(v, _)| v), again)
+        };
+        for ms in [0, 60, 120] {
+            assert_eq!(read(2_142, ms), (None, true));
+        }
+        assert_eq!(read(2_142, 180), (Some(2_142), false));
+        // A known one takes its place, not the other way round while that is seen.
+        assert_eq!(read(7_200, 400), (Some(2_142), true));
+        assert_eq!(read(7_200, 460), (Some(7_200), false));
+        for ms in [700, 950, 1_200, 1_450] {
+            assert_eq!(read(7_280, ms), (Some(7_200), false));
+        }
+        assert_eq!(read(7_280, 2_000), (None, true));
     }
 
     #[test]
