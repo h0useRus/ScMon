@@ -63,6 +63,7 @@ pub fn now_ms() -> i64 {
 pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), String> {
     next.game.passphrase = game::parse_passphrase(&next.game.passphrase)?.unwrap_or_default();
     next.overlay = next.overlay.checked()?;
+    next.messages.volume = next.messages.volume.min(100);
     if next.api.port == 0 {
         return Err("the API port cannot be 0".into());
     }
