@@ -7,13 +7,17 @@ pub const OVERLAY_SCALE: std::ops::RangeInclusive<f32> = 0.5..=3.0;
 /// An element is never made so faint that it cannot be found again.
 pub const OVERLAY_OPACITY: std::ops::RangeInclusive<f32> = 0.2..=1.0;
 
+/// On Windows never with Ctrl: that is an action key in the game.
+const CTRL: bool = !cfg!(windows);
+const DEFAULT_HOTKEY: &str = if CTRL { "Ctrl+Alt+O" } else { "Win+Alt+O" };
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
 pub struct OverlaySettings {
     /// Shown while the game is in front.
     pub enabled: bool,
-    /// Shows and hides it in the game, `Ctrl+Alt+O`; empty: none.
+    /// Shows and hides it in the game, `Win+Alt+O` (Linux: `Ctrl+Alt+O`); empty: none.
     pub hotkey: String,
     /// Its look: `auto` (by the vehicle's manufacturer) or a skin's id (`default`, `drake`...).
     pub skin: String,
@@ -31,7 +35,7 @@ impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
             enabled: false,
-            hotkey: "Ctrl+Alt+O".into(),
+            hotkey: DEFAULT_HOTKEY.into(),
             skin: "auto".into(),
             warnings: OverlayElement::at(0.5, 0.2),
             scan: OverlayElement::at(0.5, 0.355),
@@ -139,11 +143,14 @@ impl OverlaySettings {
     }
 }
 
-/// A key combination: a letter, a digit or F1 to F24, with Ctrl, Alt or Shift. Only an F key
-/// may stand alone: a letter would be taken from every program, the game's chat too.
+/// A key combination: a letter, a digit or F1 to F24, with Ctrl (not on Windows), Win, Alt or
+/// Shift. Only an F key may stand alone: a letter would be taken from every program, the game's
+/// chat too, and Win with a letter is the system's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hotkey {
     pub ctrl: bool,
+    /// The Windows key.
+    pub win: bool,
     pub alt: bool,
     pub shift: bool,
     pub key: HotkeyKey,
@@ -159,11 +166,13 @@ pub enum HotkeyKey {
 
 impl Hotkey {
     pub fn parse(text: &str) -> Option<Self> {
-        let (mut ctrl, mut alt, mut shift, mut key) = (false, false, false, None);
+        let (mut ctrl, mut win, mut alt, mut shift) = (false, false, false, false);
+        let mut key = None;
         for part in text.split('+') {
             let part = part.trim().to_ascii_uppercase();
             match part.as_str() {
-                "CTRL" => ctrl = true,
+                "CTRL" if CTRL => ctrl = true,
+                "WIN" => win = true,
                 "ALT" => alt = true,
                 "SHIFT" => shift = true,
                 _ if key.is_some() => return None,
@@ -174,6 +183,7 @@ impl Hotkey {
         // Shift alone still types a letter.
         (ctrl || alt || matches!(key, HotkeyKey::F(_))).then_some(Self {
             ctrl,
+            win,
             alt,
             shift,
             key,
@@ -196,6 +206,7 @@ impl std::fmt::Display for Hotkey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for (on, name) in [
             (self.ctrl, "Ctrl+"),
+            (self.win, "Win+"),
             (self.alt, "Alt+"),
             (self.shift, "Shift+"),
         ] {
@@ -217,13 +228,17 @@ mod tests {
     #[test]
     fn key_combinations() {
         let same = |t: &str| Hotkey::parse(t).map(|k| k.to_string());
-        assert_eq!(same("ctrl + alt+o").as_deref(), Some("Ctrl+Alt+O"));
+        assert_eq!(same("shift + alt+o").as_deref(), Some("Alt+Shift+O"));
+        assert_eq!(same("alt+win+o").as_deref(), Some("Win+Alt+O"));
         assert_eq!(same("Shift+F11").as_deref(), Some("Shift+F11"));
         assert_eq!(same("F24").as_deref(), Some("F24"));
         for bad in [
-            "", "O", "Shift+O", "Ctrl", "Ctrl+A+B", "Ctrl+F25", "Ctrl+Ж", "Ctrl+",
+            "", "O", "Shift+O", "Alt", "Alt+A+B", "Alt+F25", "Alt+Ж", "Alt+", "Win+O",
         ] {
             assert_eq!(same(bad), None, "{bad}");
+        }
+        for ctrl in ["Ctrl+O", "Ctrl+Alt+O", "Ctrl+F11"] {
+            assert_eq!(same(ctrl).as_deref(), CTRL.then_some(ctrl));
         }
         assert!(Hotkey::parse(&OverlaySettings::default().hotkey).is_some());
     }

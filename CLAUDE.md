@@ -54,7 +54,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
   panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
   are fractions of the free space in the game's window (scmon-model overlay.rs), app/overlay.rs its page with the layout
-  editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey).
+  editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey;
+  Win+Alt+O, on Windows never with Ctrl, an action key in the game).
   Its font is `ScMonHud.ttf`, near the game's notices, made from Chakra Petch by tools/font/make.py (OFL, NOTICE).
   `SCMON_OVERLAY_DEMO=1` (debug builds) shows the samples without editing;
   scan.rs the scan signature, read off the screen on its own thread (the telemetry has none; `platform::capture`, our own

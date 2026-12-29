@@ -102,6 +102,7 @@ fn checked_overlay(mut o: OverlaySettings) -> OverlaySettings {
     if (o.scan.x, o.scan.y) == (0.5, 0.65) {
         o.scan.y = OverlaySettings::default().scan.y;
     }
+    // On Windows also one with Ctrl, as the default was up to 0.4.0: an action key in the game.
     let hotkey = OverlaySettings::default().hotkey;
     o.clone()
         .checked()
@@ -186,6 +187,22 @@ mod tests {
         let o = checked_overlay(o);
         assert_eq!(o.hotkey, OverlaySettings::default().hotkey);
         assert_eq!((o.scan.scale, o.panel.x), (3.0, 0.5));
+
+        // The default up to 0.4.0; the rest stays as it was set.
+        let mut ctrl = OverlaySettings {
+            hotkey: "Ctrl+Alt+O".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        ctrl.warnings.y = 0.67;
+        let ctrl = checked_overlay(ctrl);
+        let expected = if cfg!(windows) {
+            "Win+Alt+O"
+        } else {
+            "Ctrl+Alt+O"
+        };
+        assert_eq!(ctrl.hotkey, expected);
+        assert!(ctrl.enabled && ctrl.warnings.y == 0.67);
 
         // The place of the scan element before it was where the number is read.
         let mut old = OverlaySettings::default();
