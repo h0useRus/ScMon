@@ -396,6 +396,7 @@ impl CoPilot {
             match page {
                 _ if !linked || connecting => {}
                 MfdPage::Status if on_foot => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
+                MfdPage::Player => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
                 MfdPage::Status => {
                     let veh = self.live.data::<Vehicle>("vehicle");
                     let power = self.live.data::<Power>("vehicle/power");
@@ -520,7 +521,7 @@ impl CoPilot {
         }
     }
 
-    /// STATUS page on foot or in EVA: the player.
+    /// PLAYER page, on foot or in EVA the STATUS page too: the player and the tracked contract.
     fn mfd_player(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
         let player = self.live.data::<Player>("player");
         let wallet = self.live.data::<Wallet>("wallet");
@@ -579,6 +580,7 @@ impl CoPilot {
                 done: c.objectives_completed,
                 total: c.objectives_total,
                 progress: c.progress_ratio,
+                left: c.seconds_left.map(time_left),
             }),
             shard: shard.as_deref(),
             fps: perf.map(|p| p.fps),
@@ -706,7 +708,7 @@ impl CoPilot {
 
     /// On foot or in EVA. The game lists the requests, the quantum drive and the emergency
     /// actions there too, but they are only for someone in a vehicle.
-    fn on_foot(&self) -> bool {
+    pub(crate) fn on_foot(&self) -> bool {
         crate::skin::seat(&self.live) == crate::skin::Seat::OnFoot
     }
 
@@ -1148,9 +1150,26 @@ pub fn mode_label(m: OperatorMode) -> Option<&'static str> {
     })
 }
 
+/// Seconds as `1:05:09` or `4:30`.
+fn time_left(s: u64) -> String {
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_left_counts_down() {
+        assert_eq!(time_left(3_909), "1:05:09");
+        assert_eq!(time_left(270), "4:30");
+        assert_eq!(time_left(0), "0:00");
+    }
 
     #[test]
     fn a_dangerous_button_needs_a_second_later_tap() {

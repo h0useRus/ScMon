@@ -95,7 +95,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
   never takes the keyboard from the game (`platform::passive`) and a finger does not move it.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
-  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS, SHIP) turned by the
+  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS, SHIP, PLAYER) turned by the
   arrows of the bar under it or a right click.
   skin.rs (the switching is sc-ui's switcher.rs) picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
   or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
@@ -112,9 +112,10 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   the user) for the flight display, and says them (sc-voice) only on another device than ScMon's computer, when ScMon says so
   (`speaking`; no setting of its own).
   bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
-  playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
+  playerview.rs the PLAYER page, in a seat too; on foot or in EVA it takes the STATUS page (bar reads PLAYER) and the
+  arrows pass over the page of its own (actions.rs `turned`): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
-  wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
+  wallet, location | tracked contract (with the time left) side by side, the journal (character.rs `journal_list`), session strip
   (shard, FPS, ping, server FPS).
   shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (ships.rs)
   in rings, outside in: shield faces, armour (empty until the game sends it), hull. Without an image

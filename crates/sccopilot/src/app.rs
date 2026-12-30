@@ -70,14 +70,17 @@ pub enum MfdPage {
     Weapons,
     /// The ship's card: three views with the dimensions, role, size and crew.
     Ship,
+    /// The character and the tracked contract, in a seat too.
+    Player,
 }
 
 impl MfdPage {
-    pub const ALL: [MfdPage; 4] = [
+    pub const ALL: [MfdPage; 5] = [
         MfdPage::Navigation,
         MfdPage::Status,
         MfdPage::Weapons,
         MfdPage::Ship,
+        MfdPage::Player,
     ];
 
     /// The page's name, under the display.
@@ -87,6 +90,7 @@ impl MfdPage {
             MfdPage::Status => "STATUS",
             MfdPage::Weapons => "WEAPONS",
             MfdPage::Ship => "SHIP",
+            MfdPage::Player => "PLAYER",
         }
     }
 

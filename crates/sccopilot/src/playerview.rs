@@ -1,4 +1,4 @@
-//! The PLAYER display: takes the MFD's STATUS page on foot or in EVA. Top down: the name and
+//! The PLAYER display: an MFD page of its own, and the STATUS page on foot or in EVA. Top down: the name and
 //! the CrimeStat, the wallet, the location and the tracked contract side by side, the journal;
 //! the session along the bottom (shard, FPS, ping, server FPS).
 
@@ -34,6 +34,8 @@ pub struct ContractData<'a> {
     pub done: u32,
     pub total: u32,
     pub progress: Option<f32>,
+    /// Until it ends, where it has an end.
+    pub left: Option<String>,
 }
 
 /// The CrimeStat's colour: cyan when clean, amber for 1 and 2, red from 3.
@@ -428,6 +430,12 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
                 fill.set_width(bar.width() * ratio);
                 p.rect_filled(fill, 1.0, col::ok());
                 y = bar.bottom();
+            }
+            if let Some(left) = &c.left {
+                y += fs * 0.4;
+                let text = format!("{}  {left} LEFT", icon::TIMER);
+                let g = line(p, &text, fs * 1.1, col::text(), cw);
+                text_at(&mut y, g, x, col::text(), 0.0);
             }
         }
         None => {

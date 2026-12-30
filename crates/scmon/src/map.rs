@@ -286,8 +286,14 @@ pub fn contract(a: &pb::ActorFrame) -> Option<m::Contract> {
         progress_ratio: (d.objectives_total > 0)
             .then(|| d.objectives_completed as f32 / d.objectives_total as f32),
         ends_at_unix_ms: d.ends_at_unix_ms,
+        seconds_left: seconds_left(d.ends_at_unix_ms, crate::now_ms()),
         revision: c.revision,
     })
+}
+
+fn seconds_left(ends_at: Option<i64>, now: i64) -> Option<u64> {
+    let end = ends_at.filter(|t| *t > 0)?;
+    Some(end.saturating_sub(now).max(0) as u64 / 1000)
 }
 
 // ------------------------------------------------------------------ vehicle
@@ -742,5 +748,13 @@ mod tests {
         assert_eq!(json, "nav");
         assert_eq!(locomotion(3), m::Locomotion::Seated);
         assert_eq!(warning(5), m::WarningLevel::MajorFlashing);
+    }
+
+    #[test]
+    fn a_contract_counts_down_to_its_end() {
+        assert_eq!(super::seconds_left(Some(271_000), 1_000), Some(270));
+        assert_eq!(super::seconds_left(Some(1_000), 5_000), Some(0));
+        assert_eq!(super::seconds_left(Some(0), 5_000), None);
+        assert_eq!(super::seconds_left(None, 5_000), None);
     }
 }
