@@ -143,7 +143,7 @@ pub fn part(
         }
         1..=8 => {
             card_frame(&p, r);
-            ring_row(&p, r, &rings(d)[i - 1], r.height() * 0.1, t);
+            ring_row(&p, r, &rings(d)[i - 1], r.size().min_elem() * 0.1, t);
         }
         9..=11 => {
             let (title, value, unit, color) = readouts(d)[i - 9].clone();

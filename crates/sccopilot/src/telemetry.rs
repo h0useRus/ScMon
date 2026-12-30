@@ -295,8 +295,12 @@ impl Card {
             g.size().x.max(1.0)
         };
         let widest = wide(&self.value, 1.05).max(wide(&self.sub, 0.7));
-        let room = (b.width() - 1.6 * fs) / widest;
-        self.draw(p, b, (fs * room.clamp(0.55, 1.0)).max(8.0));
+        // The margins, 0.8 at both sides, shrink with the text.
+        let room = |width: f32| b.width() / (width + 1.6 * fs);
+        // The value may be cut, its name not.
+        let name = room(wide(&sc_ui::spaced(self.label), 0.62));
+        let k = room(widest).clamp(0.55, 1.0).min(name);
+        self.draw(p, b, (fs * k).max(8.0));
     }
 }
 
