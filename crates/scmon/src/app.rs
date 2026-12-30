@@ -489,49 +489,74 @@ impl ScMonApp {
             }
         }
 
-        self.section(ui, icon::GAUGE, "status-open");
+        ui.add_space(20.0);
         let base = format!("http://127.0.0.1:{}", self.hub.settings().api.port);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(format!("{}  {}", icon::GAUGE, self.tr("tray-dashboard")))
-                .clicked()
-            {
-                platform::open(&format!("{base}/"));
+        let copilot = crate::tray::copilot_exe().is_some();
+        // Square ones side by side: a big icon, the name under it.
+        let gap = 12.0;
+        let side = ((ui.available_width() - 2.0 * gap) / 3.0)
+            .floor()
+            .min(144.0);
+        let button = |ui: &mut egui::Ui, on: bool, glyph: &str, key: &str| {
+            let name = self.tr(key);
+            let r = ui.add_enabled(on, egui::Button::new("").min_size(egui::Vec2::splat(side)));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &name));
+            let mut color = ui.style().interact(&r).text_color();
+            if !on {
+                color = color.gamma_multiply(0.4);
             }
-            if ui
-                .button(format!(
-                    "{}  {}",
-                    icon::BRACKETS_CURLY,
-                    self.tr("tray-docs")
-                ))
-                .clicked()
-            {
-                platform::open(&format!("{base}/docs"));
+            for (text, y, size) in [(glyph, 0.4, 0.38), (&name, 0.78, 0.115)] {
+                ui.painter().text(
+                    r.rect.center_top() + egui::vec2(0.0, side * y),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional((side * size).max(14.0)),
+                    color,
+                );
             }
-            let copilot = crate::tray::copilot_exe().is_some();
-            if ui
-                .add_enabled(
-                    copilot,
-                    egui::Button::new(format!(
-                        "{}  {}",
-                        icon::AIRPLANE_TILT,
-                        self.tr("tray-copilot")
-                    )),
-                )
-                .clicked()
-            {
+            r.clicked()
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if button(ui, copilot, icon::AIRPLANE_TILT, "status-copilot") {
                 crate::tray::launch_copilot();
             }
+            if button(ui, true, icon::GAUGE, "tray-dashboard") {
+                platform::open(&format!("{base}/"));
+            }
+            if button(ui, true, icon::BRACKETS_CURLY, "tray-docs") {
+                platform::open(&format!("{base}/docs"));
+            }
         });
-        ui.label(
-            RichText::new(format!("{base}/api/v1"))
-                .monospace()
-                .color(MUTED),
-        );
+        ui.add_space(6.0);
+        self.api_address(ui, &format!("{base}/api/v1"));
         if let Some(r) = self.usage.read() {
             self.section(ui, icon::PULSE, "status-usage");
             ui.label(RichText::new(r.text()).color(MUTED));
         }
+    }
+
+    /// The API's address, copied by a click on it or on the button beside it (a tick says so).
+    /// Not opened: the bare address has no page.
+    fn api_address(&self, ui: &mut egui::Ui, url: &str) {
+        let id = egui::Id::unique("api-address-copied");
+        let now = ui.input(|i| i.time);
+        ui.horizontal(|ui| {
+            let link = ui.link(RichText::new(url).monospace().color(sc_ui::ACCENT));
+            let tip = self.tr("access-copy");
+            let link = link.on_hover_text(&tip);
+            let copied = ui
+                .data(|d| d.get_temp::<f64>(id))
+                .is_some_and(|at| now - at < 2.0);
+            let glyph = if copied { icon::CHECK } else { icon::COPY };
+            let button = sc_ui::icon_button(ui, true, glyph, &tip);
+            if link.clicked() || button.clicked() {
+                ui.ctx().copy_text(url.into());
+                ui.data_mut(|d| d.insert_temp(id, now));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(2));
+            }
+        });
     }
 
     fn game_page(&mut self, ui: &mut egui::Ui) {

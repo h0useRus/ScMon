@@ -38,7 +38,7 @@ caps-control = Чтение и управление
 caps-read = Только чтение (действия в игре выключены)
 status-rate = Частота кадров
 status-frames = Получено кадров
-status-open = Открыть
+status-copilot = Co-Pilot
 
 hint-enable-user-cfg = Телеметрия выключена. Добавьте server.game.telemetry.enabled=1 в user.cfg этого канала и перезапустите игру.
 hint-spawn-character = Ждём телеметрию: игра включает её после появления персонажа.

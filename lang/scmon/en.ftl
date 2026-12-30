@@ -38,7 +38,7 @@ caps-control = Read and control
 caps-read = Read only (game actions off)
 status-rate = Frame rate
 status-frames = Frames received
-status-open = Open
+status-copilot = Co-Pilot
 
 hint-enable-user-cfg = Telemetry is off. Add server.game.telemetry.enabled=1 to user.cfg of this channel and restart the game.
 hint-spawn-character = Waiting for telemetry: the game starts it once your character has spawned.
