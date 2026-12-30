@@ -338,6 +338,13 @@ impl Layout {
             .collect();
     }
 
+    /// The default layout; the user's canvases stay, they hold none of its blocks.
+    pub fn reset(&mut self) {
+        let mut old = std::mem::take(self).screens;
+        old.retain(|s| s.canvas.is_some());
+        self.screens.append(&mut old);
+    }
+
     pub fn floating(&self, id: &str) -> bool {
         self.floating.iter().any(|f| f.id == id)
     }
@@ -979,6 +986,10 @@ mod tests {
         let before = l.clone();
         l.normalize();
         assert_eq!(l, before, "already normal");
+        let mut r = l.clone();
+        r.apply(Op::Move("emotes".into(), Target::Tray));
+        r.reset();
+        assert_eq!(r, l, "a reset leaves it");
         let back: Layout = toml::from_str(&toml::to_string_pretty(&l).unwrap()).unwrap();
         assert_eq!(back, l);
     }

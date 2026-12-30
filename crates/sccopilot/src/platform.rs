@@ -240,20 +240,62 @@ pub fn passive(title: &str, on: bool) {
 #[cfg(not(windows))]
 pub fn passive(_title: &str, _on: bool) {}
 
-/// The displays: x, y, width, height in pixels, as they lie on the desktop. Empty where they are
-/// not known.
+/// The window of ours with this title to this place (x, y, width, height in pixels); returns
+/// whether it was found.
 #[cfg(windows)]
-pub fn monitors() -> Vec<[f32; 4]> {
+pub fn place(title: &str, at: [f32; 4]) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    };
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    let [x, y, w, h] = at.map(|v| v as i32);
+    // SAFETY: the title lives here; the window is found by it.
+    unsafe {
+        let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) else {
+            return false;
+        };
+        // Twice: on the way to a display of another scale the window is resized by it.
+        for _ in 0..2 {
+            let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
+    true
+}
+
+#[cfg(not(windows))]
+pub fn place(_title: &str, _at: [f32; 4]) -> bool {
+    true
+}
+
+/// A display.
+pub struct Monitor {
+    /// x, y, width, height in pixels, as it lies on the desktop.
+    pub rect: [f32; 4],
+    /// Its scale (1.0 = 100 %).
+    pub scale: f32,
+}
+
+/// The displays; empty where they are not known.
+#[cfg(windows)]
+pub fn monitors() -> Vec<Monitor> {
     use windows::Win32::Foundation::{LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows::core::BOOL;
-    unsafe extern "system" fn each(_: HMONITOR, _: HDC, r: *mut RECT, to: LPARAM) -> BOOL {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, r: *mut RECT, to: LPARAM) -> BOOL {
         // SAFETY: Windows gives a valid rectangle, `to` is the vector below for the whole call.
-        let (r, to) = unsafe { (&*r, &mut *(to.0 as *mut Vec<[f32; 4]>)) };
-        to.push([r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32));
+        let (r, to) = unsafe { (&*r, &mut *(to.0 as *mut Vec<Monitor>)) };
+        let (mut dpi, mut same) = (96, 96);
+        // SAFETY: both numbers live here; they stay as they are when it fails.
+        let _ = unsafe { GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+        to.push(Monitor {
+            rect: [r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32),
+            scale: dpi as f32 / 96.0,
+        });
         true.into()
     }
-    let mut list: Vec<[f32; 4]> = Vec::new();
+    let mut list: Vec<Monitor> = Vec::new();
     // SAFETY: the vector outlives the call.
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut list as isize));
@@ -262,7 +304,7 @@ pub fn monitors() -> Vec<[f32; 4]> {
 }
 
 #[cfg(not(windows))]
-pub fn monitors() -> Vec<[f32; 4]> {
+pub fn monitors() -> Vec<Monitor> {
     Vec::new()
 }
 

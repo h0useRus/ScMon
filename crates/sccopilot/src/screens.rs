@@ -54,7 +54,11 @@ impl CoPilot {
         let mut changed = false;
         let count = self.settings.layout.screens.len();
         for op in ops {
+            let canvas = matches!(op, Op::AddCanvas(..));
             changed |= self.settings.layout.apply(op);
+            if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
+                self.forget_canvas(&id);
+            }
         }
         // A new screen (the button, or a block dropped on it): show it.
         let shown_id = if self.settings.layout.screens.len() > count {
@@ -452,7 +456,7 @@ impl CoPilot {
         ui.menu_button(text, |ui| {
             let wide = crate::platform::monitors()
                 .into_iter()
-                .map(|m| [m[2], m[3]])
+                .map(|m| [m.rect[2], m.rect[3]])
                 .max_by(|a, b| (a[0] / a[1]).total_cmp(&(b[0] / b[1])))
                 .unwrap_or([1920.0, 720.0]);
             if ui.button(self.tr("canvas-wide")).clicked() {
@@ -523,7 +527,7 @@ impl CoPilot {
                     {
                         self.editing = false;
                     }
-                    // Not beside a canvas: it would take that away too.
+                    // Not beside a canvas, which it leaves as it is.
                     if !canvas
                         && ui
                             .button(format!(
@@ -533,7 +537,7 @@ impl CoPilot {
                             ))
                             .clicked()
                     {
-                        self.settings.layout = layout::Layout::default();
+                        self.settings.layout.reset();
                         self.screen = 0;
                         self.settings.page = self.settings.layout.screens[0].id.clone();
                         settings::save(&self.settings);
@@ -600,10 +604,23 @@ impl CoPilot {
                 continue;
             }
             let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
-            let title = format!("SC Co-Pilot · {}", self.screen_name(si));
+            // Our windows are found by their titles: another one of this name gets a number.
+            let name = self.screen_name(si);
+            let same = (0..si).filter(|i| self.screen_name(*i) == name).count();
+            let title = match same {
+                0 => format!("SC Co-Pilot · {name}"),
+                n => format!("SC Co-Pilot · {name} ({})", n + 1),
+            };
+            let s = &self.settings.layout.screens[si];
+            // A canvas may fill a small display.
+            let least = if s.canvas.is_some() {
+                [100.0, 100.0]
+            } else {
+                [420.0, 300.0]
+            };
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
-                .with_min_inner_size([420.0, 300.0])
+                .with_min_inner_size(least)
                 .with_icon(crate::window_icon());
             b = match s.window {
                 Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w, h]),
@@ -654,6 +671,12 @@ impl CoPilot {
                 }
             });
             self.window_border(&title, on_top);
+            let sid = &self.settings.layout.screens[si].id;
+            if let Some(at) = self.fill.get(sid)
+                && crate::platform::place(&title, *at)
+            {
+                self.fill.remove(&sid.clone());
+            }
         }
         for (si, w) in moved {
             if let Some(s) = self.settings.layout.screens.get_mut(si) {

@@ -162,6 +162,8 @@ pub struct CoPilot {
     pub screen: usize,
     /// The layout editor is on.
     pub editing: bool,
+    /// Screens about to fill a display: its place in pixels, until their window is there.
+    pub fill: std::collections::HashMap<String, [f32; 4]>,
     /// The canvas editor ([crate::canvasview]).
     pub editor: crate::canvasview::Editor,
     /// Drawing a block alone in its own window (the MFDs then fill it, without a card).
@@ -299,6 +301,7 @@ impl CoPilot {
             screen,
             editing: cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_EDIT").is_some(),
             editor: Default::default(),
+            fill: Default::default(),
             bare: false,
             borderless: Default::default(),
             passive: Default::default(),
@@ -684,6 +687,7 @@ impl CoPilot {
         if self.screen != si {
             self.screen = si;
             self.settings.page = self.settings.layout.screens[si].id.clone();
+            self.editor.canvas = Some(self.settings.page.clone());
             settings::save(&self.settings);
         }
     }

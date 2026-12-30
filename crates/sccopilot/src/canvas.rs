@@ -12,7 +12,7 @@ pub const GAP: f32 = 10.0;
 /// Edges snap to another element's (or the canvas's) this near, else to the grid.
 const NEAR: f32 = 9.0;
 /// The smallest and largest side of a canvas.
-const SIDES: (f32, f32) = (300.0, 8000.0);
+pub const SIDES: (f32, f32) = (300.0, 8000.0);
 
 /// A display.
 pub const MFD: &str = "mfd";
@@ -175,8 +175,9 @@ pub fn fit(kind: &str, rect: [f32; 4], canvas: [f32; 2]) -> [f32; 4] {
             h.max(least[1]).min(canvas[1]),
         )
     };
-    let x = x.clamp(0.0, canvas[0] - w);
-    let y = y.clamp(0.0, canvas[1] - h);
+    // An MFD's height may come out a hair over the canvas's.
+    let x = x.clamp(0.0, (canvas[0] - w).max(0.0));
+    let y = y.clamp(0.0, (canvas[1] - h).max(0.0));
     [x, y, w, h]
 }
 
@@ -200,15 +201,22 @@ impl Canvas {
     }
 
     /// The template for a wide display: the ship's actions, then three MFDs with the warnings
-    /// after the first; what is left under them on a higher one takes charts, shard and emotes.
+    /// after the first (fewer on a narrow one); what is left under them on a higher one takes
+    /// charts, shard and emotes, where they fit side by side.
     pub fn wide(size: [f32; 2]) -> Self {
         let mut c = Self::new(size);
         let [w, h] = c.size;
         let tall = 1.0 + MFD_BAR;
-        let free = w - 6.0 * GAP;
-        let mfd = ((h - 2.0 * GAP) / tall).min((free - 330.0) / 3.0).floor();
+        // The room beside `n` MFDs: the actions, the lamps, the gaps.
+        let free = |n: usize| w - (n + 3) as f32 * GAP;
+        let width = |n: usize| (free(n) - 330.0) / n as f32;
+        let Some(n) = (1..=3).rev().find(|n| width(*n) >= 200.0) else {
+            c.push(MFD, "navigation", [GAP, GAP, w, w * tall]);
+            return c;
+        };
+        let mfd = ((h - 2.0 * GAP) / tall).min(width(n)).floor();
         let mh = mfd * tall;
-        let sides = free - 3.0 * mfd;
+        let sides = free(n) - n as f32 * mfd;
         let actions = (sides * 0.55).round();
         let mut x = GAP;
         for (kind, page, width) in [
@@ -217,16 +225,23 @@ impl Canvas {
             ("warning-lamps", "", sides - actions),
             (MFD, "status", mfd),
             (MFD, "weapons", mfd),
-        ] {
+        ]
+        .into_iter()
+        .take(n + 2)
+        {
             c.push(kind, page, [x, GAP, width, mh]);
             x += width + GAP;
         }
         let rest = h - mh - 3.0 * GAP;
-        if rest >= 300.0 {
-            let width = (w - 4.0 * GAP) / 3.0;
-            for (i, kind) in ["live-charts", "shard-stats", "emotes"].iter().enumerate() {
-                let x = GAP + i as f32 * (width + GAP);
-                c.push(kind, "", [x, mh + 2.0 * GAP, width, rest]);
+        let lower = ["live-charts", "shard-stats", "emotes"];
+        let least = lower.map(|k| sizes(k).map_or(0.0, |s| s.0[0]));
+        // What each gets over its least width.
+        let more = (w - 4.0 * GAP - least.iter().sum::<f32>()) / 3.0;
+        if rest >= 300.0 && more >= 0.0 {
+            let mut x = GAP;
+            for (kind, least) in lower.into_iter().zip(least) {
+                c.push(kind, "", [x, mh + 2.0 * GAP, least + more, rest]);
+                x += least + more + GAP;
             }
         }
         c
@@ -425,6 +440,17 @@ mod tests {
             assert_eq!(n, c, "already normal");
         }
         assert_eq!(Canvas::wide([3440.0, 1440.0]).elements.len(), 8);
+        // Any display: all on it, none over another.
+        for w in (300..4000).step_by(37) {
+            for h in (300..2200).step_by(41) {
+                let c = Canvas::wide([w as f32, h as f32]);
+                inside(&c);
+                apart(&c);
+            }
+        }
+        for size in [[1920.0, 1080.0], [1366.0, 768.0], [320.0, 1480.0]] {
+            apart(&Canvas::wide(size));
+        }
     }
 
     #[test]
@@ -479,6 +505,15 @@ mod tests {
         assert_eq!(c.elements.last().unwrap().id, 1);
         c.apply(Edit::Remove(1));
         assert!(c.get(1).is_none());
+    }
+
+    #[test]
+    fn an_mfd_as_high_as_any_canvas() {
+        for h in 300..2000 {
+            let size = [2600.0, h as f32];
+            let r = fit(MFD, [0.0, 0.0, 5000.0, 5000.0], size);
+            assert!(r[1] == 0.0 && r[3] <= size[1] + 0.01, "{h}: {r:?}");
+        }
     }
 
     #[test]

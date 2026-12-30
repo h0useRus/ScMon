@@ -25,6 +25,11 @@ pub struct Editor {
     chosen: Option<(String, u32)>,
     /// The element being dragged or sized: where it was and where it is now.
     held: Option<(String, u32, Rect, Rect)>,
+    /// The canvas last clicked in, or whose tab was: the one the tools are for.
+    pub canvas: Option<String>,
+    /// The canvas's size while it is dragged: applied when let go, as a smaller canvas moves and
+    /// shrinks what lies on it.
+    size: Option<[f32; 2]>,
 }
 
 fn rect(r: [f32; 4]) -> Rect {
@@ -99,7 +104,7 @@ impl CoPilot {
             crate::screens::drag_window(&mut child, true, ("drag-canvas", &sid));
         }
         if self.editing {
-            self.canvas_back(&mut child, &canvas, scale);
+            self.canvas_back(&mut child, &sid, &canvas, scale);
         }
         let mut todo = Vec::new();
         let (mut tiles, mut lamps) = (None, None);
@@ -148,13 +153,14 @@ impl CoPilot {
     }
 
     /// Behind the elements in the editor: the canvas with its grid; a click there chooses none.
-    fn canvas_back(&mut self, ui: &mut egui::Ui, c: &Canvas, scale: f32) {
+    fn canvas_back(&mut self, ui: &mut egui::Ui, sid: &str, c: &Canvas, scale: f32) {
         let r = Rect::from_min_size(Pos2::ZERO, Vec2::from(c.size));
         if ui
             .interact(r, ui.scope_id().with("back"), Sense::click())
             .clicked()
         {
             self.editor.chosen = None;
+            self.editor.canvas = Some(sid.to_string());
         }
         let p = ui.painter();
         let step = 10.0 * canvas::GAP;
@@ -201,6 +207,7 @@ impl CoPilot {
             .on_hover_cursor(CursorIcon::ResizeNwSe);
         if body.clicked() || body.drag_started() || pull.drag_started() {
             self.editor.chosen = Some((sid.to_string(), e.id));
+            self.editor.canvas = Some(sid.to_string());
         }
         for (resp, sizing) in [(&body, false), (&pull, true)] {
             if resp.drag_started() {
@@ -367,15 +374,26 @@ impl CoPilot {
         }
     }
 
-    /// The canvas the editor works on: the one shown, else one in its own window.
+    /// A new canvas may have the id of one that is gone: nothing of that one is left.
+    pub fn forget_canvas(&mut self, sid: &str) {
+        let own = format!("{sid}.");
+        self.mfd_pages.retain(|k, _| !k.starts_with(&own));
+        self.editor = Editor::default();
+    }
+
+    /// The canvas the editor works on: the one last clicked in while it is to be seen, the one
+    /// shown, else one in its own window.
     pub fn edited_canvas(&self) -> Option<usize> {
         if !self.editing {
             return None;
         }
         let screens = &self.settings.layout.screens;
         let is = |si: &usize| screens[*si].canvas.is_some();
-        self.shown_screen()
-            .filter(is)
+        let shown = self.shown_screen().filter(is);
+        let last = self.editor.canvas.as_ref();
+        last.and_then(|id| screens.iter().position(|s| s.id == *id))
+            .filter(|si| is(si) && (screens[*si].detached || shown == Some(*si)))
+            .or(shown)
             .or_else(|| (0..screens.len()).find(|si| is(si) && screens[*si].detached))
     }
 
@@ -496,7 +514,12 @@ impl CoPilot {
                     ui.label(RichText::new(name).color(col::muted()).size(12.0));
                     // An MFD's height follows its width.
                     let own = !(e.kind == MFD && i == 3);
-                    let value = egui::DragValue::new(&mut r[i]).speed(1.0).max_decimals(0);
+                    let value = egui::DragValue::new(&mut r[i])
+                        .speed(1.0)
+                        .max_decimals(0)
+                        .range(0.0..=canvas::SIDES.1)
+                        // Not each digit typed.
+                        .update_while_editing(false);
                     changed |= ui.add_enabled(own, value).changed();
                     if i == 1 {
                         ui.end_row();
@@ -528,13 +551,22 @@ impl CoPilot {
 
     /// The canvas's size, by hand or as one of the displays; and the canvas filling that display.
     fn canvas_size(&mut self, ui: &mut egui::Ui, si: usize, c: &Canvas, ops: &mut Vec<Op>) {
-        let mut size = c.size;
+        let mut size = self.editor.size.unwrap_or(c.size);
         ui.horizontal(|ui| {
-            let value = |v| egui::DragValue::new(v).speed(2.0).max_decimals(0);
+            let value = |v| {
+                egui::DragValue::new(v)
+                    .speed(2.0)
+                    .max_decimals(0)
+                    .range(canvas::SIDES.0..=canvas::SIDES.1)
+                    .update_while_editing(false)
+            };
             let [w, h] = &mut size;
-            let a = ui.add(value(w)).changed();
+            let a = ui.add(value(w));
             ui.label(RichText::new("×").color(col::muted()));
-            if ui.add(value(h)).changed() || a {
+            let b = ui.add(value(h));
+            let held = a.dragged() || b.dragged();
+            self.editor.size = held.then_some(size);
+            if !held && size != c.size {
                 ops.push(Op::Canvas(si, Edit::Size(size)));
             }
         });
@@ -550,7 +582,7 @@ impl CoPilot {
         );
         for m in monitors {
             ui.horizontal(|ui| {
-                let [w, h] = [m[2], m[3]];
+                let [w, h] = [m.rect[2], m.rect[3]];
                 let same = c.size == [w, h];
                 let text = format!("{}  {w:.0} × {h:.0}", icon::MONITOR);
                 let r = ui
@@ -561,9 +593,13 @@ impl CoPilot {
                 }
                 let text = format!("{}  {}", icon::ARROW_SQUARE_OUT, self.tr("canvas-show"));
                 if ui.button(text).clicked() {
-                    // Windows are placed in points.
-                    let k = ui.ctx().pixels_per_point();
-                    ops.push(Op::Fill(si, m.map(|v| v / k)));
+                    // Windows are placed in points, by the scale of the display they are on.
+                    let k = ui.ctx().zoom_factor() * m.scale;
+                    ops.push(Op::Fill(si, m.rect.map(|v| v / k)));
+                    // And then exactly: where they are created counts by another scale.
+                    if let Some(s) = self.settings.layout.screens.get(si) {
+                        self.fill.insert(s.id.clone(), m.rect);
+                    }
                 }
             });
         }
