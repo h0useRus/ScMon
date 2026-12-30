@@ -272,6 +272,27 @@ pub fn place(title: &str, at: [f32; 4]) {
 #[cfg(not(windows))]
 pub fn place(_title: &str, _at: [f32; 4]) {}
 
+/// Whether the window in front, the one the mouse was pressed in, is what lies at this place
+/// (pixels) and not another window over it.
+#[cfg(windows)]
+pub fn front_at(x: f32, y: f32) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GA_ROOT, GetAncestor, GetForegroundWindow, WindowFromPoint,
+    };
+    let at = POINT {
+        x: x as i32,
+        y: y as i32,
+    };
+    // SAFETY: only window handles, which are compared and not used further.
+    unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) == GetForegroundWindow() }
+}
+
+#[cfg(not(windows))]
+pub fn front_at(_x: f32, _y: f32) -> bool {
+    true
+}
+
 /// A display.
 pub struct Monitor {
     /// x, y, width, height in pixels, as it lies on the desktop.

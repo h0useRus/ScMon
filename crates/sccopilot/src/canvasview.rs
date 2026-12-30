@@ -30,8 +30,9 @@ pub struct Editor {
     /// The canvas's size while it is dragged: applied when let go, as a smaller canvas moves and
     /// shrinks what lies on it.
     size: Option<[f32; 2]>,
-    /// The element whose number is dragged and its place then: applied when let go too.
-    place: Option<(u32, [f32; 4])>,
+    /// The element (screen, number) one of whose numbers is dragged, and its place then: applied
+    /// when let go too.
+    place: Option<(String, u32, [f32; 4])>,
     /// The pointer on the desktop in pixels while a new element is dragged out of the list, and
     /// whether it was let go: a canvas in another window does not get to see it.
     carried: Option<(Pos2, bool)>,
@@ -109,7 +110,7 @@ impl CoPilot {
             && !self.editing
             && crate::screens::drag_window(&mut child, true, ("drag-canvas", &sid))
         {
-            ops.push(Op::Free(si));
+            self.by_hand = Some((sid.clone(), None));
         }
         if self.editing {
             self.canvas_back(&mut child, &sid, &canvas, scale);
@@ -437,15 +438,21 @@ impl CoPilot {
         else {
             return;
         };
+        // A number is held only while its element is there and chosen.
+        let chosen = self.editor.chosen.as_ref();
+        self.editor.place = self
+            .editor
+            .place
+            .take()
+            .filter(|(s, id, _)| chosen.is_some_and(|c| c.0 == *s && c.1 == *id))
+            .filter(|(s, id, _)| *s == sid && c.get(*id).is_some());
         self.editor.carried = ui.input(|i| {
-            let at = i.pointer.latest_pos()?;
-            // Over this window: a canvas window there may lie hidden behind it.
-            if i.content_rect().contains(at) {
-                return None;
-            }
-            let at = i.viewport().inner_rect?.min + at.to_vec2();
+            let own = i.pointer.latest_pos()?;
+            let at = i.viewport().inner_rect?.min + own.to_vec2();
             let px = (at.to_vec2() * i.pixels_per_point()).to_pos2();
-            Some((px, i.pointer.any_released()))
+            // Over this window: a canvas window there may lie hidden behind it.
+            let hidden = i.content_rect().contains(own) && crate::platform::front_at(px.x, px.y);
+            (!hidden).then(|| (px, i.pointer.any_released()))
         });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -542,8 +549,9 @@ impl CoPilot {
             });
             ui.add_space(4.0);
         }
-        let place = self.editor.place.filter(|(id, _)| *id == e.id);
-        let mut r = place.map_or(e.rect, |(_, r)| r);
+        let place = self.editor.place.take();
+        let place = place.filter(|(s, id, _)| s == sid && *id == e.id);
+        let mut r = place.map_or(e.rect, |(_, _, r)| r);
         let mut held = false;
         egui::Grid::new("canvas-place")
             .num_columns(4)
@@ -565,7 +573,7 @@ impl CoPilot {
                     }
                 }
             });
-        self.editor.place = held.then_some((e.id, r));
+        self.editor.place = held.then(|| (sid.to_string(), e.id, r));
         if !held && r != e.rect {
             ops.push(Op::Canvas(si, Edit::Place(e.id, r)));
         }

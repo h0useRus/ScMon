@@ -629,7 +629,7 @@ impl CoPilot {
             let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             // The window that fills a display is put there, wherever Windows moves it meanwhile.
-            let (saved, display) = (s.window, s.display);
+            let (saved, display, sid) = (s.window, s.display, s.id.clone());
             let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
             // A canvas has its own margins.
             let margin = if s.canvas.is_some() { 0 } else { 10 };
@@ -639,7 +639,7 @@ impl CoPilot {
                     .inner_margin(margin);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
                     if drag_window(ui, on_top, ("drag-screen", si)) {
-                        ops.push(Op::Free(si));
+                        self.by_hand = Some((sid.clone(), None));
                     }
                     self.screen_ui(ui, si, &mut ops);
                 });
@@ -648,7 +648,7 @@ impl CoPilot {
                     ops.push(Op::ScreenOnTop(si, !on_top));
                 }
                 if resized {
-                    ops.push(Op::Free(si));
+                    self.by_hand = Some((sid.clone(), None));
                 }
                 // Position of the outer frame, size of the inside: what the builder takes back
                 // (an outer size given as the inner one grows the window by its frame each run).
@@ -672,12 +672,25 @@ impl CoPilot {
                 }
                 if let Some((o, r)) = rect {
                     let w = [o.min.x, o.min.y, r.width(), r.height()];
-                    if saved != Some(w) && !fullscreen && released && display.is_none() {
+                    // Not by a mere click, which starts a drag too.
+                    let mut free = display.is_none();
+                    if let Some((_, start)) = self.by_hand.as_mut().filter(|h| h.0 == sid) {
+                        let start = *start.get_or_insert(w);
+                        if !free && (0..4).any(|i| (w[i] - start[i]).abs() > 2.0) {
+                            ops.push(Op::Free(si));
+                            free = true;
+                        }
+                        if !root.input(|i| i.pointer.any_down()) {
+                            self.by_hand = None;
+                        }
+                    }
+                    if saved != Some(w) && !fullscreen && released && free {
                         moved.push((si, w));
                     }
                 }
             });
-            self.window_border(&title, on_top, display);
+            let held = self.by_hand.as_ref().is_some_and(|h| h.0 == sid);
+            self.window_border(&title, on_top, display.filter(|_| !held));
         }
         for (si, w) in moved {
             if let Some(s) = self.settings.layout.screens.get_mut(si) {

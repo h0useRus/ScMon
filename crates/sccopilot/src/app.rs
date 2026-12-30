@@ -162,6 +162,8 @@ pub struct CoPilot {
     pub screen: usize,
     /// The layout editor is on.
     pub editing: bool,
+    /// The screen whose window is held by hand (dragged or resized), and where it was then.
+    pub by_hand: Option<(String, Option<[f32; 4]>)>,
     /// The canvas editor ([crate::canvasview]).
     pub editor: crate::canvasview::Editor,
     /// Drawing a block alone in its own window (the MFDs then fill it, without a card).
@@ -298,6 +300,7 @@ impl CoPilot {
         Self {
             screen,
             editing: cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_EDIT").is_some(),
+            by_hand: None,
             editor: Default::default(),
             bare: false,
             borderless: Default::default(),

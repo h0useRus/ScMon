@@ -457,7 +457,6 @@ impl Layout {
             Op::Detach(s, on) => {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.detached = on;
-                    sc.display = None;
                 }
             }
             Op::Float(id, on) => {
@@ -1000,10 +999,13 @@ mod tests {
         let at = [545.0, 1440.0, 2608.0, 720.0];
         assert!(l.apply(Op::Fill(s, at.map(|v| v / 1.5), at)));
         assert!(l.screens[s].detached && l.screens[s].display == Some(at));
-        for op in [Op::Free(s), Op::ScreenOnTop(s, false), Op::Detach(s, false)] {
+        for op in [Op::Free(s), Op::ScreenOnTop(s, false)] {
             let mut m = l.clone();
             assert!(m.apply(op) && m.screens[s].display.is_none());
         }
+        // Closed and opened again it is back there.
+        assert!(l.apply(Op::Detach(s, false)) && l.apply(Op::Detach(s, true)));
+        assert_eq!(l.screens[s].display, Some(at));
         let before = l.clone();
         l.normalize();
         assert_eq!(l, before, "already normal");
