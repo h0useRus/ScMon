@@ -17,7 +17,7 @@ pub enum Level {
     Read,
     /// Read, and the ordinary changes (lights, gear, power, assists, weapons, quantum, emotes).
     Control,
-    /// Control, emergency actions (eject, self-destruct) and ScMon's settings.
+    /// Control, emergency actions (eject, self-destruct) and SC Monitor's settings.
     Full,
 }
 
@@ -231,7 +231,7 @@ pub fn read_scope(resource: &str) -> &'static str {
 }
 
 /// The scope needed to change a resource (PATCH/PUT) or run a command (POST), by its path;
-/// `None`: not a change ScMon knows.
+/// `None`: not a change SC Monitor knows.
 pub fn write_scope(path: &str) -> Option<&'static str> {
     Some(match path.trim_matches('/') {
         "vehicle/lights"
@@ -270,7 +270,7 @@ pub fn action_scope(name: &str, category: Option<&str>) -> &'static str {
     }
 }
 
-/// One access token ScMon issued. The token itself is shown once; ScMon keeps only this.
+/// One access token SC Monitor issued. The token itself is shown once; SC Monitor keeps only this.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
@@ -287,7 +287,7 @@ pub struct TokenRecord {
     pub expires_unix: Option<i64>,
     /// The signing key it was made with; another one (a new game passphrase) voids it.
     pub key_id: String,
-    /// ScCoPilot next to ScMon took it by itself (and renews it); the player did not approve it.
+    /// SC Co-Pilot next to SC Monitor took it by itself (and renews it); the player did not approve it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub companion: bool,
 }
@@ -301,17 +301,17 @@ pub struct AccessSettings {
     /// Random per install, mixed into the signing key (made on the first token).
     pub salt: String,
     pub tokens: Vec<TokenRecord>,
-    /// ScCoPilot next to ScMon may not take its token by itself (the player turned it off, or
+    /// SC Co-Pilot next to SC Monitor may not take its token by itself (the player turned it off, or
     /// revoked the token it took).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub companion_off: bool,
 }
 
-/// The program id ScCoPilot asks with.
+/// The program id SC Co-Pilot asks with.
 pub const COPILOT: &str = "sccopilot";
 
-/// What ScCoPilot asks for: everything its panels read and its buttons send, and the channel
-/// switch (ScMon's settings).
+/// What SC Co-Pilot asks for: everything its panels read and its buttons send, and the channel
+/// switch (SC Monitor's settings).
 pub fn copilot_scopes() -> Vec<&'static str> {
     let mut scopes = Level::Control.scopes();
     scopes.push(CONFIG);

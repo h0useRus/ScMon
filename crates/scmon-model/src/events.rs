@@ -40,7 +40,7 @@ pub enum EventSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct GameEvent {
-    /// Grows by one per event since ScMon started.
+    /// Grows by one per event since SC Monitor started.
     pub seq: u64,
     pub at_unix_ms: i64,
     pub kind: EventKind,

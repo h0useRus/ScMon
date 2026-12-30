@@ -19,7 +19,7 @@ pub struct Settings {
     pub access: crate::AccessSettings,
 }
 
-/// Which game client ScMon follows.
+/// Which game client SC Monitor follows.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -238,6 +238,8 @@ pub struct GeneralSettings {
     pub log_level: LogLevel,
     /// UI language code (`ru`, `en`); empty: the system's.
     pub language: String,
+    /// What the values are shown in, here and on every display.
+    pub units: crate::Units,
     /// The settings window's page names beside the icons of its left rail.
     pub nav_labels: bool,
     /// The first start's passphrase question was answered (saved or put off).
@@ -270,6 +272,7 @@ impl Default for GeneralSettings {
             autostart: false,
             log_level: LogLevel::Important,
             language: String::new(),
+            units: crate::Units::Metric,
             nav_labels: true,
             passphrase_asked: false,
             developer: false,

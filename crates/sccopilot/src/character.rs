@@ -236,15 +236,20 @@ pub fn group(n: i64, lang: &str) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
-pub fn clock(ms: i64) -> String {
-    // Local offset from the local wall clock vs UTC now.
-    let (h, m, s) = crate::platform::local_time();
-    let now = std::time::SystemTime::now()
+/// Unix ms now.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let local_secs = (h as i64) * 3600 + (m as i64) * 60 + s as i64;
-    let offset = (local_secs - now.rem_euclid(86_400)).rem_euclid(86_400);
-    let t = (ms / 1000 + offset).rem_euclid(86_400);
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// A time (Unix ms) as seconds since 1970 of the local wall clock.
+pub fn local_secs(ms: i64) -> i64 {
+    crate::platform::local_secs(ms.div_euclid(1000))
+}
+
+pub fn clock(ms: i64) -> String {
+    let t = local_secs(ms).rem_euclid(86_400);
     format!("{:02}:{:02}:{:02}", t / 3600, t % 3600 / 60, t % 60)
 }
 
@@ -293,8 +298,23 @@ pub fn collapse(events: &[GameEvent]) -> Vec<(GameEvent, Vec<(u64, i64)>)> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_wall_clock_is_the_systems() {
+        let now = super::local_secs(super::now_ms()).rem_euclid(86_400);
+        let (h, m, s) = crate::platform::local_time();
+        let clock = i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s);
+        assert!((clock - now).rem_euclid(86_400) <= 2, "{clock} {now}");
+        // Whole quarters of an hour, in every season.
+        for month in 0..12 {
+            let at = 1_780_000_000 + month * 30 * 86_400;
+            let ahead = crate::platform::local_secs(at) - at;
+            assert!(ahead % 900 == 0 && ahead.abs() <= 14 * 3600, "{ahead}");
+        }
+    }
+
+    #[test]
     fn journal_types_have_their_own_ids() {
         use super::JournalType;
+
         let ids: std::collections::BTreeSet<_> = JournalType::ALL.iter().map(|t| t.id()).collect();
         assert_eq!(ids.len(), JournalType::ALL.len());
     }

@@ -424,17 +424,32 @@ pub enum Voice {
     Male,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
 pub struct MessageSettings {
     /// Say them aloud on this computer.
     pub sound: bool,
-    /// Have the other devices say them: phones, tablets and computers with ScCoPilot.
+    /// Have the other devices say them: phones, tablets and computers with SC Co-Pilot.
     pub devices: bool,
     pub voice: Voice,
+    /// How loud this computer says them, percent (100: as recorded); the other devices have a
+    /// volume of their own.
+    pub volume: u8,
     /// The switches by message (`pull_up`, `hull_low`...); one not listed is as by default.
     pub list: MessageChoice,
+}
+
+impl Default for MessageSettings {
+    fn default() -> Self {
+        Self {
+            sound: false,
+            devices: false,
+            voice: Voice::default(),
+            volume: 100,
+            list: MessageChoice::default(),
+        }
+    }
 }
 
 impl MessageSettings {
@@ -532,7 +547,7 @@ fn known_voice<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Voice, D::Error
     Ok(Voice::deserialize(voice).unwrap_or_default())
 }
 
-/// Who says the messages on the devices that are not ScMon's computer.
+/// Who says the messages on the devices that are not SC Monitor's computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Speaking {
@@ -576,7 +591,7 @@ mod tests {
         }
     }
 
-    /// A display may be older than ScMon: a message it never heard of still arrives whole.
+    /// A display may be older than SC Monitor: a message it never heard of still arrives whole.
     #[test]
     fn a_message_nobody_knows_yet() {
         let json = r##"{"active":[{"id":"tea_ready","text":"TEA READY","style":"notice",

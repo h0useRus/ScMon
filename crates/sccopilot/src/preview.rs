@@ -37,7 +37,7 @@ const SHIPS: &[(&str, &str, &str)] = &[
 /// The pages of the two MFDs in each shot.
 const SHOTS: [[MfdPage; 2]; 2] = [
     [MfdPage::Navigation, MfdPage::Status],
-    [MfdPage::Weapons, MfdPage::Status],
+    [MfdPage::Weapons, MfdPage::Ship],
 ];
 
 /// Long enough for the skin's fade.

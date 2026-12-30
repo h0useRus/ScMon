@@ -25,8 +25,8 @@ M, G, CAP, TOP, FOOT = 24, 16, 48, 92, 84
 SW, SH = 2*M + 4*W + 3*G, TOP + ROWS*(H+CAP) + FOOT
 SW += SW % 2; SH += SH % 2
 base = Image.new("RGB", (SW, SH), (6, 8, 11)); d = ImageDraw.Draw(base)
-d.text((M, 16), "Sc", font=big, fill="white"); x = M + d.textlength("Sc", font=big)
-d.text((x, 16), "CoPilot", font=bigb, fill="white")
+d.text((M, 16), "SC ", font=big, fill="white"); x = M + d.textlength("SC ", font=big)
+d.text((x, 16), "Co-Pilot", font=bigb, fill="white")
 d.text((SW-M, 48), HEADLINE, font=font("segoeui", 30), fill=(170,182,196), anchor="rm")
 pos, tiles, cards = [], [], []
 for n, (id, maker, ship, color) in enumerate(C):
@@ -71,7 +71,7 @@ if enc.wait():
 subprocess.run([ff,"-y","-loglevel","error","-i",f"{OUT}/skins.mp4","-vf",
   "fps=10,scale=1352:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];"
   "[b][p]paletteuse=dither=none:diff_mode=rectangle","-loop","0",f"{OUT}/skins.gif"], check=True)
-# The still: every tile live, warnings lit.
+# The still: every tile live, warnings lit, STATUS and SHIP (from 4.95 s on, see film.rs) by turns.
 out = base.copy()
-for n, (x, y) in enumerate(pos): out[y:y+H, x:x+W] = tiles[n][int((3.6 + n*0.03)*FPS)]
+for n, (x, y) in enumerate(pos): out[y:y+H, x:x+W] = tiles[n][int((3.6 + (n + n//4)%2*1.7 + n*0.01)*FPS)]
 Image.fromarray(out).save(f"{OUT}/skins.png", optimize=True)

@@ -403,6 +403,15 @@ pub struct HotkeyThread {
     refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Whether the Windows key is held: egui does not say.
+pub fn win_key() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LWIN, VK_RWIN};
+    // SAFETY: a plain query; the highest bit (a negative value) is "held".
+    [VK_LWIN, VK_RWIN]
+        .iter()
+        .any(|k| unsafe { GetKeyState(i32::from(k.0)) } < 0)
+}
+
 /// Another combination: its modifiers in `wParam`, its key in `lParam` (0: none).
 const WM_SET_HOTKEY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 
@@ -462,16 +471,12 @@ impl HotkeyThread {
         use scmon_model::HotkeyKey;
         use windows::Win32::Foundation::{LPARAM, WPARAM};
         use windows::Win32::UI::Input::KeyboardAndMouse::{
-            MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_F1,
+            MOD_ALT, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VK_F1,
         };
         use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
         let (mut mods, mut vk) = (MOD_NOREPEAT, 0);
         if let Some(k) = key {
-            for (on, m) in [
-                (k.ctrl, MOD_CONTROL),
-                (k.alt, MOD_ALT),
-                (k.shift, MOD_SHIFT),
-            ] {
+            for (on, m) in [(k.win, MOD_WIN), (k.alt, MOD_ALT), (k.shift, MOD_SHIFT)] {
                 if on {
                     mods |= m;
                 }

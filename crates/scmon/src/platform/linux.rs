@@ -492,6 +492,11 @@ pub fn plain_overlays() {}
 
 pub struct HotkeyThread;
 
+/// The combinations are written only for Windows so far.
+pub fn win_key() -> bool {
+    false
+}
+
 pub fn hotkey(_pressed: Box<dyn Fn() + Send>) -> Option<HotkeyThread> {
     None
 }

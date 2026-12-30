@@ -68,10 +68,17 @@ pub enum MfdPage {
     /// The ship: its top view in the shield, armour and hull rings, its systems.
     Status,
     Weapons,
+    /// The ship's card: three views with the dimensions, role, size and crew.
+    Ship,
 }
 
 impl MfdPage {
-    pub const ALL: [MfdPage; 3] = [MfdPage::Navigation, MfdPage::Status, MfdPage::Weapons];
+    pub const ALL: [MfdPage; 4] = [
+        MfdPage::Navigation,
+        MfdPage::Status,
+        MfdPage::Weapons,
+        MfdPage::Ship,
+    ];
 
     /// The page's name, under the display.
     pub fn label(self) -> &'static str {
@@ -79,6 +86,7 @@ impl MfdPage {
             MfdPage::Navigation => "NAVIGATION",
             MfdPage::Status => "STATUS",
             MfdPage::Weapons => "WEAPONS",
+            MfdPage::Ship => "SHIP",
         }
     }
 
@@ -167,6 +175,9 @@ pub struct CoPilot {
     /// The last two minutes of the changing values (TELEMETRY), and the one shown large.
     pub history: crate::telemetry::History,
     pub chart: usize,
+    /// The shards the player was on (TELEMETRY).
+    pub shards: crate::shards::Shards,
+    pub ships: crate::ships::Ships,
     /// Journal entries closed by the user: (seq, time), as seq starts over with ScMon.
     pub dismissed: HashSet<(u64, i64)>,
     /// "Clear": events up to this time are hidden.
@@ -201,6 +212,9 @@ pub struct CoPilot {
     /// Renders every skin to files (`SCCOPILOT_PREVIEW=folder`).
     #[cfg(debug_assertions)]
     preview: Option<crate::preview::Preview>,
+    /// Takes the website's pictures (tools/promo/shots.ps1).
+    #[cfg(debug_assertions)]
+    shots: Option<crate::shots::Shots>,
     /// Records the MFD panel for the promo picture (tools/promo).
     #[cfg(debug_assertions)]
     film: Option<crate::film::Film>,
@@ -223,7 +237,7 @@ pub(crate) fn bar_box(ui: &mut egui::Ui, width: f32) -> egui::Rect {
 /// device's random id, for two of the same model.
 fn program(device: Option<String>, own: &str) -> (String, String) {
     let Some(device) = device else {
-        return (COPILOT.into(), "ScCoPilot".into());
+        return (COPILOT.into(), "SC Co-Pilot".into());
     };
     let id: String = device
         .chars()
@@ -238,7 +252,7 @@ fn program(device: Option<String>, own: &str) -> (String, String) {
         .collect();
     (
         format!("{COPILOT}-{id}-{own}"),
-        format!("ScCoPilot · {device} ({own})"),
+        format!("SC Co-Pilot · {device} ({own})"),
     )
 }
 
@@ -293,6 +307,8 @@ impl CoPilot {
             mfd_pages: Default::default(),
             history: Default::default(),
             chart: 0,
+            shards: Default::default(),
+            ships: Default::default(),
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
             game_actions: None,
@@ -314,6 +330,8 @@ impl CoPilot {
             skin: Default::default(),
             #[cfg(debug_assertions)]
             preview: crate::preview::Preview::from_env(),
+            #[cfg(debug_assertions)]
+            shots: crate::shots::Shots::from_env(),
             #[cfg(debug_assertions)]
             film: crate::film::Film::from_env(),
         }
@@ -344,6 +362,8 @@ impl CoPilot {
         self.old_told = false;
         self.game_actions = None;
         self.actions_rx = None;
+        self.shards = Default::default();
+        self.ships = Default::default();
     }
 
     /// Saves the settings after another ScMon was chosen and connects to it.
@@ -1035,7 +1055,7 @@ impl CoPilot {
                                 ui.ctx().open_url(egui::OpenUrl::new_tab(crate::DONATE_URL));
                             }
                             ui.label(
-                                RichText::new(format!("ScCoPilot {}", crate::VERSION))
+                                RichText::new(format!("{} {}", crate::APP_NAME, crate::VERSION))
                                     .small()
                                     .color(col::muted()),
                             );
@@ -1310,6 +1330,11 @@ impl eframe::App for CoPilot {
         self.poll();
         self.poll_access(ctx);
         #[cfg(debug_assertions)]
+        if let Some(mut s) = self.shots.take() {
+            s.step(self, ctx);
+            self.shots = Some(s);
+        }
+        #[cfg(debug_assertions)]
         if let Some(mut p) = self.preview.take() {
             p.step(self, ctx);
             self.preview = Some(p);
@@ -1319,6 +1344,10 @@ impl eframe::App for CoPilot {
             f.step(self, ctx);
             self.film = Some(f);
         }
+        if let Some(s) = self.live.data::<SystemStatus>("system/status") {
+            crate::units::set(s.units);
+        }
+        self.ships.update(ctx, self.live.connected);
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)

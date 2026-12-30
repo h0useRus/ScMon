@@ -28,7 +28,7 @@ pub const REPO_URL: &str = "https://github.com/h0useRus/ScMon";
 /// about the user).
 pub(crate) fn new_issue_url() -> String {
     let body = format!(
-        "ScMon {} ({})\n\nWhat happened:\n\nWhat I expected:\n\nSteps:\n",
+        "SC Monitor {} ({})\n\nWhat happened:\n\nWhat I expected:\n\nSteps:\n",
         crate::VERSION,
         std::env::consts::OS
     );
@@ -42,6 +42,27 @@ pub(crate) fn new_issue_url() -> String {
         })
         .collect();
     format!("{REPO_URL}/issues/new?body={encoded}")
+}
+
+/// Asks for a star on GitHub, a week after the first use. Debug builds show the box at once with
+/// `SCMON_STAR=1`.
+fn star_prompt() -> sc_ui::StarPrompt {
+    if cfg!(debug_assertions) && std::env::var_os("SCMON_STAR").is_some() {
+        return sc_ui::StarPrompt::preview();
+    }
+    sc_ui::StarPrompt::new(crate::settings::data_dir().map(Into::into))
+}
+
+/// The page the window opens with; in debug builds `SCMON_PAGE=messages` shows that one
+/// (tools/promo/shots.ps1).
+fn first_page() -> Page {
+    let page = std::env::var("SCMON_PAGE").unwrap_or_default();
+    match page.as_str() {
+        "messages" if cfg!(debug_assertions) => Page::Messages,
+        "general" if cfg!(debug_assertions) => Page::General,
+        "about" if cfg!(debug_assertions) => Page::About,
+        _ => Page::Status,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,6 +123,8 @@ pub struct ScMonApp {
     updater: crate::update::Updater,
     /// The logo of the About page.
     logo: about::Logo,
+    /// The box asking for a star on GitHub.
+    star: sc_ui::StarPrompt,
     /// The new token dialog, while open.
     token_editor: Option<access::ScopeChoice>,
     /// A token just made, shown once.
@@ -113,6 +136,10 @@ pub struct ScMonApp {
     overlay_look: sc_ui::switcher::Switcher,
     /// The overlay's new key combination is being pressed.
     overlay_key_wait: bool,
+    /// The Windows key was held in the last frame of that.
+    overlay_win_key: bool,
+    /// Messages that did not get onto the screen, for the log.
+    overlay_watch: overlay::Watch,
 }
 
 impl ScMonApp {
@@ -174,7 +201,7 @@ impl ScMonApp {
             hub,
             i18n,
             window,
-            page: Page::Status,
+            page: first_page(),
             draft: settings,
             ports_text: String::new(),
             headers_text: String::new(),
@@ -188,12 +215,15 @@ impl ScMonApp {
             drawn: false,
             updater: Default::default(),
             logo: about::Logo::default(),
+            star: star_prompt(),
             token_editor: None,
             new_token: None,
             consent: None,
             overlay: Default::default(),
             overlay_look: Default::default(),
             overlay_key_wait: false,
+            overlay_win_key: false,
+            overlay_watch: Default::default(),
         };
         // A new version found on start installs right away (Windows: the setup's UAC prompt).
         if app.draft.general.check_updates && crate::update::enabled() {
@@ -460,49 +490,74 @@ impl ScMonApp {
             }
         }
 
-        self.section(ui, icon::GAUGE, "status-open");
+        ui.add_space(20.0);
         let base = format!("http://127.0.0.1:{}", self.hub.settings().api.port);
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(format!("{}  {}", icon::GAUGE, self.tr("tray-dashboard")))
-                .clicked()
-            {
-                platform::open(&format!("{base}/"));
+        let copilot = crate::tray::copilot_exe().is_some();
+        // Square ones side by side: a big icon, the name under it.
+        let gap = 12.0;
+        let side = ((ui.available_width() - 2.0 * gap) / 3.0)
+            .floor()
+            .min(144.0);
+        let button = |ui: &mut egui::Ui, on: bool, glyph: &str, key: &str| {
+            let name = self.tr(key);
+            let r = ui.add_enabled(on, egui::Button::new("").min_size(egui::Vec2::splat(side)));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &name));
+            let mut color = ui.style().interact(&r).text_color();
+            if !on {
+                color = color.gamma_multiply(0.4);
             }
-            if ui
-                .button(format!(
-                    "{}  {}",
-                    icon::BRACKETS_CURLY,
-                    self.tr("tray-docs")
-                ))
-                .clicked()
-            {
-                platform::open(&format!("{base}/docs"));
+            for (text, y, size) in [(glyph, 0.4, 0.38), (&name, 0.78, 0.115)] {
+                ui.painter().text(
+                    r.rect.center_top() + egui::vec2(0.0, side * y),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional((side * size).max(14.0)),
+                    color,
+                );
             }
-            let copilot = crate::tray::copilot_exe().is_some();
-            if ui
-                .add_enabled(
-                    copilot,
-                    egui::Button::new(format!(
-                        "{}  {}",
-                        icon::AIRPLANE_TILT,
-                        self.tr("tray-copilot")
-                    )),
-                )
-                .clicked()
-            {
+            r.clicked()
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if button(ui, copilot, icon::AIRPLANE_TILT, "status-copilot") {
                 crate::tray::launch_copilot();
             }
+            if button(ui, true, icon::GAUGE, "tray-dashboard") {
+                platform::open(&format!("{base}/"));
+            }
+            if button(ui, true, icon::BRACKETS_CURLY, "tray-docs") {
+                platform::open(&format!("{base}/docs"));
+            }
         });
-        ui.label(
-            RichText::new(format!("{base}/api/v1"))
-                .monospace()
-                .color(MUTED),
-        );
+        ui.add_space(6.0);
+        self.api_address(ui, &format!("{base}/api/v1"));
         if let Some(r) = self.usage.read() {
             self.section(ui, icon::PULSE, "status-usage");
             ui.label(RichText::new(r.text()).color(MUTED));
         }
+    }
+
+    /// The API's address, copied by a click on it or on the button beside it (a tick says so).
+    /// Not opened: the bare address has no page.
+    fn api_address(&self, ui: &mut egui::Ui, url: &str) {
+        let id = egui::Id::unique("api-address-copied");
+        let now = ui.input(|i| i.time);
+        ui.horizontal(|ui| {
+            let link = ui.link(RichText::new(url).monospace().color(sc_ui::ACCENT));
+            let tip = self.tr("access-copy");
+            let link = link.on_hover_text(&tip);
+            let copied = ui
+                .data(|d| d.get_temp::<f64>(id))
+                .is_some_and(|at| now - at < 2.0);
+            let glyph = if copied { icon::CHECK } else { icon::COPY };
+            let button = sc_ui::icon_button(ui, true, glyph, &tip);
+            if link.clicked() || button.clicked() {
+                ui.ctx().copy_text(url.into());
+                ui.data_mut(|d| d.insert_temp(id, now));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(2));
+            }
+        });
     }
 
     fn game_page(&mut self, ui: &mut egui::Ui) {
@@ -846,6 +901,22 @@ impl ScMonApp {
                     }
                 });
         });
+        ui.horizontal(|ui| {
+            ui.label(self.tr("general-units"));
+            let name = |u| match u {
+                Units::Metric => self.tr("units-metric"),
+                Units::Imperial => self.tr("units-imperial"),
+            };
+            let names = Units::ALL.map(|u| (u, name(u)));
+            egui::ComboBox::from_id_salt("units")
+                .selected_text(name(self.draft.general.units))
+                .show_ui(ui, |ui| {
+                    for (u, name) in names {
+                        ui.selectable_value(&mut self.draft.general.units, u, name);
+                    }
+                });
+        });
+        self.help(ui, "general-units-help");
         self.section(ui, icon::FILE_TEXT, "general-log");
         ui.horizontal(|ui| {
             ui.label(self.tr("general-log-level"));
@@ -1039,6 +1110,8 @@ impl eframe::App for ScMonApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Also in the tray, where nothing is drawn: or the window coming back is not noticed.
+        self.star.watch(ctx);
         // The close button hides the window in the tray; Quit is in the tray menu.
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1050,7 +1123,10 @@ impl eframe::App for ScMonApp {
         if let Some(prepared) = self.updater.poll(ctx) {
             match crate::update::apply(&prepared) {
                 // The new version starts (the installer, or the swapped exe) once this one is gone.
-                Ok(()) => std::process::exit(0),
+                Ok(()) => {
+                    self.hub.shards.save();
+                    std::process::exit(0)
+                }
                 Err(e) => {
                     let text = self
                         .i18n
@@ -1094,7 +1170,7 @@ impl eframe::App for ScMonApp {
             .resizable(false)
             .exact_size(self.nav_width(root))
             .show(root, |ui| self.nav(ui));
-        egui::Panel::bottom("buttons").show(root, |ui| {
+        let buttons = egui::Panel::bottom("buttons").show(root, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if let Some((text, color)) = &self.message {
@@ -1119,6 +1195,14 @@ impl eframe::App for ScMonApp {
             });
             ui.add_space(4.0);
         });
+        let texts = sc_ui::StarTexts {
+            title: &self.i18n.tr("star-title"),
+            text: &self.i18n.tr("star-text"),
+            star: &self.i18n.tr("star-open"),
+            later: &self.i18n.tr("star-later"),
+        };
+        let above = buttons.response.rect.height();
+        self.star.show(root.ctx(), above, REPO_URL, &texts);
         self.first_passphrase_dialog(root.ctx());
         self.consent_dialog(root.ctx());
         self.token_dialogs(root.ctx());

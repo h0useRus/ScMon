@@ -27,6 +27,36 @@ pub struct Vehicle {
     pub is_landed: Option<bool>,
 }
 
+/// What SC Monitor knows of a vehicle's model (not from the game).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct VehicleModel {
+    /// For `/vehicle/model/images/{id}/{view}`.
+    pub id: String,
+    /// `Expedition`; several are parted by ` / `.
+    pub role: Option<String>,
+    pub career: Option<String>,
+    /// Size class.
+    pub size: Option<u8>,
+    pub crew: Option<u8>,
+    /// Only the dimensions that agree with the model's shape.
+    pub length_m: Option<f32>,
+    pub width_m: Option<f32>,
+    pub height_m: Option<f32>,
+    pub images: ModelImages,
+}
+
+/// The views there are of a model, each with the tag of its image: another tag, another image.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct ModelImages {
+    pub top: Option<String>,
+    pub side: Option<String>,
+    pub front: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Flight {
@@ -39,7 +69,7 @@ pub struct Flight {
     pub g_load: Option<f32>,
     pub g_load_max: Option<f32>,
     pub atmospheric_density: f32,
-    /// The pilot's stick, read by ScMon (not from the game): only with the `game.joystick`
+    /// The pilot's stick, read by SC Monitor (not from the game): only with the `game.joystick`
     /// setting, and only where the game sends no rotation (in space).
     #[serde(default)]
     pub controls: Option<Controls>,
@@ -373,8 +403,8 @@ pub struct Haptics {
 }
 
 /// `/navigation/heading-marker`: a heading to fly, set by the player or another app; dashboards
-/// show it on their heading scale (ScCoPilot: a purple diamond). ScMon keeps it until it is
-/// cleared or ScMon stops; the game does not know it. The telemetry has no position, so it is a
+/// show it on their heading scale (SC Co-Pilot: a purple diamond). SC Monitor keeps it until it is
+/// cleared or SC Monitor stops; the game does not know it. The telemetry has no position, so it is a
 /// heading, not a point.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

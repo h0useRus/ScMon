@@ -19,7 +19,7 @@ if (-not $webhook) {
 
 $page = "https://github.com/$Repo/releases/tag/v$Version"
 $download = "https://github.com/$Repo/releases/download/v$Version"
-$title = if ($Prerelease) { "ScMon $Version (alpha build)" } else { "ScMon $Version" }
+$title = if ($Prerelease) { "SC Monitor $Version (alpha build)" } else { "SC Monitor $Version" }
 $lines = @(
     $(if ($Prerelease) { "A new test build is out." } else { "A new release is out." }),
     "",
@@ -27,14 +27,14 @@ $lines = @(
     "**Portable:** [ScMon-$Version-portable.zip]($download/ScMon-$Version-portable.zip)",
     "**Linux:** [ScMon-$Version-x86_64.AppImage]($download/ScMon-$Version-x86_64.AppImage)",
     $(if ($ApkTag -and $ApkTag -ne "v$Version") {
-            "**Android (ScCoPilot):** no change since $($ApkTag.TrimStart('v')): [ScCoPilot.apk](https://github.com/$Repo/releases/download/$ApkTag/ScCoPilot.apk)"
+            "**Android (SC Co-Pilot):** no change since $($ApkTag.TrimStart('v')): [ScCoPilot.apk](https://github.com/$Repo/releases/download/$ApkTag/ScCoPilot.apk)"
         }
-        else { "**Android (ScCoPilot):** [ScCoPilot.apk]($download/ScCoPilot.apk)" }),
+        else { "**Android (SC Co-Pilot):** [ScCoPilot.apk]($download/ScCoPilot.apk)" }),
     "",
     "[What's new]($page)"
 )
 $body = @{
-    username   = "ScMon"
+    username   = "SC Monitor"
     avatar_url = "https://raw.githubusercontent.com/$Repo/$Sha/assets/icon/emblem.png"
     embeds     = @(@{
         title       = $title

@@ -9,6 +9,7 @@
 pub mod access;
 pub mod actions;
 pub mod config;
+pub mod dates;
 pub mod discovery;
 pub mod envelope;
 pub mod events;
@@ -17,13 +18,16 @@ pub mod overlay;
 pub mod player;
 pub mod resources;
 pub mod session;
+pub mod shards;
 pub mod system;
+pub mod units;
 pub mod vehicle;
 pub mod weapons;
 
 pub use access::*;
 pub use actions::*;
 pub use config::*;
+pub use dates::*;
 pub use discovery::*;
 pub use envelope::*;
 pub use events::*;
@@ -32,7 +36,9 @@ pub use overlay::*;
 pub use player::*;
 pub use resources::*;
 pub use session::*;
+pub use shards::*;
 pub use system::*;
+pub use units::*;
 pub use vehicle::*;
 pub use weapons::*;
 

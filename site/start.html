@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Getting started — ScMon</title>
-<meta name="description" content="Install ScMon and switch on Star Citizen telemetry (5.0 and later).">
-<meta property="og:title" content="Getting started — ScMon">
-<meta property="og:description" content="Install ScMon and switch on Star Citizen telemetry (5.0 and later).">
+<title>Getting started — SC Monitor</title>
+<meta name="description" content="Install SC Monitor and switch on Star Citizen telemetry (5.0 and later).">
+<meta property="og:title" content="Getting started — SC Monitor">
+<meta property="og:description" content="Install SC Monitor and switch on Star Citizen telemetry (5.0 and later).">
 <meta property="og:image" content="https://h0userus.github.io/scmon-site/img/copilot-mfd.png">
 <link rel="icon" href="img/emblem.png">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
@@ -15,8 +15,8 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SCMON</a>
-  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html" aria-current="page">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">ScCoPilot</a><a href="android.html">Android</a></nav>
+  <a class="brand" href="index.html"><img src="img/emblem.png" alt="">SC MONITOR</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="start.html" aria-current="page">Getting started</a><a href="api.html">API</a><a href="integrations.html">Integrations</a><a href="copilot.html">SC Co-Pilot</a><a href="android.html">Android</a></nav>
   <div class="actions">
     <a class="btn btn-sm btn-heart" href="https://www.paypal.com/paypalme/h0userus" rel="noopener"><i class="ph ph-heart" aria-hidden="true"></i> Donate</a>
     <a class="btn btn-sm btn-primary" href="https://github.com/h0useRus/ScMon/releases/latest"><i class="ph ph-download-simple" aria-hidden="true"></i> Download</a>
@@ -24,27 +24,27 @@
 </header>
 <main id="main" class="page">
 <h1>Getting started</h1>
-<p class="lead">Install ScMon, switch telemetry on in the game, spawn. Three minutes.</p>
+<p class="lead">Install SC Monitor, switch telemetry on in the game, spawn. Three minutes.</p>
 <div class="toc"><a href="#install">Install</a><a href="#v5">Switch it on</a><a href="#check">Check it</a><a href="#settings">Settings</a><a href="#trouble">Troubleshooting</a></div>
 
 <h2 id="install">1. Install</h2>
-<p>Download <code>ScMon-&lt;version&gt;-setup.exe</code> from the <a href="https://github.com/h0useRus/ScMon/releases/latest">latest release</a> and run it. It installs <b>ScMon</b> (the tray app) and <b>ScCoPilot</b> (the dashboard) and can start ScMon with Windows. Prefer no installer? The portable zip keeps its settings next to the exe. On Linux (the game in Wine, Proton or Lutris), take <code>ScMon-&lt;version&gt;-x86_64.AppImage</code>, make it executable and start it: it holds both apps. For a phone or tablet, see <a href="android.html">ScCoPilot for Android</a>.</p>
-<p>ScMon starts in the tray. Click the icon for the settings window; right-click for the menu (dashboard, API explorer, ScCoPilot, pause forwarding, quit).</p>
+<p>Download <code>ScMon-&lt;version&gt;-setup.exe</code> from the <a href="https://github.com/h0useRus/ScMon/releases/latest">latest release</a> and run it. It installs <b>SC Monitor</b> (the tray app) and <b>SC Co-Pilot</b> (the dashboard) and can start SC Monitor with Windows. Prefer no installer? The portable zip keeps its settings next to the exe. On Linux (the game in Wine, Proton or Lutris), take <code>ScMon-&lt;version&gt;-x86_64.AppImage</code>, make it executable and start it: it holds both apps. For a phone or tablet, see <a href="android.html">SC Co-Pilot for Android</a>.</p>
+<p>SC Monitor starts in the tray. Click the icon for the settings window; right-click for the menu (dashboard, API explorer, SC Co-Pilot, pause forwarding, quit).</p>
 
 <h2 id="v5">2. Switch telemetry on</h2>
 <p>Star Citizen 5.0 and later turn telemetry on in the game and protect it with a passphrase.</p>
 <ol>
   <li>In the game, open <b>Options &gt; Comms, FOIP, VR &amp; Head Tracking</b> and scroll to the end.</li>
   <li>Set <b>Game Telemetry</b> to <b>Yes</b>. For commands (lights, gear, power…) also set <b>Game Telemetry Actions</b> to <b>Yes</b>.</li>
-  <li>Click <b>Game Telemetry Passphrase</b> to copy it, and paste it in ScMon on the <b>Game</b> page, then <b>Save</b>.</li>
+  <li>Click <b>Game Telemetry Passphrase</b> to copy it, and paste it in SC Monitor on the <b>Game</b> page, then <b>Save</b>.</li>
   <li>Spawn your character.</li>
 </ol>
-<p>The same switches work from <code>user.cfg</code> in the channel folder (for example <code>StarCitizen\LIVE\user.cfg</code>, not the <code>USER</code> subfolder). ScMon's <b>Status</b> page adds the first two lines for you when it sees the client running. With a passphrase in <code>user.cfg</code> and the field in ScMon left empty, ScMon uses that one.</p>
+<p>The same switches work from <code>user.cfg</code> in the channel folder (for example <code>StarCitizen\LIVE\user.cfg</code>, not the <code>USER</code> subfolder). SC Monitor's <b>Status</b> page adds the first two lines for you when it sees the client running. With a passphrase in <code>user.cfg</code> and the field in SC Monitor left empty, SC Monitor uses that one.</p>
 <pre><code>server.game.telemetry.enabled=1
 server.game.telemetry.trigger.actions.enabled=1
 server.game.telemetry.passphrase=your-own-words</code></pre>
-<p>The passphrase is up to 128 printable ASCII characters. If you leave it empty, the game makes one and saves it in your profile; <b>Regenerate</b> in the options makes a new one, and ScMon needs it again.</p>
-<div class="note">The service checks the passphrase but does not encrypt the connection. Keep <b>Local Services Access</b> on <b>Local Only</b>: with <b>External</b>, anyone on your network path can read the passphrase and your telemetry, and send game actions. To reach ScMon from a tablet, use ScMon's own <b>Local API</b> LAN access with an access token instead.</div>
+<p>The passphrase is up to 128 printable ASCII characters. If you leave it empty, the game makes one and saves it in your profile; <b>Regenerate</b> in the options makes a new one, and SC Monitor needs it again.</p>
+<div class="note">The service checks the passphrase but does not encrypt the connection. Keep <b>Local Services Access</b> on <b>Local Only</b>: with <b>External</b>, anyone on your network path can read the passphrase and your telemetry, and send game actions. To reach SC Monitor from a tablet, use SC Monitor's own <b>Local API</b> LAN access with an access token instead.</div>
 
 <h2 id="check">3. Check it</h2>
 <div class="states">
@@ -56,15 +56,15 @@ server.game.telemetry.passphrase=your-own-words</code></pre>
 <p>The game starts the service only after your character spawns: blue in the menu, green in the verse. Then open <a href="http://127.0.0.1:8740/">http://127.0.0.1:8740/</a> (live dashboard) or <a href="http://127.0.0.1:8740/docs">/docs</a> (try every endpoint).</p>
 
 <h2 id="settings">Settings</h2>
-<img src="img/scmon-settings.png" alt="ScMon settings window" width="720" loading="lazy">
+<img src="img/scmon-settings.png" alt="SC Monitor settings window" width="720" loading="lazy">
 <table>
   <tr><th>Page</th><th>What</th></tr>
-  <tr><td>Status</td><td>Link state, client channel, version, build, telemetry port, capabilities, frame rate; fixes for missing telemetry; open the dashboard, the API explorer or ScCoPilot; ScMon's memory and CPU use.</td></tr>
-  <tr><td>General</td><td>Start when you sign in, check for updates on start, language, log level, the log file.</td></tr>
+  <tr><td>Status</td><td>Link state, client channel, version, build, telemetry port, capabilities, frame rate; fixes for missing telemetry; open the dashboard, the API explorer or SC Co-Pilot; SC Monitor's memory and CPU use.</td></tr>
+  <tr><td>General</td><td>Start when you sign in, check for updates on start, language, units (metric or imperial, for SC Monitor and SC Co-Pilot on every device), log level, the log file.</td></tr>
   <tr><td>Game</td><td>Which client to follow (Auto / LIVE / PTU / EPTU / Tech-Preview), the telemetry passphrase (5.0+), read the port from Game.log, ports to try (2942, 29420), and <a href="copilot.html#joystick">Joystick data</a> (Windows).</td></tr>
   <tr><td>Local API</td><td>Port (8740), access from the local network, stream rate limit.</td></tr>
   <tr><td>Access</td><td>What programs on this computer get without a token, the access tokens (scopes, levels Read / Control / Full, revoke), and the requests programs send for one.</td></tr>
-  <tr><td>Messages</td><td>Which <a href="copilot.html#messages">messages</a> are shown and spoken, here and on other devices, where they begin, and the voice.</td></tr>
+  <tr><td>Messages</td><td>Which <a href="copilot.html#messages">messages</a> are shown and spoken, here and on other devices, where they begin, the voice and its volume.</td></tr>
   <tr><td>Overlay</td><td>The <a href="#overlay">overlay in the game</a> (Windows): on or off, its keys, the layout.</td></tr>
   <tr><td>Forwarding</td><td>Send telemetry to your site: HTTP POST or WebSocket, interval, token, headers, resources.</td></tr>
   <tr><td>OSC bridge</td><td>Values out (target, rate, resource fields with ranges), commands in (listening port).</td></tr>
@@ -73,14 +73,14 @@ server.game.telemetry.passphrase=your-own-words</code></pre>
 <p>Settings live in <code>%APPDATA%\ScMon\settings.toml</code> (Linux: <code>~/.config/ScMon/settings.toml</code>; portable copy: next to <code>ScMon.exe</code>), the log in <code>ScMon.log</code> beside it.</p>
 
 <h2 id="overlay">Overlay in the game</h2>
-<p>On Windows, ScMon can show the <a href="copilot.html#messages">messages</a> on top of the game. Switch it on under <b>Overlay</b>. It is there only while the game is in front, and clicks go through it to the game. The game has to run borderless or in a window, not in exclusive full screen.</p>
-<p><b>Edit the layout</b> shows every element with an example: drag it to its place, pull its lower right corner to change its size, then press <b>Done</b> or go back to the game: from then on a warning or a scan result shows only when there is one. Like ScCoPilot, the overlay takes the colors of the manufacturer of your vehicle; <b>Look</b> sets one for every ship. <b>Ctrl+Alt+O</b> hides and shows the overlay while you play; click the keys to choose others.</p>
-<p><b>Scan signature</b> says what your ship's scanner has found: <code>17,080</code> is Iron x4, <code>7,200</code> is Bexalite x2. Round numbers can be salvage or gems, so then every possibility is listed. A number that ScMon does not know is shown as <b>Unknown</b> with the number. The <b>side panel</b> keeps the last eight known results. The game does not send this number, so ScMon reads it off the screen: put the scan box of the layout where your ship shows the number in SCN mode, and pull its corner to make it as wide and as high as that needs. It reads only there, only in that mode, and only while the overlay is on and the game is in front. The result appears right under the box. The pictures are never saved or sent. The reader comes from <b>Smart Citizen</b> by Osiris DevWorks.</p>
+<p>On Windows, SC Monitor can show the <a href="copilot.html#messages">messages</a> on top of the game. Switch it on under <b>Overlay</b>. It is there only while the game is in front, and clicks go through it to the game. The game has to run borderless or in a window, not in exclusive full screen.</p>
+<p><b>Edit the layout</b> shows every element with an example: drag it to its place, pull its lower right corner to change its size, then press <b>Done</b> or go back to the game: from then on a warning or a scan result shows only when there is one. Like SC Co-Pilot, the overlay takes the colors of the manufacturer of your vehicle; <b>Look</b> sets one for every ship. <b>Win+Alt+O</b> hides and shows the overlay while you play, and the game says which; click the keys to choose others (not with Ctrl, which the game uses).</p>
+<p><b>Scan signature</b> says what your ship's scanner has found: <code>17,080</code> is Iron x4, <code>7,200</code> is Bexalite x2. Round numbers can be salvage or gems, so then every possibility is listed. A number that SC Monitor does not know is shown as <b>Unknown</b> with the number. The <b>side panel</b> keeps the last eight known results. The game does not send this number, so SC Monitor reads it off the screen: put the scan box of the layout where your ship shows the number in SCN mode, and pull its corner to make it as wide and as high as that needs. It reads only there, only in that mode, and only while the overlay is on and the game is in front. The result appears right under the box. The pictures are never saved or sent. The reader comes from <b>Smart Citizen</b> by Osiris DevWorks.</p>
 
 <h2 id="trouble">Troubleshooting</h2>
 <table>
   <tr><th>You see</th><th>Try</th></tr>
-  <tr><td>Red: the game refused the telemetry passphrase</td><td>Copy it again from <b>Options &gt; Comms, FOIP, VR &amp; Head Tracking &gt; Game Telemetry Passphrase</b> into ScMon's <b>Game</b> page. After <b>Regenerate</b> in the game, the old one no longer works.</td></tr>
+  <tr><td>Red: the game refused the telemetry passphrase</td><td>Copy it again from <b>Options &gt; Comms, FOIP, VR &amp; Head Tracking &gt; Game Telemetry Passphrase</b> into SC Monitor's <b>Game</b> page. After <b>Regenerate</b> in the game, the old one no longer works.</td></tr>
   <tr><td>Blue forever</td><td>Check that <b>Game Telemetry</b> is <b>Yes</b> in the options. Look in <code>Game.log</code> for <code>server.game.telemetry.enabled=true</code> and <code>Local services server is running on 127.0.0.1:…</code>. No second line: the build did not start the service.</td></tr>
   <tr><td>Red: API port unavailable</td><td>Another program uses 8740: change the port on <b>Local API</b>.</td></tr>
   <tr><td>Commands answer 501</td><td>Turn on <b>Game Telemetry Actions</b>, or add the <code>trigger.actions</code> line to <code>user.cfg</code>.</td></tr>
@@ -90,15 +90,16 @@ server.game.telemetry.passphrase=your-own-words</code></pre>
 </main>
 <footer>
   <div>
-    <b style="color:var(--text);letter-spacing:.3em">SCMON</b>
-    <p>Star Citizen telemetry as a local API, and ScCoPilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <b style="color:var(--text);letter-spacing:.3em">SC MONITOR</b>
+    <p>Star Citizen telemetry as a local API, and SC Co-Pilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <p>Ship holograms from <a href="https://hullprint.starorg.tools/" rel="noopener">Hullprint</a> by <a href="https://github.com/voidput" rel="noopener">SC ORG LABS</a>.</p>
     <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" class="community" title="Star Citizen, with the author's referral link" rel="noopener"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>New to Star Citizen? <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" rel="noopener">Enlist with the author's referral link</a>.</p>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>
   </div>
   <div><h3>Docs</h3><ul>
     <li><a href="start.html">Getting started</a></li><li><a href="api.html">API reference</a></li>
-    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">ScCoPilot</a></li><li><a href="android.html">ScCoPilot for Android</a></li></ul></div>
+    <li><a href="integrations.html">Integrations</a></li><li><a href="copilot.html">SC Co-Pilot</a></li><li><a href="android.html">SC Co-Pilot for Android</a></li></ul></div>
   <div><h3>Project</h3><ul>
     <li><a href="https://github.com/h0useRus/ScMon/releases/latest">Download</a></li><li><a href="https://github.com/h0useRus/ScMon">Source code</a></li>
     <li><a href="https://github.com/h0useRus/ScMon/issues">Issues</a></li>

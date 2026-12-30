@@ -53,9 +53,16 @@ pub struct Line {
     clip: String,
     style: MessageStyle,
     who: Speaker,
+    /// Percent, 100: as recorded.
+    volume: u8,
 }
 
 impl Line {
+    /// The same, as loud as told (percent, 100: as recorded).
+    pub fn at_volume(self, volume: u8) -> Self {
+        Self { volume, ..self }
+    }
+
     pub fn who(&self) -> Speaker {
         self.who
     }
@@ -71,6 +78,7 @@ impl Line {
             clip: m.speech.as_ref()?.clip.clone(),
             style: m.style,
             who,
+            volume: 100,
         })
     }
 }
@@ -280,11 +288,37 @@ pub fn speaker<P: Play>(shelf: Shelf, player: impl FnOnce() -> P + Send + 'stati
 
 fn speak(rx: Receiver<Line>, shelf: &Shelf, mut player: impl Play) {
     while let Ok(line) = rx.recv() {
+        let volume = line.volume;
         let own = shelf.own(&line);
-        if !own.is_some_and(|p| player.file(&p)) {
-            let _ = player.clip(shelf.wav(&line));
+        let said = own.is_some_and(|p| {
+            if volume >= 100 {
+                return player.file(&p);
+            }
+            // One of an unknown kind cannot be made quieter: ours instead, not a loud one.
+            shelf::read_own(&p).is_some_and(|wav| player.clip(quieter(&wav, volume)))
+        });
+        if !said {
+            let wav = shelf.wav(&line);
+            let _ = player.clip(if volume >= 100 {
+                wav
+            } else {
+                quieter(&wav, volume)
+            });
         }
     }
+}
+
+/// A clip (16-bit mono) at `volume` percent. Squared: half the way is heard as about half as loud.
+fn quieter(wav: &[u8], volume: u8) -> Arc<[u8]> {
+    let gain = (f32::from(volume.min(100)) / 100.0).powi(2);
+    let mut out = wav.to_vec();
+    if let Some((_, data)) = pcm(wav) {
+        let start = data.as_ptr() as usize - wav.as_ptr() as usize;
+        for s in out[start..start + data.len()].as_chunks_mut().0 {
+            *s = ((f32::from(i16::from_le_bytes(*s)) * gain) as i16).to_le_bytes();
+        }
+    }
+    out.into()
 }
 
 #[cfg(test)]
@@ -315,6 +349,68 @@ mod tests {
             }
         }
         assert_eq!(pcm(b"RIFF"), None);
+    }
+
+    /// Notes what it is given instead of playing it.
+    #[derive(Clone, Default)]
+    struct Heard(Arc<std::sync::Mutex<Vec<Arc<[u8]>>>>);
+
+    impl Play for Heard {
+        fn file(&mut self, _: &Path) -> bool {
+            self.0.lock().unwrap().push(Arc::from(&b"file"[..]));
+            true
+        }
+
+        fn clip(&mut self, wav: Arc<[u8]>) -> bool {
+            self.0.lock().unwrap().push(wav);
+            true
+        }
+    }
+
+    fn peak(wav: &[u8]) -> i32 {
+        let (_, data) = pcm(wav).unwrap();
+        let samples = data.as_chunks().0.iter();
+        let loud = samples.map(|s| i32::from(i16::from_le_bytes(*s)).abs());
+        loud.max().unwrap()
+    }
+
+    #[test]
+    fn as_loud_as_told() {
+        let dir = std::env::temp_dir().join(format!("sc-voice-volume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (hull, own) = (line(Message::HullLow, WHO), line(Message::Hit, WHO));
+        std::fs::write(dir.join("hit.wav"), built_in(&own)).unwrap();
+        // Compressed (the tag of ADPCM): nobody here can make it quieter.
+        let packed = line(Message::Power, WHO);
+        let mut wav = built_in(&packed).to_vec();
+        wav[20] = 2;
+        std::fs::write(dir.join("power.wav"), wav).unwrap();
+        let heard = Heard::default();
+        let (tx, rx) = mpsc::channel();
+        for (l, volume) in [
+            (&hull, 100),
+            (&hull, 50),
+            (&hull, 0),
+            (&own, 100),
+            (&own, 50),
+            (&packed, 100),
+            (&packed, 50),
+        ] {
+            tx.send(l.clone().at_volume(volume)).unwrap();
+        }
+        drop(tx);
+        speak(rx, &Shelf::new(vec![dir.clone()]), heard.clone());
+        let _ = std::fs::remove_dir_all(&dir);
+        let heard = heard.0.lock().unwrap();
+        assert_eq!(&*heard[0], built_in(&hull), "untouched");
+        assert_eq!(heard[1].len(), heard[0].len());
+        assert!((peak(&heard[1]) - peak(&heard[0]) / 4).abs() <= 1);
+        assert_eq!(peak(&heard[2]), 0);
+        // A clip of the player's is played as it is, or made quieter too.
+        assert_eq!(&*heard[3], b"file");
+        assert!((peak(&heard[4]) - peak(built_in(&own)) / 4).abs() <= 1);
+        assert_eq!(&*heard[5], b"file");
+        assert!((peak(&heard[6]) - peak(built_in(&packed)) / 4).abs() <= 1);
     }
 
     const WHO: Speaker = Speaker {

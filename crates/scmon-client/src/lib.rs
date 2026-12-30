@@ -39,12 +39,12 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Unreachable(e) => write!(f, "ScMon unreachable: {e}"),
+            Error::Unreachable(e) => write!(f, "SC Monitor unreachable: {e}"),
             Error::Api { status, error } => {
                 write!(f, "{status} {}: {}", error.error, error.message)
             }
             Error::Invalid(e) => write!(f, "invalid answer: {e}"),
-            Error::Unproven => write!(f, "not the ScMon that gave access"),
+            Error::Unproven => write!(f, "not the SC Monitor that gave access"),
         }
     }
 }

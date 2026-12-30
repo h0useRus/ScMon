@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="assets/icon/emblem.png" width="120" alt="ScMon emblem">
+  <img src="assets/icon/emblem.png" width="120" alt="SC Monitor emblem">
 </p>
 
-<h1 align="center">ScMon</h1>
+<h1 align="center">SC Monitor</h1>
 
 <p align="center">
-  <b>Star Citizen telemetry as a local REST API — for Stream Deck, scripts, cockpits and your own dashboards.</b>
+  <b>For Star Citizen: its telemetry as a local REST API — for Stream Deck, scripts, cockpits and your own dashboards.</b>
 </p>
 
 <p align="center">
@@ -28,18 +28,18 @@
 </p>
 
 <p align="center">
-  <img src="site/img/copilot-mfd.png" width="860" alt="ScCoPilot, MFD panel in atmospheric flight: primary flight display with the horizon and a terrain warning, the warning lamps, the ship's shield faces, the main actions">
+  <img src="site/img/copilot-mfd.png" width="860" alt="SC Co-Pilot, MFD panel in atmospheric flight: primary flight display with the horizon and a terrain warning, the warning lamps, the ship's shield faces, the main actions">
 </p>
 
 ---
 
 Star Citizen runs a small telemetry service on your PC: your character's vitals, your ship's flight data, power,
-shields, annunciators, quantum drive and more, about 18 times a second. **ScMon** connects to it, follows
+shields, annunciators, quantum drive and more, about 18 times a second. **SC Monitor** (`ScMon.exe`) connects to it, follows
 whichever client you start (LIVE, PTU, EPTU, Tech-Preview), and serves everything as a clean, documented,
 resource-based API on `http://127.0.0.1:8740`. From 5.0 on, the same API also **sends commands to the game**:
 lights, landing gear, power, IFCS assists, quantum drive.
 
-**ScCoPilot** comes with it: a second-screen dashboard in the game's colors that shows it all.
+**SC Co-Pilot** (`ScCoPilot.exe`) comes with it: a second-screen dashboard in the game's colors that shows it all.
 
 ## Features
 
@@ -48,7 +48,7 @@ lights, landing gear, power, IFCS assists, quantum drive.
   units are in the field names (`speed_mps`, `altitude_m`), fractions are `0..1`.
 - **Streaming**: every resource streams as Server-Sent Events (`/vehicle/flight/stream`), several at once on
   `/stream?resources=…`, or both ways over a **WebSocket** (`/ws`: subscribe, get, change, invoke).
-- **Control (game 5.x)**: `PUT /vehicle/lights {"on": true}` — ScMon compares with the telemetry and sends only the
+- **Control (game 5.x)**: `PUT /vehicle/lights {"on": true}` — SC Monitor compares with the telemetry and sends only the
   game actions that make a difference. Dangerous ones (eject, power off) need `"confirm": true`.
 - **OpenAPI 3.1 + API explorer**: try every endpoint at `/docs`, a live dashboard at `/`, the schema at
   `/openapi.json` — all in the RSI launcher's colors.
@@ -56,23 +56,24 @@ lights, landing gear, power, IFCS assists, quantum drive.
 - **Finds the game by itself**: the running client, its version and build, the telemetry port from `Game.log`, and
   tells you how to switch telemetry on (one click sets it up).
 - **Access tokens with scopes**: choose what programs on this computer get without a token (everything, read
-  only, nothing); tools ask for a token by OAuth and you approve them in ScMon, with levels (Read / Control / Full)
-  and per-scope switches. Tokens are signed with a key made from your game passphrase, which never leaves ScMon.
+  only, nothing); tools ask for a token by OAuth and you approve them in SC Monitor, with levels (Read / Control / Full)
+  and per-scope switches. Tokens are signed with a key made from your game passphrase, which never leaves SC Monitor.
 - **Forward to a website**: JSON batches by HTTP POST or a WebSocket stream to your own server, with a token,
   extra headers and a resource filter.
 - **OSC bridge**: values out to [Joystick Gobloon](https://github.com/h0useRus/JoystickGobloon) (its Lua scripts
   read them as an OSC device) or Bitfocus Companion, commands in from any OSC button.
 - **Messages, shown and spoken**: terrain, pull up, missile, hits, hull, shields and fuel low or critical, faults of the
-  ship's systems, your health, hydration, nutrition, radiation and air on foot, quantum travel, contracts, on an overlay in the game (Windows) and in ScCoPilot. Switch each one on or off, set where it begins, and have a female or male
+  ship's systems, your health, hydration, nutrition, radiation and air, quantum travel, contracts, on an overlay in the game (Windows) and in SC Co-Pilot. Switch each one on or off, set where it begins, and have a female or male
   ship's computer say it.
-- **Scan results** on the overlay (Windows): ScMon reads the signature at the scanner's ping off the screen and names the
+- **Scan results** on the overlay (Windows): SC Monitor reads the signature at the scanner's ping off the screen and names the
   mineral, gems or salvage and how many; a side panel keeps the last results.
-- **ScCoPilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
+- **SC Co-Pilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
   - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
     ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
     arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
     (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
-    journal) and WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches).
+    journal), WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches)
+    and SHIP (three views with the dimensions, role, size and crew).
   - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
@@ -80,19 +81,19 @@ lights, landing gear, power, IFCS assists, quantum drive.
   Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
 
 <p align="center">
-  <img src="site/img/copilot-onfoot.png" width="860" alt="ScCoPilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">
+  <img src="site/img/copilot-onfoot.png" width="860" alt="SC Co-Pilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">
 </p>
 
 ## Quick start
 
 1. Download `ScMon-<version>-setup.exe` (or the portable zip) from the
    [latest release](https://github.com/h0useRus/ScMon/releases/latest) and run it. On Linux (the game in Wine,
-   Proton or Lutris) take `ScMon-<version>-x86_64.AppImage`, make it executable and start it. ScMon updates itself
-   (About page: final releases only, or alpha builds too). ScCoPilot for an Android phone or tablet:
+   Proton or Lutris) take `ScMon-<version>-x86_64.AppImage`, make it executable and start it. SC Monitor updates itself
+   (About page: final releases only, or alpha builds too). SC Co-Pilot for an Android phone or tablet:
    [how to install it](https://h0userus.github.io/scmon-site/android.html).
 2. Switch telemetry on in the game (Star Citizen 5.0 or later): **Options > Comms, FOIP, VR & Head Tracking**, set
    **Game Telemetry** (and **Game Telemetry Actions** for commands) to **Yes**, click **Game Telemetry Passphrase** to
-   copy the passphrase and paste it into ScMon's **Game** page. Or in `StarCitizen\<channel>\user.cfg` (ScMon reads
+   copy the passphrase and paste it into SC Monitor's **Game** page. Or in `StarCitizen\<channel>\user.cfg` (SC Monitor reads
    the passphrase from there too):
    ```ini
    server.game.telemetry.enabled=1
@@ -100,7 +101,7 @@ lights, landing gear, power, IFCS assists, quantum drive.
    server.game.telemetry.passphrase=your-own-words
    ```
 3. Start the game and spawn your character: the tray icon turns green.
-4. Open `http://127.0.0.1:8740/docs`, or start **ScCoPilot**.
+4. Open `http://127.0.0.1:8740/docs`, or start **SC Co-Pilot**.
 
 ```sh
 curl http://127.0.0.1:8740/api/v1/player/vitals
@@ -137,6 +138,9 @@ the community projects [verse-data-gateway](https://github.com/zolij/verse-data-
 The scan signatures are read with the table and the digit reader of Smart Citizen (Copyright 2026 Osiris DevWorks,
 LLC, Apache License 2.0), ported to Rust: see [NOTICE](NOTICE).
 
+The ship holograms are made from the pictures of [Hullprint](https://github.com/voidput/hullprint) by
+[SC ORG LABS](https://github.com/voidput).
+
 The overlay's fonts are ScMon HUD, made from Chakra Petch (`tools/font/make.py`), and Exo 2, both under the SIL Open Font
 License 1.1 (see [NOTICE](NOTICE)).
 
@@ -144,13 +148,13 @@ License 1.1 (see [NOTICE](NOTICE)).
 
 New to Star Citizen? [Enlist with the author's referral link](https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R).
 
-ScMon is a fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen® is
+SC Monitor is a fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen® is
 a registered trademark of Cloud Imperium Rights LLC. The "Made by the Community" logo is CIG's, from the
 [RSI fan kit](https://robertsspaceindustries.com/fankit).
 
 ## Support
 
-ScMon is free, with no ads and no tracking. If it made your cockpit better, a
+SC Monitor is free, with no ads and no tracking. If it made your cockpit better, a
 [donation](https://www.paypal.com/paypalme/h0userus) helps pay for the time that goes into every release.
 
 ## License

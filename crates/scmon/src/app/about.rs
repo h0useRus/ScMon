@@ -53,7 +53,8 @@ impl ScMonApp {
             ui.ctx().open_url(egui::OpenUrl::new_tab(RSI_URL));
         }
         ui.add_space(sc_ui::SPACE_S);
-        ui.label(RichText::new("ScMon").size(24.0).strong());
+        ui.label(RichText::new(crate::APP_NAME).size(24.0).strong());
+        ui.label(RichText::new(self.tr("about-for")).color(sc_ui::MUTED));
         let (text, color) = if crate::VERSION.contains('-') {
             let alpha = self.tr("about-alpha");
             (format!("v{}  ·  {alpha}", crate::VERSION), WARN)
@@ -142,7 +143,12 @@ impl ScMonApp {
             ui.add_space(sc_ui::SPACE_M);
             ui.separator();
             ui.add_space(sc_ui::SPACE_XS);
-            for key in ["about-license", "about-scan-license", "about-font-license"] {
+            for key in [
+                "about-license",
+                "about-ships",
+                "about-scan-license",
+                "about-font-license",
+            ] {
                 ui.label(RichText::new(self.tr(key)).small().color(MUTED));
             }
         });

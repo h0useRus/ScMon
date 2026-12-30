@@ -1,5 +1,5 @@
 //! The messages (`/vehicle/messages`): the dangers and the systems' lamps, terrain (gpws.rs), hull,
-//! shields and fuel (level.rs), the player on foot (body.rs), and what happened (quantum travel, contracts), found in the
+//! shields and fuel (level.rs), the player (body.rs), and what happened (quantum travel, contracts), found in the
 //! telemetry on a thread of their own, for the overlay, ScCoPilot and any other program. Each goes
 //! out complete, as the player set it up here: the displays only show it. Said aloud here
 //! (sc-voice) when the player wants it, whatever window is open and in the tray.
@@ -100,14 +100,16 @@ impl State {
     }
 
     /// Shows a message for a few seconds, whatever is switched on, and says it.
-    pub fn try_out(&self, message: Message, voice: Voice) {
+    pub fn try_out(&self, message: Message, how: &MessageSettings) {
         self.lock().test = Some((message, Instant::now()));
-        self.say(message, voice, false);
+        self.say(message, how, false);
     }
 
-    pub fn say(&self, message: Message, voice: Voice, alien: bool) {
-        let male = voice == Voice::Male;
-        self.lock().say = Line::of(&ActiveMessage::new(message), Speaker { male, alien });
+    /// Says it in the voice and as loud as in `how`.
+    pub fn say(&self, message: Message, how: &MessageSettings, alien: bool) {
+        let male = how.voice == Voice::Male;
+        let line = Line::of(&ActiveMessage::new(message), Speaker { male, alien });
+        self.lock().say = line.map(|l| l.at_volume(how.volume));
     }
 }
 
@@ -476,7 +478,7 @@ fn watch(hub: &Hub) {
             let male = settings.voice == Voice::Male;
             let who = Speaker { male, alien };
             if let Some(line) = script.next(t, &active, who) {
-                let _ = voice.send(line);
+                let _ = voice.send(line.at_volume(settings.volume));
             }
         } else {
             script = Script::new(shelf.clone());
@@ -528,7 +530,12 @@ mod tests {
     fn a_test_is_shown_whatever_is_on() {
         let hub = Hub::new(scmon_model::Settings::default());
         assert_eq!(View::new(&hub).messages().data.unwrap().test, None);
-        hub.messages.try_out(Message::PullUp, Voice::Male);
+        let how = MessageSettings {
+            voice: Voice::Male,
+            volume: 40,
+            ..Default::default()
+        };
+        hub.messages.try_out(Message::PullUp, &how);
         let e = View::new(&hub).messages();
         let test = e.data.unwrap().test.unwrap();
         assert_eq!(test, ActiveMessage::new(Message::PullUp));
@@ -536,7 +543,8 @@ mod tests {
             male: true,
             alien: false,
         };
-        assert_eq!(hub.messages.lock().say, Line::of(&test, male));
+        let line = Line::of(&test, male).unwrap();
+        assert_eq!(hub.messages.lock().say, Some(line.at_volume(40)));
     }
 
     #[test]

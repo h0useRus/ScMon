@@ -11,7 +11,6 @@ mod character;
 mod connect;
 #[cfg(debug_assertions)]
 mod film;
-mod flight;
 // Kept for later, in no release (Cargo.toml).
 #[cfg(any(test, feature = "globe"))]
 #[cfg_attr(not(feature = "globe"), allow(dead_code))]
@@ -28,14 +27,19 @@ mod preview;
 mod qtd;
 mod screens;
 mod settings;
+mod shards;
 mod ship;
+mod ships;
 mod shipview;
+#[cfg(debug_assertions)]
+mod shots;
 mod skin;
 mod telemetry;
+mod units;
 mod weaponsview;
 mod widgets;
 
-pub const APP_NAME: &str = "ScCoPilot";
+pub const APP_NAME: &str = "SC Co-Pilot";
 /// A phone or tablet: one window that fills the screen, touch, ScMon on another computer.
 pub const MOBILE: bool = cfg!(target_os = "android");
 pub const VERSION: &str = env!("SCMON_VERSION");
@@ -102,14 +106,12 @@ mod tests {
     }
 
     #[test]
-    fn grouping_and_distances() {
+    fn grouping() {
         assert_eq!(super::character::group(10_916_625, "en"), "10,916,625");
         assert_eq!(
             super::character::group(-1_284_560, "ru"),
             "-1\u{a0}284\u{a0}560"
         );
         assert_eq!(super::character::group(999, "en"), "999");
-        assert_eq!(super::flight::fmt_dist(12_400.0), "12.4 km");
-        assert_eq!(super::flight::fmt_dist(850.0), "850 m");
     }
 }

@@ -1,5 +1,5 @@
 //! SHIP blocks: POWER (switches, status), FUEL, the MFDs (the display, the arrows under it or a
-//! right click on it turn its page: NAVIGATION, STATUS, WEAPONS), ANNUNCIATORS (caution/warning, advisory, countermeasures),
+//! right click on it turn its page: NAVIGATION, STATUS, WEAPONS, SHIP), ANNUNCIATORS (caution/warning, advisory, countermeasures),
 //! LANDING/DOCKING and EMERGENCY.
 
 use std::time::Duration;
@@ -374,12 +374,11 @@ impl CoPilot {
                     let ann = self.live.data::<Warnings>("vehicle/warnings");
                     let quantum = self.live.data::<Quantum>("vehicle/quantum");
                     let status = ship_status(power.as_ref(), ann.as_ref(), quantum.is_some());
+                    let look = self.ships.look(&self.client, ui.ctx(), veh.as_ref(), false);
                     let data = crate::shipview::ShipData {
                         name: veh.as_ref().map_or("", |v| v.name.as_str()),
                         maker: veh.as_ref().map_or("", |v| v.manufacturer.as_str()),
-                        image: veh
-                            .as_ref()
-                            .and_then(|v| crate::shipview::find(&v.class_name, &v.name)),
+                        look: &look,
                         hull: veh.as_ref().and_then(|v| v.health_ratio),
                         faces: shields.as_ref().map(|s| s.faces.as_slice()),
                         shield: shields.as_ref().map(|s| s.level_ratio),
@@ -402,6 +401,12 @@ impl CoPilot {
                 MfdPage::Navigation if on_foot => self.mfd_bio(ui, inner),
                 MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
                 MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
+                MfdPage::Ship => {
+                    let veh = self.live.data::<Vehicle>("vehicle");
+                    let look = self.ships.look(&self.client, ui.ctx(), veh.as_ref(), true);
+                    let fs = (13.0 * k).max(8.0);
+                    crate::shipview::ship_card(ui, inner, veh.as_ref(), &look, fs);
+                }
             }
             if !linked || connecting {
                 warnings.clear();
@@ -504,6 +509,11 @@ impl CoPilot {
             .as_ref()
             .map(|l| l.hierarchy.iter().map(|p| p.name.as_str()).collect())
             .unwrap_or_default();
+        let shard = session.as_ref().and_then(|s| {
+            let id = s.shard_id.as_deref();
+            (id.is_some() || s.shard_name.is_some())
+                .then(|| shard_title(id.unwrap_or("—"), s.shard_name.as_deref()))
+        });
         let data = crate::playerview::PlayerData {
             name: player.as_ref().and_then(|p| p.name.as_deref()),
             crime_stat: player.as_ref().map(|p| p.crime_stat),
@@ -542,9 +552,7 @@ impl CoPilot {
                 total: c.objectives_total,
                 progress: c.progress_ratio,
             }),
-            shard: session
-                .as_ref()
-                .and_then(|s| s.shard_name.as_deref().or(s.shard_id.as_deref())),
+            shard: shard.as_deref(),
             fps: perf.map(|p| p.fps),
             ping_ms: net.as_ref().and_then(|n| n.ping_ms),
             server_fps: net.as_ref().and_then(|n| n.server_fps),

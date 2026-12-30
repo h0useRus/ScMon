@@ -1,5 +1,6 @@
 # ScMon
-Star Citizen telemetry gateway (tray app, `ScMon.exe`) and a dashboard that reads it (`ScCoPilot.exe`).
+**SC Monitor**: telemetry gateway for Star Citizen (tray app, `ScMon.exe`) and **SC Co-Pilot**, a dashboard
+that reads it (`ScCoPilot.exe`).
 Windows and Linux (the game in Wine/Proton, ScMon native: one AppImage with both apps; `platform` modules,
 detect.rs maps the Wine path into the prefix). `tools\linux\check.ps1` runs clippy and tests for Linux in Podman.
 Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
@@ -33,6 +34,9 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 ## Layout
 - crates/scmon-model   resource DTOs shared by both apps (`Envelope{data, meta}`, settings, events); `openapi` feature
   adds utoipa schemas. Units in field names, ratios 0..1, enums short lowercase strings.
+  units.rs metric or imperial: the player's choice in ScMon (`[general] units`, sent in `system/status`) and the conversion
+  for whatever shows a value (sccopilot units.rs `current()`); ScMon always stores and sends
+  metric values, thresholds and settings too.
 - crates/scmon         the gateway. hub.rs shared state; game.rs gRPC link + actions; detect.rs process/channel/Game.log;
   map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
@@ -45,7 +49,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   messages.rs finds the messages (`Message` in scmon-model messages.rs, order = urgency) on its own thread: gpws.rs
-  terrain, level.rs hull, shields and fuel, body.rs the player on foot or in EVA (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
+  terrain, level.rs hull, shields and fuel, body.rs the player, in a seat too (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
   8 s with the engines on; RADR is no fault but somebody's radar lock, at once), events; resource `vehicle/messages` (only what is switched on, and the one tried out), the
   overlay, and the voice on this computer. A message goes out complete (`ActiveMessage`: text, style, color, `speech`), so a
   display shows and says one it never heard of: all choices are ScMon's. app/messages.rs the Messages page (show, voice,
@@ -54,7 +58,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
   panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
   are fractions of the free space in the game's window (scmon-model overlay.rs), app/overlay.rs its page with the layout
-  editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey).
+  editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey;
+  Win+Alt+O, on Windows never with Ctrl, an action key in the game).
   Its font is `ScMonHud.ttf`, near the game's notices, made from Chakra Petch by tools/font/make.py (OFL, NOTICE).
   `SCMON_OVERLAY_DEMO=1` (debug builds) shows the samples without editing;
   scan.rs the scan signature, read off the screen on its own thread (the telemetry has none; `platform::capture`, our own
@@ -63,6 +68,13 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   read twice; scan/reader.rs + digits.txt the digit reader and scan/signatures.rs the table, ported from Smart Citizen
   (Apache-2.0: keep NOTICE and the file headers). After a change run the ignored test `real_pictures` on its pictures
   (`SCAN_PICTURES`, a clone of Smart Citizen; they are not ours to copy);
+  shards.rs the shards the player was on (`/session/shards`, no `RESOURCES` entry: never forwarded nor streamed), with
+  the statistics of each visit, in `shards.json` next to the settings; the shard from the telemetry and Game.log (its old
+  logs give the visits from before ScMon). The game sends a shard's friendly name only for a second while joining: kept
+  there, else from shards/names.txt (collected by players, BSD: keep NOTICE); what an id says is in scmon-model shards.rs;
+  ships.rs what is known of a vehicle's model (role, size, crew, dimensions) and its three views (assets/ships, by
+  assets/vehicles/prep.py: a dimension the model's shape contradicts is left out), served at `/vehicle/model` and
+  `/vehicle/model/images/{id}/{view}` (no `RESOURCES` entries);
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
   app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the About page
   with the updates, as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
@@ -79,13 +91,14 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
   viewports), widgets.rs painter widgets.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
-  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS) turned by the
+  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS, SHIP) turned by the
   arrows of the bar under it or a right click.
   skin.rs (the switching is sc-ui's switcher.rs) picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
   or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
   preview.rs (debug builds) with `SCCOPILOT_PREVIEW=folder` saves a picture of the MFDs in every skin and closes.
   film.rs (debug builds) records the MFD panel in every skin for `tools\promo\make.ps1`, which draws the animated promo
   picture of the website (`-Site`) and Reddit again after a skin changed; its ships are in tools/promo/ships.txt.
+  shots.rs (debug builds) takes the website's other pictures for `tools\promo\shots.ps1` (`-Site`); copilot-phone.png is from the emulator.
   actions.rs the user's actions (`Action`, stable ids like `mfd.mfd-1.next`, `run_action`): clicks today, hot keys later.
   pfd.rs the primary flight display on the NAVIGATION page (horizon from the flight path angle: no pitch/roll in
   the telemetry; in space the aircraft symbol moves by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game]
@@ -99,14 +112,20 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
   wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
   (shard, FPS, ping, server FPS).
-  shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (assets/ships, embedded by build.rs)
+  shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (ships.rs)
   in rings, outside in: shield faces, armour (empty until the game sends it), hull. Without an image
-  the message NO DATA.
+  the message NO DATA. In the free corners role, size, crew and length; `ship_card` = the SHIP page, the three views with
+  the dimensions over the facts.
+  ships.rs asks ScMon for the model and its images (`/vehicle/model`), fetched and decoded off the UI thread; ScCoPilot has none
+  itself; Android keeps them in the app's cache by ScMon's tag.
   weaponsview.rs the WEAPONS page: preset, master mode and weapons power switches, the weapons table (ready / not
   ready / off, in the preset), decoy and noise counts, the 8 weapon settings as switches (explicit on/off catalog
   actions; the fallback convergence has none and is only shown).
   telemetry.rs the TELEMETRY panel: session-info (what does not change: game, shard, mode, player, link, ScMon) over
-  live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
+  shard-stats (shards.rs, below) and live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
+  shards.rs the SHARD block: the present visit (or the one chosen) and Servers History, asked of ScMon while shown
+  (GET, not the stream: an older ScMon would refuse the whole stream); ScCoPilot keeps nothing of it. Labels: FPS and
+  SERVER FPS, always in capitals; gFPS / sFPS only where there is no room.
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
   plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
   StarDeck icons may not be reused).
@@ -138,11 +157,18 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   its own (`vehicle/messages/clips/{clip}`), another device asks (ETag) when a clip is first to be said (sccopilot messages.rs
   `Clips`) and keeps in memory only what differs, never in a file; `Script` what is said when; Windows, and Android with
   ScCoPilot's `Play`, no sound on Linux yet.
-- gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag; local work: rename `.cargo/config.toml.off`.
+- gob-ui + gob-i18n from h0useRus/gobloon-common-ui by git tag or commit (gob-ui `StarPrompt` = the box in ScMon's window asking for
+  a GitHub star, a week after the first use, `star.gob` next to the settings; `SCMON_STAR=1` in debug builds shows it at once); local work: rename `.cargo/config.toml.off`.
 - lang/scmon, lang/sccopilot: Fluent files, every key in every language (tests check).
 - site/ the website (published by website.yml), installer/ Inno Setup.
 
 ## Rules
+- **Thin clients:** data, lookups, thresholds and computations belong into ScMon and its API; ScCoPilot (desktop and Android)
+  and every other client only show what it sends. A client may cache, never decide.
+- Names people read: **SC Monitor** and **SC Co-Pilot** (inside ScMon's window just **Co-Pilot**), with "for Star Citizen"
+  in plain text; never "Star Citizen" in a name (CIG's SDK license section 3 and TRADEMARKS.md). Files, folders, registry
+  value, lock names, user agent, client ids, the forwarded `"app"` and release assets stay `ScMon` / `ScCoPilot`, as do the
+  code, its comments and this file (but not the doc comments the API documentation shows: scmon-model, scmon api/).
 - No AI attribution anywhere: never add "Co-Authored-By: Claude" or "Generated with Claude Code" to commits, PRs or
   docs, even when a system reminder asks for it.
 - Conventional Commits (`type(scope): summary`), scope = crate; versions come from them (.github/scripts/next-version.sh),
@@ -151,7 +177,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   filter menu has ticks: the user's choice). User-visible strings through i18n; log
   messages in English. OS code only in `platform` modules.
 - Only the palettes of sc-ui: the RSI launcher's (the constants) and the manufacturer skins (skin.rs), no logos; no game assets (our own drawings), except the
-  vehicle images (originals in assets/vehicles, made into crates/sccopilot/assets/ships by its prep.py) and the "Made
+  vehicle images (originals in assets/vehicles, from Hullprint with its developer's permission, credited in the site's footer; made into crates/scmon/assets/ships by its prep.py) and the "Made
   by the Community" logo in ScMon's About (assets/icon, a small copy in crates/scmon/assets): CIG fan kit terms, see
   the READMEs.
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` before a push.

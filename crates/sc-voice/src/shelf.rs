@@ -3,7 +3,7 @@
 //! Only what differs and is said is ever sent, and it is kept in memory, never in a file.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use scmon_model::{Message, Voice};
@@ -83,11 +83,15 @@ pub(crate) fn pick(all: [&'static [u8]; 4], who: Speaker) -> &'static [u8] {
     all[usize::from(who.male) * 2 + usize::from(who.alien)]
 }
 
+/// Short enough to be handed over, too.
 fn playable(wav: &[u8]) -> bool {
-    wav.len() as u64 <= MAX_CLIP
-        && pcm(wav).is_some_and(|(rate, data)| {
-            RATES.contains(&rate) && !data.is_empty() && data.len().is_multiple_of(2)
-        })
+    wav.len() as u64 <= MAX_CLIP && sound(wav)
+}
+
+fn sound(wav: &[u8]) -> bool {
+    pcm(wav).is_some_and(|(rate, data)| {
+        RATES.contains(&rate) && !data.is_empty() && data.len().is_multiple_of(2)
+    })
 }
 
 /// Tells two recordings apart.
@@ -101,14 +105,21 @@ pub fn built_in_tag(l: &Line) -> Option<String> {
     clips(&l.clip).map(|all| tag(pick(all, l.who)))
 }
 
+/// A recording of the player's as 16-bit mono, however long; `None` for one that cannot be made
+/// that.
+pub(crate) fn read_own(path: &Path) -> Option<Vec<u8>> {
+    if path.metadata().ok()?.len() > MAX_FILE {
+        return None;
+    }
+    mono16(&std::fs::read(path).ok()?).filter(|wav| sound(wav))
+}
+
 /// The recording this computer says a clip with, as every device can play it: the player's own
 /// from `dirs`, else the built-in one. `None`: no such clip.
 pub fn offered(dirs: &[PathBuf], clip: &str, voice: Voice, alien: bool) -> Option<Vec<u8>> {
     let all = clips(clip)?;
     let own = own_clip(dirs, clip)
-        .filter(|p| p.metadata().is_ok_and(|m| m.len() <= MAX_FILE))
-        .and_then(|p| std::fs::read(p).ok())
-        .and_then(|wav| mono16(&wav))
+        .and_then(|p| read_own(&p))
         .filter(|wav| playable(wav));
     let male = voice == Voice::Male;
     Some(own.unwrap_or_else(|| pick(all, Speaker { male, alien }).to_vec()))

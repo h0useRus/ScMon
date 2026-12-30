@@ -164,6 +164,8 @@ pub struct Hub {
     pub messages: crate::messages::State,
     /// What the scanner found, read off the screen ([`crate::scan`]).
     pub scan: crate::scan::State,
+    /// The shards the player was on ([`crate::shards`]).
+    pub shards: crate::shards::State,
     /// Access tokens and the OAuth requests waiting for the player.
     pub access: crate::access::Access,
     pub started: Instant,
@@ -190,6 +192,7 @@ impl Hub {
             controls: RwLock::default(),
             messages: Default::default(),
             scan: Default::default(),
+            shards: Default::default(),
             access: Default::default(),
             started: Instant::now(),
         }

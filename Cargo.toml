@@ -14,8 +14,9 @@ sc-ui = { path = "crates/sc-ui" }
 sc-voice = { path = "crates/sc-voice" }
 
 # UI: the Gobloon family's stack (JoystickGobloon, KeyboardGobloon).
-gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.9.0" }
-gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", tag = "v0.9.0" }
+# After v0.11.0, for `StarPrompt`.
+gob-i18n = { git = "https://github.com/h0useRus/gobloon-common-ui", rev = "ebcf6c7ed7c8dc6da79bdb91f5fdba112d531495" }
+gob-ui = { git = "https://github.com/h0useRus/gobloon-common-ui", rev = "ebcf6c7ed7c8dc6da79bdb91f5fdba112d531495" }
 # The OpenGL renderer: wgpu reserves hundreds of MB, the window stays small with glow.
 egui = { version = "0.37", default-features = false }
 # Its desktop features (accesskit, wayland, x11) are turned on by the apps: Android has none of them.
@@ -68,11 +69,15 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 rosc = "0.11"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
 regex = "1"
 
 # The token key (PBKDF2) is slow unoptimised; debug builds start as fast as release ones.
 [profile.dev.package.sha2]
+opt-level = 3
+
+# The ship images: slow to decode unoptimized.
+[profile.dev.package.image-webp]
 opt-level = 3
 
 [profile.release]

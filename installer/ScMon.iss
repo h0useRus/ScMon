@@ -1,4 +1,5 @@
-; ScMon installer (Inno Setup 6): ScMon (tray gateway) and ScCoPilot (dashboard).
+; SC Monitor installer (Inno Setup 6): SC Monitor (tray gateway) and SC Co-Pilot (dashboard).
+; The names people read; files, folders and the registry value keep ScMon and ScCoPilot.
 ; Build: iscc /DAppVersion=0.1.0 installer\ScMon.iss  (after `cargo build --release -p scmon -p sccopilot`)
 ; Output: target\installer\ScMon-<version>-setup.exe
 
@@ -6,9 +7,9 @@
   #define AppVersion "0.0.0"
 #endif
 
-#define AppName "ScMon"
+#define AppName "SC Monitor"
 #define AppExe "ScMon.exe"
-#define CoPilotName "ScCoPilot"
+#define CoPilotName "SC Co-Pilot"
 #define CoPilotExe "ScCoPilot.exe"
 
 [Setup]
@@ -18,7 +19,7 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=h0use
 AppPublisherURL=https://github.com/h0useRus/ScMon
-DefaultDirName={autopf}\{#AppName}
+DefaultDirName={autopf}\ScMon
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
@@ -42,12 +43,19 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 [CustomMessages]
 en.DesktopIcon=Create desktop shortcuts
 ru.DesktopIcon=Создать ярлыки на рабочем столе
-en.Autostart=Start ScMon with Windows (in the tray)
-ru.Autostart=Запускать ScMon вместе с Windows (в трее)
+en.Autostart=Start SC Monitor with Windows (in the tray)
+ru.Autostart=Запускать SC Monitor вместе с Windows (в трее)
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopIcon}"; Flags: unchecked
 Name: "autostart"; Description: "{cm:Autostart}"
+
+[InstallDelete]
+; The shortcuts under the names used before 0.5.
+Type: files; Name: "{autoprograms}\ScMon.lnk"
+Type: files; Name: "{autoprograms}\ScCoPilot.lnk"
+Type: files; Name: "{autodesktop}\ScMon.lnk"
+Type: files; Name: "{autodesktop}\ScCoPilot.lnk"
 
 [Files]
 Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion

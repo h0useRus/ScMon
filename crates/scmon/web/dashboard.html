@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ScMon</title>
+<title>SC Monitor</title>
 <link rel="icon" href="/assets/emblem.png">
 <link rel="stylesheet" href="/assets/theme.css">
 </head>
 <body>
 <header class="topbar">
   <img src="/assets/emblem.png" alt="">
-  <div class="brand">SCMON<small>Star Citizen telemetry gateway</small></div>
+  <div class="brand">SC MONITOR<small>Star Citizen telemetry gateway</small></div>
   <span id="status" class="pill s-gray"><span class="dot"></span><span id="status-text">connecting</span></span>
   <nav>
     <a href="/" class="active">Dashboard</a>
@@ -20,7 +20,7 @@
 </header>
 <main>
   <h1>Telemetry</h1>
-  <p class="lead" id="client">Waiting for ScMon…</p>
+  <p class="lead" id="client">Waiting for SC Monitor…</p>
 
   <h2>Live resources</h2>
   <div class="grid" id="cards"></div>
@@ -48,11 +48,11 @@ const TOKEN = new URLSearchParams(location.search).get("token");
 const withToken = url => TOKEN ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN) : url;
 const CARDS = [
   ["player", "Player", d => [["Name", d.name ?? "—"], ["State", d.locomotion], ["Role", d.crew_role], ["Seat", d.seat ?? "—"], ["CrimeStat", d.crime_stat]]],
-  ["player/vitals", "Vitals", d => [["Health", pct(d.health?.ratio), d.health?.ratio], ["Oxygen", pct(d.oxygen?.ratio), d.oxygen?.ratio], ["Hunger", pct(d.hunger?.ratio)], ["Thirst", pct(d.thirst?.ratio)], ["Heart rate", num(d.heart_rate_bpm, 0) + " bpm"], ["Body temp", num(d.body_temperature_c?.current, 1) + " °C"]]],
-  ["player/environment", "Environment", d => [["Outside", num(d.external_temperature_c, 0) + " °C"], ["Radiation", num(d.radiation_rate, 2) + " R/s"], ["Breathable", yes(d.breathable)]]],
+  ["player/vitals", "Vitals", d => [["Health", pct(d.health?.ratio), d.health?.ratio], ["Oxygen", pct(d.oxygen?.ratio), d.oxygen?.ratio], ["Hunger", pct(d.hunger?.ratio)], ["Thirst", pct(d.thirst?.ratio)], ["Heart rate", num(d.heart_rate_bpm, 0) + " bpm"], ["Body temp", temp(d.body_temperature_c?.current, 1)]]],
+  ["player/environment", "Environment", d => [["Outside", temp(d.external_temperature_c, 0)], ["Radiation", num(d.radiation_rate, 2) + " R/s"], ["Breathable", yes(d.breathable)]]],
   ["wallet", "Wallet", d => [["Balance", fmtInt(d.balance_auec) + " aUEC"]]],
   ["vehicle", "Vehicle", d => [["Name", d.name], ["Maker", d.manufacturer], ["Kind", d.kind], ["Hull", pct(d.health_ratio), d.health_ratio], ["Landed", yes(d.is_landed)]]],
-  ["vehicle/flight", "Flight", d => [["Speed", num(d.speed_mps, 0) + " m/s"], ["Altitude", d.altitude_m == null ? "—" : num(d.altitude_m, 0) + " m"], ["Radar alt.", d.radar_altitude_m == null ? "—" : num(d.radar_altitude_m, 0) + " m"], ["Vertical", num(d.vertical_speed_mps, 1) + " m/s"], ["Heading", num(d.heading_deg, 0) + "°"], ["G", d.g_load == null ? "—" : num(d.g_load, 1)]]],
+  ["vehicle/flight", "Flight", d => [["Speed", speed(d.speed_mps)], ["Altitude", height(d.altitude_m)], ["Radar alt.", height(d.radar_altitude_m)], ["Vertical", climb(d.vertical_speed_mps)], ["Heading", num(d.heading_deg, 0) + "°"], ["G", d.g_load == null ? "—" : num(d.g_load, 1)]]],
   ["vehicle/fuel", "Fuel", d => [["Hydrogen", pct(d.hydrogen_ratio), d.hydrogen_ratio], ["Quantum", pct(d.quantum_ratio), d.quantum_ratio]]],
   ["vehicle/shields", "Shields", d => [["Level", pct(d.level_ratio), d.level_ratio], ...d.faces.map((f, i) => ["Face " + (i + 1), pct(f)])]],
   ["vehicle/power", "Power", d => Object.entries(d).map(([k, v]) => [k.replace(/_/g, " "), v ? "ON" : "off"])],
@@ -65,6 +65,14 @@ const CARDS = [
 ];
 const pct = r => r == null ? "—" : Math.round(r * 100) + " %";
 const num = (v, d) => v == null ? "—" : Number(v).toFixed(d);
+// The API is metric; the player's choice of units comes with the status.
+let units = "metric";
+const imperial = () => units === "imperial";
+const unit = (v, d, factor, name) => v == null ? "—" : num(v * factor, d) + " " + name;
+const height = v => imperial() ? unit(v, 0, 3.28084, "ft") : unit(v, 0, 1, "m");
+const speed = v => imperial() ? unit(v, 0, 2.236936, "mph") : unit(v, 0, 1, "m/s");
+const climb = v => imperial() ? unit(v, 1, 3.28084, "ft/s") : unit(v, 1, 1, "m/s");
+const temp = (c, d) => c == null ? "—" : imperial() ? num(c * 1.8 + 32, d) + " °F" : num(c, d) + " °C";
 const yes = v => v == null ? "—" : (v ? "yes" : "no");
 const fmtInt = v => v == null ? "—" : Number(v).toLocaleString();
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
@@ -78,7 +86,9 @@ for (const [res, title] of CARDS) {
   cards.appendChild(el);
 }
 
+const last = {};
 function render(res, env) {
+  last[res] = env;
   const def = CARDS.find(c => c[0] === res);
   const el = document.getElementById("card-" + res.replace(/\//g, "-"));
   if (!def || !el) return;
@@ -101,12 +111,16 @@ function render(res, env) {
 }
 
 function setStatus(s) {
+  if (s.units && s.units !== units) {
+    units = s.units;
+    for (const [res, env] of Object.entries(last)) render(res, env);
+  }
   const pill = document.getElementById("status");
   pill.className = "pill s-" + s.status;
   const words = {gray: "Game not running", blue: "No telemetry", green: "Telemetry " + Number(s.frame_rate_hz).toFixed(2) + " Hz", red: "Error"};
   document.getElementById("status-text").textContent = words[s.status] ?? s.status;
   pill.title = s.reason ?? "";
-  document.getElementById("footer").textContent = `ScMon ${s.version} · up ${s.uptime_s}s · ${s.frames_total} frames`;
+  document.getElementById("footer").textContent = `SC Monitor ${s.version} · up ${s.uptime_s}s · ${s.frames_total} frames`;
 }
 
 function setClient(c) {
@@ -114,10 +128,10 @@ function setClient(c) {
   if (!c.running) { el.textContent = "Star Citizen is not running."; return; }
   const caps = c.capabilities.actions === true ? "read & control" : c.capabilities.actions === false ? "read-only (actions off)" : "probing";
   const hints = {
-    enable_user_cfg: "Telemetry is off: add server.game.telemetry.enabled=1 to user.cfg of this channel (ScMon settings can do it).",
+    enable_user_cfg: "Telemetry is off: add server.game.telemetry.enabled=1 to user.cfg of this channel (SC Monitor settings can do it).",
     spawn_character: "Waiting for telemetry: the game starts it once your character has spawned.",
     enable_actions: "Actions are off: turn on Game Telemetry Actions in the game's options, or add server.game.telemetry.trigger.actions.enabled=1 to user.cfg.",
-    enter_passphrase: "The game refused the telemetry passphrase: copy it from Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase into ScMon settings (Game).",
+    enter_passphrase: "The game refused the telemetry passphrase: copy it from Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase into SC Monitor settings (Game).",
   };
   el.innerHTML = `<b>${esc(c.channel ?? "?")}</b> ${esc(c.version ?? "")}${c.build ? "." + esc(c.build) : ""}` +
     ` · gRPC port ${esc(c.grpc_port ?? "—")} · ${caps}` + (c.hint ? `<br><span style="color:var(--warn)">${esc(hints[c.hint] ?? c.hint)}</span>` : "");
@@ -143,7 +157,7 @@ function connect() {
   es.addEventListener("event", m => addEvent(JSON.parse(m.data)));
   es.onerror = () => {
     document.getElementById("status").className = "pill s-red";
-    document.getElementById("status-text").textContent = "ScMon unreachable";
+    document.getElementById("status-text").textContent = "SC Monitor unreachable";
   };
 }
 fetch(withToken(`${API}/events?limit=12`)).then(r => r.json()).then(list => list.forEach(addEvent)).catch(() => {});
@@ -196,8 +210,8 @@ end
 local v = values({ "vehicle/shields/level_ratio", "vehicle/fuel/hydrogen_ratio" })
 print("shields", v["vehicle/shields/level_ratio"], "fuel", v["vehicle/fuel/hydrogen_ratio"])
 
--- Joystick Gobloon: its Lua has no network; use ScMon's OSC bridge instead
--- (ScMon settings > OSC): values arrive as OSC device axes/buttons.`,
+-- Joystick Gobloon: its Lua has no network; use SC Monitor's OSC bridge instead
+-- (SC Monitor settings > OSC): values arrive as OSC device axes/buttons.`,
   "JavaScript": `const es = new EventSource("${host}${API}/stream?resources=vehicle/flight,player/vitals&rate_hz=10");
 es.addEventListener("update", m => {
   const { resource, value } = JSON.parse(m.data);
@@ -211,11 +225,11 @@ ws.onopen = () => {
   ws.send(JSON.stringify({ op: "patch", resource: "vehicle/lights", body: { on: true }, id: 1 }));
 };
 ws.onmessage = m => console.log(JSON.parse(m.data));`,
-  "OSC": `# ScMon -> Joystick Gobloon / Companion (settings > OSC; default 127.0.0.1:8000)
+  "OSC": `# SC Monitor -> Joystick Gobloon / Companion (settings > OSC; default 127.0.0.1:8000)
 /scmon/vehicle/shields/level_ratio  0.73
 /scmon/vehicle/lights/on            1
 
-# Anything -> ScMon (UDP port 9010), game 5.x
+# Anything -> SC Monitor (UDP port 9010), game 5.x
 /scmon/action/v_lights               (optional int hold_ms)
 /scmon/set/vehicle/lights/on 1
 /scmon/set/vehicle/flight/assists/g_safe 0`,

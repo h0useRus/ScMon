@@ -4,6 +4,7 @@
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
 //!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--fuel RATIO] [--fault] [--g-max G]
+//!            [--shards SECONDS]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -17,6 +18,7 @@
 //! display. `--loading N` is the loading screen for the first N seconds: no player yet, no vehicle.
 //! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
 //! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
+//! `--shards 30` joins another shard every 30 seconds.
 //! `--hull 0.2` is a damaged ship; `--hull cycle` loses its hull in 60 s and is whole again, in a loop;
 //! `--shields` and `--fuel` the same; `--fault` lights the lamp of the cooler (minor), and
 //! every 20 s for 3 s the one of a hit and for 4 s the one of the radar (a lock). `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
@@ -123,7 +125,16 @@ impl Level {
     }
 }
 
+/// The shards the fake game is on, and their names. The last one's is in no list.
+const SHARDS: [(&str, &str); 3] = [
+    ("pub_apse2a_13459838_020", "organized_geocentric"),
+    ("pub_euw1b_13459838_090", "kind_signal"),
+    ("pub_use1b_99999999_010", "made_up_mock"),
+];
+
 struct Mock {
+    /// Another shard every N seconds.
+    shards: Option<u64>,
     rate: f32,
     walk: Option<u64>,
     /// Start a quantum jump every N seconds by itself.
@@ -404,6 +415,9 @@ impl Mock {
         };
         let wave =
             |period: f32, lo: f32, hi: f32| lo + (hi - lo) * (0.5 + 0.5 * (t / period).sin());
+        let every = self.shards.unwrap_or(u64::MAX).max(5) as f32;
+        let shard = SHARDS[(t / every) as usize % SHARDS.len()];
+        let shard_t = t % every;
         // After the engage action (or every --quantum-loop seconds, 3 s into the period): the
         // drive spools while idle, aligns (calibration), travels, cools down, then idle.
         // In the loop every second jump is interrupted 12 s into the travel: the speed falls for
@@ -522,7 +536,8 @@ impl Mock {
             environment: Some(pb::ActorEnvironment {
                 external_temperature: wave(200.0, -15.0, 25.0),
                 ambient_radiation_rate: wave(40.0, 0.0, 0.3),
-                breathable_atmosphere: !flying,
+                // In a seat it is the cabin's.
+                breathable_atmosphere: true,
             }),
         };
 
@@ -550,19 +565,20 @@ impl Mock {
                     }),
                     network: Some(pb::NetworkStats {
                         ping_ms: wave(9.0, 40.0, 70.0),
-                        packet_loss_percent: 0.0,
+                        packet_loss_percent: wave(11.0, -4.0, 1.5).max(0.0),
                         bits_per_second_in: 900_000,
                         bits_per_second_out: 120_000,
                     }),
                     server: Some(pb::ServerPerformance {
-                        fps: 30.0,
+                        fps: wave(13.0, 8.0, 28.0),
                         min_frame_time_ms: 30.0,
-                        max_frame_time_ms: 40.0,
-                        hitch_count: 0,
+                        max_frame_time_ms: wave(13.0, 140.0, 40.0),
+                        hitch_count: u32::from(t % 20.0 < 1.0),
                     }),
                     universe_time_unix_ms: 0,
-                    shard_id: Some("eu-1".into()),
-                    shard_name: Some("EUW 042".into()),
+                    shard_id: Some(shard.0.into()),
+                    // Like the game: only for a moment after joining.
+                    shard_name: (shard_t < 1.5).then(|| shard.1.into()),
                 }),
             }),
             ..Default::default()
@@ -1112,8 +1128,9 @@ fn fly_area18(f: &mut pb::TelemetryStreamResponse, t: f32) {
                 };
         }
         if let Some(e) = a.environment.as_mut() {
-            e.breathable_atmosphere = false;
-            e.external_temperature = if in_air { 18.0 } else { -150.0 };
+            // The cabin's, in space too, as the game sends it in a seat.
+            e.breathable_atmosphere = true;
+            e.external_temperature = 21.0;
         }
     }
     let Some(v) = f.vehicle.as_mut().and_then(|v| v.state.as_mut()) else {
@@ -1498,6 +1515,7 @@ async fn main() {
         rate: arg(&args, "--rate")
             .and_then(|r| r.parse().ok())
             .unwrap_or(18.0),
+        shards: arg(&args, "--shards").and_then(|n| n.parse().ok()),
         walk: arg(&args, "--walk").and_then(|w| w.parse().ok()),
         quantum_loop,
         scenario: match arg(&args, "--scenario").as_deref() {

@@ -13,8 +13,6 @@ use egui::{Align2, Color32, FontId, Painter, Rect, Shape, Stroke, StrokeKind, po
 use sc_ui::{Skinned as _, col, icon};
 use scmon_model::{Quantum, QuantumState};
 
-use crate::flight::fmt_dist;
-
 /// Whether the FLT page shows the quantum display: only the jump itself; spooling and calibration
 /// stay on the flight display (spool_rings).
 pub fn active(q: Option<&Quantum>) -> bool {
@@ -499,6 +497,7 @@ fn travel(
     speed: Option<f32>,
     fs: f32,
 ) {
+    let units = crate::units::current();
     let (c, r) = rings(body, attitude, fs);
     let w = fs * 0.45;
     // The same two dials as while aligning: the outer one now fills with the jump, the inner one
@@ -555,7 +554,7 @@ fn travel(
         Align2::CENTER_CENTER,
         speed
             .filter(|s| s.is_finite())
-            .map_or("—".into(), |s| format!("{}/s", fmt_dist(s))),
+            .map_or("—".into(), |s| format!("{}/s", units.distance(s))),
         font(fs * 0.95),
         col::text(),
     );
@@ -566,7 +565,8 @@ fn travel(
         Align2::RIGHT_CENTER,
         format!(
             "LEFT {}",
-            q.distance_m.map_or("—".into(), |d| fmt_dist(d as f32))
+            q.distance_m
+                .map_or("—".into(), |d| units.distance(d as f32))
         ),
         font(fs),
         col::text(),

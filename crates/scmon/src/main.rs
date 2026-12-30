@@ -25,6 +25,8 @@ mod platform;
 mod resources;
 mod scan;
 mod settings;
+mod shards;
+mod ships;
 mod status;
 mod sticks;
 mod tray;
@@ -41,7 +43,7 @@ pub mod pb {
     tonic::include_proto!("sc.game.telemetry.v1");
 }
 
-pub const APP_NAME: &str = "ScMon";
+pub const APP_NAME: &str = "SC Monitor";
 pub const VERSION: &str = env!("SCMON_VERSION");
 
 /// The built-in UI languages.
@@ -63,6 +65,7 @@ pub fn now_ms() -> i64 {
 pub fn apply_settings(hub: &Hub, mut next: scmon_model::Settings) -> Result<(), String> {
     next.game.passphrase = game::parse_passphrase(&next.game.passphrase)?.unwrap_or_default();
     next.overlay = next.overlay.checked()?;
+    next.messages.volume = next.messages.volume.min(100);
     if next.api.port == 0 {
         return Err("the API port cannot be 0".into());
     }
@@ -178,6 +181,7 @@ fn main() -> eframe::Result {
     start_core(hub.clone(), link);
     messages::start(hub.clone());
     scan::start(hub.clone());
+    shards::start(hub.clone());
 
     if args.iter().any(|a| a == "--headless") {
         // No window, no tray: for servers and tests.
@@ -191,7 +195,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title(APP_NAME)
-            .with_inner_size([720.0, 560.0])
+            // Every page but Messages fits without scrolling, in both languages.
+            .with_inner_size([820.0, 700.0])
             .with_min_inner_size([560.0, 420.0])
             .with_visible(!minimized)
             // The overlay's windows take this window's GL config: they need one with alpha.
@@ -212,7 +217,9 @@ mod tests {
     #[test]
     fn issue_link_carries_the_version() {
         let url = crate::app::new_issue_url();
-        assert!(url.starts_with("https://github.com/h0useRus/ScMon/issues/new?body=ScMon%20"));
+        assert!(
+            url.starts_with("https://github.com/h0useRus/ScMon/issues/new?body=SC%20Monitor%20")
+        );
         assert!(!url.contains(' ') && !url.contains('\n'));
     }
 

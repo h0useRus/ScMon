@@ -1,0 +1,226 @@
+# Image <TAB> role <TAB> career <TAB> size <TAB> crew <TAB> length <TAB> width <TAB> height, m
+aegs_avenger_stalker	Interceptor	Combat	2	1	20	15	6.5
+aegs_avenger_titan	Light Freight	Transporter	2	1	20	15	6.5
+aegs_avenger_titan_renegade	Light Freight	Transporter	2	1	20	15	6.5
+aegs_avenger_warlock	Interdiction	Combat	2	1	20	15	6.5
+aegs_eclipse	Stealth Bomber	Combat	2	1			
+aegs_gladius	Light Fighter	Combat	2	1	21	17.5	5.5
+aegs_gladius_dunlevy	Light Fighter	Combat	2	1	21	17.5	5.5
+aegs_gladius_pir	Light Fighter	Combat	2	1	21	17.5	5.5
+aegs_gladius_valiant	Light Fighter	Combat	2	1	21	17.5	5.5
+aegs_hammerhead	Heavy Gunship	Combat	5	9	120	72	16
+aegs_idris_m	Frigate	Combat	6	28	243	127	57.5
+aegs_idris_p	Frigate	Combat	6	28	243	127	57.5
+aegs_javelin	Destroyer	Destroyer	6	1			
+aegs_reclaimer	Heavy Salvage	Industrial	6	5	160	120	55
+aegs_redeemer	Gunship	Combat	4	4	51	25	
+aegs_retaliator	Modular	Combat	4	7	70.5	44	13.5
+aegs_sabre	Stealth Fighter	Combat	2	1	24.5	24.5	5
+aegs_sabre_comet	Stealth Fighter	Combat	2	1	24.5	24.5	5
+aegs_sabre_firebird	Stealth Fighter	Combat	2	1	24.5	24.5	5
+aegs_sabre_peregrine	Racing	Competition	2	1	24.5	24.5	5
+aegs_sabre_raven	Interdiction	Combat	2	1	24.5	24.5	5
+aegs_sabre_raven_ex	Medium Fighter	Combat	2	1	24.5	24.5	5
+aegs_tiburon	Heavy Gunship	Combat	5	7	121	68	20
+aegs_vanguard	Heavy Fighter	Combat	3	2	48	40	9.5
+aegs_vanguard_harbinger	Heavy Fighter / Bomber	Combat	3	2	48	40	9.5
+aegs_vanguard_hoplite	Dropship	Combat	3	2	48	40	9.5
+aegs_vanguard_sentinel	Heavy Fighter / Bomber	Combat	3	2	48	40	9.5
+anvl_arrow	Light Fighter	Combat	2	1	17.2	12.2	4.5
+anvl_asgard	Dropship	Combat	4	2	48	38	12
+anvl_ballista	Anti-Air	Combat	4	2			
+anvl_ballista_dunestalker	Anti-Air	Combat	4	2			
+anvl_ballista_snowblind	Anti-Air	Combat	4	2			
+anvl_c8_pisces	Pathfinder	Exploration	1	1	16	12	
+anvl_c8r_pisces	Medical	Support	1	1	16	12	
+anvl_c8x_pisces_expedition	Pathfinder	Exploration	1	1	16	12	
+anvl_carrack	Expedition	Exploration	5	6	126	74	30
+anvl_carrack_expedition	Expedition	Exploration	5	6	126	74	30
+anvl_centurion	Anti-Air	Combat	4	2			
+anvl_gladiator	Bomber	Combat	2	2	22.8	21	6
+anvl_hawk	Light Fighter	Combat	2	1	17	23	8
+anvl_hornet_f7a_mk1	Medium Fighter	Combat	2	1	28.2	25.5	7.5
+anvl_hornet_f7a_mk2	Medium Fighter	Combat	2	1	22.5	22	6.5
+anvl_hornet_f7c	Medium Fighter	Combat	2	1	28.2	25.5	7.5
+anvl_hornet_f7c_mk2	Medium Fighter	Combat	2	1	22.5	22	6.5
+anvl_hornet_f7c_wildfire	Medium Fighter	Combat	2	1	28.2	25.5	7.5
+anvl_hornet_f7cm	Medium Fighter	Combat	2	2	28.2	25.5	7.5
+anvl_hornet_f7cm_heartseeker	Medium Fighter	Combat	2	2	28.2	25.5	7.5
+anvl_hornet_f7cm_mk2	Medium Fighter	Combat	2	2	24	24	6.5
+anvl_hornet_f7cm_mk2_heartseeker	Medium Fighter	Combat	2	2	24	24	6.5
+anvl_hornet_f7cr	Pathfinder	Exploration	2	1	28.2	25.5	7.5
+anvl_hornet_f7cr_mk2	Pathfinder	Combat	2	1	22.5	22	6.5
+anvl_hornet_f7cs	Stealth Fighter	Combat	2	1	28.2	25.5	7.5
+anvl_hornet_f7cs_mk2	Stealth Fighter	Combat	2	1	22.5	22	6.5
+anvl_hurricane	Heavy Fighter	Combat	2	2	24	18.5	6.5
+anvl_lightning_f8	Heavy Fighter	Combat	2	1	26	25	8
+anvl_lightning_f8c	Heavy Fighter	Combat	2	1	26	25	8
+anvl_paladin	Gunship	Gunship	4	4	53.5	38	15.5
+anvl_spartan	Passenger	Combat	4	1			
+anvl_terrapin	Pathfinder	Support	2	1	20	16.5	7.5
+anvl_terrapin_medic	Medical	Support	2	1	20	16.5	7.5
+anvl_valkyrie	Dropship	Combat	4	5	48	38	12
+argo_csv_cargo	Light Freight	Transporter	1	1			
+argo_mole	Medium Mining	Industrial	3	4	45	26	15
+argo_moth	Medium Salvage	Industrial	3	4			
+argo_mpuv	Light Freight	Transporter	1	1	10.5	9	5
+argo_mpuv_1t	Light Freight	Transporter	1	1	10.5	9	5.5
+argo_mpuv_transport	Passenger	Transporter	1	1	10.5	9	5
+argo_raft	Medium Freight	Transporter	3	2	39.5	23	12
+argo_srv	Recovery	Support	3	1	31.5	21.5	9.5
+banu_defender	Light Fighter	Combat	2	2			
+cnou_hoverquad	Passenger	Exploration	1	1			
+cnou_mustang_alpha	Starter / Light Freight	Multi-Role	2	1	21.5	18	
+cnou_mustang_beta	Pathfinder	Exploration	2	1	21.5	18	
+cnou_mustang_delta	Light Fighter	Combat	2	1	21.5	18	
+cnou_mustang_gamma	Racing	Competition	2	1	21.5	18	
+cnou_mustang_omega	Racing	Competition	2	1	21.5	18	
+cnou_nomad	Starter / Light Freight	Transporter	2	1	27	19	10
+crus_intrepid	Starter / Light Freight	Starter	2	1	23.1	20.2	6.1
+crus_spirit_a1	Bomber	Combat	3	2	44	47.5	10
+crus_spirit_c1	Light Freight	Transporter	3	2	44	47.5	10
+crus_star_runner	Medium Freight	Transporter	4	3	51	55	19
+crus_starfighter_inferno	Heavy Fighter	Combat	3	1	27	30	6
+crus_starfighter_ion	Heavy Fighter	Combat	3	1	27	30	6
+crus_starlifter_a2	Heavy Bomber	Combat	5	8	94	70	23
+crus_starlifter_c2	Medium Freight	Transporter	5	2	94	70	23
+crus_starlifter_m2	Medium Freight	Transporter	5	3	94	70	23
+drak_buccaneer	Light Fighter	Combat	2	1	15.2	16.8	5.5
+drak_caterpillar	Medium Freight	Transporter	5	4	111.5	39.5	
+drak_clipper	Generalist	Exploration	2	1			
+drak_command_module	Transport	Transport	2	2			
+drak_corsair	Expedition	Exploration	4	4	53	30	25
+drak_cutlass_black	Light Freight / Medium Fighter	Multi-Role	3	3	37.5	26.5	11.5
+drak_cutlass_blue	Interdiction	Combat	3	3	37.5	26.5	11.5
+drak_cutlass_red	Medical	Support	3	2	37.5	26.5	11.5
+drak_cutlass_steel	Dropship	Combat	3	3	37.5	26.5	11.5
+drak_cutter	Starter / Pathfinder	Exploration	2	1	20	16	6
+drak_cutter_rambler	Expedition	Exploration	2	1	20	16	6
+drak_cutter_scout	Pathfinder	Exploration	2	1	20	16	6
+drak_dragonfly	Racing	Competition	1	1	7	2.5	2
+drak_dragonfly_pink	Racing	Competition	1	1	7	2.5	2
+drak_dragonfly_yellow	Racing	Competition	1	1	7	2.5	2
+drak_golem	Starter / Light Mining	Industrial	2	1	15.5	7	5
+drak_golem_ox	Light Freight	Industrial	2	1	15.5		5
+drak_herald	Medium Data	Transporter	2	1	24.8	12.5	9
+drak_ironclad	Heavy Freight	Transporter	5	7	117	50	25
+drak_ironclad_assault	Heavy Dropship	Combat	5	7	117	50	25
+drak_mule	Light Freight	Transporter	1	1			
+drak_vulture	Light Salvage	Industrial	2	1	34	16	9
+espr_prowler	Dropship	Combat	3	2	34	32	15
+espr_prowler_utility	Light Freight	Transporter	3	2	34	32	15
+espr_talon	Light Fighter	Combat	1	1	24		8
+espr_talon_shrike	Light Fighter	Combat	1	1	24		8
+gama_railen	Medium Freight	Transporter	5	4	52	53	67
+gama_syulen	Starter / Pathfinder	Multi-Role	3	1	16	28	25
+gama_tyilui	Snub Carrier	Transporter	5	4	52	58.8	67.2
+glsn_basher	Light Fighter	Combat	2	1	13.7	11.3	4.5
+glsn_shiv	Heavy Fighter	Combat	3	2	37.5	26.5	11.5
+grin_mdc	Anti-Air	Ground	1	1			
+grin_mtc	Passenger	Ground	1	1			
+grin_ptv	Passenger	Transporter	1	1			
+grin_roc	Light Mining	Industrial	1	1			
+grin_roc_ds	Light Mining	Industrial	1	2			
+grin_stv	Passenger	Transporter	1	2			
+grin_utv	Passenger	Transporter	1	2			
+krig_l21_wolf	Light Fighter	Combat	2	1	21.5	10.5	4.2
+krig_l22_alphawolf	Light Fighter	Combat	2	1	21.5	10.5	4.2
+krig_p52_merlin	Snub Fighter	Combat	1	1	12	7.8	3.2
+krig_p72_archimedes	Racing	Competition	1	1	12	7.8	3.2
+krig_s65_stingray	Medium Fighter	Combat	2	1			
+misc_fortune	Light Salvage	Industrial	2	1	26.5	16.5	8
+misc_freelancer	Light Freight	Transporter	3	4	38	23.5	9.5
+misc_freelancer_dur	Expedition	Exploration	3	4	38	23.5	9.5
+misc_freelancer_max	Medium Freight	Transporter	3	4	38	34	
+misc_freelancer_mis	Gunship	Combat	3	4	38	23.5	9.5
+misc_fury	Snub Fighter	Combat	1	1	7	5.4	3
+misc_fury_lx	Racing	Competition	1	1	7	5.4	3
+misc_fury_miru	Snub Fighter	Combat	1	1	7	5.4	3
+misc_hull_a	Light Freight	Transporter	2	1	30	12.5	8
+misc_hull_b	Medium Freight	Transporter	4	2	71		10.7
+misc_hull_c	Heavy Freight	Transporter	5	4	91.2	36	26.3
+misc_prospector	Light Mining	Industrial	2	1	26.5	16.5	8
+misc_razor	Racing	Competition	1	1	12.5	9	3
+misc_razor_ex	Stealth Fighter	Combat	1	1	12.5	9	3
+misc_razor_lx	Racing	Competition	1	1	12.5	9	3
+misc_reliant	Starter / Light Freight	Transporter	3	2	14.8	28.5	4.5
+misc_reliant_mako	Reporting	Support	3	2	14.8	28.5	4.5
+misc_reliant_sen	Light Science	Industrial	3	2	14.8	28.5	4.5
+misc_reliant_tana	Light Fighter	Combat	3	2	14.8	28.5	4.5
+misc_starfarer	Heavy Refueling	Support	5	8	102	48.5	24.5
+misc_starfarer_gemini	Heavy Refueling	Support	5	2	102	48.5	24.5
+misc_starlancer_max	Medium Freight	Transporter	5	4	90	60	20
+misc_starlancer_tac	Gunship	Combat	5	8	90	60	20
+misc_starlite	Light Refueling	Support	2	1	32	19.9	9.1
+mrai_guardian	Heavy Fighter	Combat	2	1	24.3	16.3	9.1
+mrai_guardian_military	Heavy Fighter	Combat	2	1	24.3	16.3	9.1
+mrai_guardian_mx	Heavy Fighter	Combat	2	1	26	17	10
+mrai_guardian_qi	Interdiction	Combat	2	1	24.3	16.3	9.1
+mrai_pulse	Pathfinder	Combat	1	1	3.5	1.5	
+mrai_pulse_lx	Racing	Combat	1	1	3.5		2.5
+orig_100i	Starter / Pathfinder	Exploration	1	1	19	12	5
+orig_125a	Light Fighter	Combat	1	1	19	12	5
+orig_135c	Light Freight	Transporter	1	1	19	12	5
+orig_300i	Luxury Touring	Exploration	2	1	27	17	8
+orig_315p	Pathfinder	Exploration	2	1	27	17	8
+orig_325a	Interceptor	Combat	2	1	27.5	17	8
+orig_350r	Racing	Competition	2	1	27	17	8
+orig_400i	Expedition	Exploration	4	3	56	32	12.5
+orig_600i	Expedition	Exploration	5	5	91.5	52	17
+orig_600i_touring	Luxury Touring	Exploration	5	5	91.5	52	17
+orig_85x	Touring	Exploration	1	2	13.5	14	4
+orig_890jump	Luxury Touring	Exploration	6	8	210	80	45
+orig_m50	Racing	Competition	1	1	11.5	11	3.5
+orig_m80	Heavy Fighter	Combat	2	1			
+orig_x1	Passenger	Exploration	1	1	5.2	1.6	1.9
+orig_x1_force	Passenger	Combat	1	1	5.2		1.9
+orig_x1_velocity	Racing	Competition	1	1	5.2	1.6	1.9
+rsi_apollo_medivac	Medical	Support	5	2	73	54	14
+rsi_apollo_triage	Medical	Support	5	2	73	54	14
+rsi_aurora_gs_cl	Light Freight	Transporter	2	1	19	8.8	4.5
+rsi_aurora_gs_es	Starter / Pathfinder	Multi-Role	2	1	19	8.8	4.5
+rsi_aurora_gs_ln	Light Fighter	Combat	2	1	19	8.8	4.5
+rsi_aurora_gs_lx	Pathfinder	Exploration	2	1	19	8.8	4.5
+rsi_aurora_gs_mr	Light Fighter	Combat	2	1	19	8.8	4.5
+rsi_aurora_gs_se	Light Fighter	Combat	2	1	19	8.8	4.5
+rsi_aurora_mk2	Starter / Light Fighter	Multi-Role	2	1			
+rsi_constellation_andromeda	Medium Freight / Gun Ship	Multi-Role	4	4	63.5	27.8	15.2
+rsi_constellation_aquila	Expedition	Exploration	4	4	63.5	27.8	15.2
+rsi_constellation_mk5_centaurus	Medium Freight / Gun Ship	Multi-Role	5	4	82.5	47.5	20.2
+rsi_constellation_phoenix	Luxury Touring	Exploration	4	4	63.5	27.8	15.2
+rsi_constellation_taurus	Medium Freight	Transporter	4	4	70	27.8	15.2
+rsi_constellation_taurus_gs_military	Medium Freight	Transporter	4	4	69	28.6	16.3
+rsi_hermes	Medium Freight	Transporter	5	2	73	58	14
+rsi_lynx	Luxury Touring	Transporter	3	2			
+rsi_mantis	Interdiction	Combat	2	1	30	17	7.5
+rsi_meteor	Medium Fighter	Combat	2	1	30	17	7.5
+rsi_perseus	Heavy Gunship	Combat	5	6	100	50	25
+rsi_polaris	Corvette	Combat	6	12	181	87	40
+rsi_salvation	Starter / Light Salvage	Industrial	2	1	14.5	8.5	4
+rsi_scorpius	Heavy Fighter	Combat	2	2			
+rsi_scorpius_antares	Heavy Fighter	Combat	2	2			
+rsi_scorpius_stealth	Heavy Fighter	Combat	2	2			
+rsi_skylark	Snub Fighter	Combat	1	1	7	6.5	3.5
+rsi_ursa_medivac	Medical	Support	3	2			
+rsi_ursa_medivac_stealth	Medical	Support	3	2			
+rsi_ursa_rover	Pathfinder	Exploration	3	2			
+rsi_zeus_cl	Medium Freight	Transporter	3	3	46	35	9
+rsi_zeus_es	Expedition	Exploration	3	3	46	35	9
+tmbl_cyclone	Passenger	Combat	1	1			
+tmbl_cyclone_aa	Anti-Air	Combat	1	1			
+tmbl_cyclone_mt	Anti-Air	Combat	1	1			
+tmbl_cyclone_rc	Racing	Competition	1	1			
+tmbl_cyclone_rn	Pathfinder	Exploration	1	1			
+tmbl_cyclone_tr	Anti-Vehicle	Combat	1	1			
+tmbl_nova	Heavy Tank	Combat	4	1			
+tmbl_storm	Light Tank	Combat	4	1			
+tmbl_storm_aa	Light Tank	Combat	4	1			
+vncl_blade	Light Fighter	Combat	2	1	20.5	16.5	5.5
+vncl_glaive	Medium Fighter	Combat	3	1	33	24	9
+vncl_mauler	Destroyer	Combat	10	19	425		112
+vncl_scythe	Medium Fighter	Combat	3	1	33	24	9
+vncl_stinger	Heavy Fighter	Combat	3	1	36	32	11
+xian_nox	Racing	Competition	1	1	5.2	1.4	1.3
+xian_nox_kue	Racing	Competition	1	1	5.2	1.4	1.3
+xian_scout	Light Fighter	Combat	3	1			
+xnaa_santokyai	Medium Fighter	Combat	2	1	24	23	23

@@ -10,7 +10,7 @@
 
     <!-- allowBackup off: the access token stays on this device. -->
     <application
-        android:label="ScCoPilot"
+        android:label="SC Co-Pilot"
         android:icon="@mipmap/icon"
         android:allowBackup="false"
         android:hasCode="false"
