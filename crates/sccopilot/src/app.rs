@@ -162,10 +162,15 @@ pub struct CoPilot {
     pub screen: usize,
     /// The layout editor is on.
     pub editing: bool,
+    /// The canvas editor ([crate::canvasview]).
+    pub editor: crate::canvasview::Editor,
     /// Drawing a block alone in its own window (the MFDs then fill it, without a card).
     pub bare: bool,
     /// Own windows by title: whether they are drawn borderless now (pinned ones are).
     pub borderless: std::collections::HashMap<String, bool>,
+    /// Own windows by title: whether they leave the keyboard to the game, and when they were
+    /// last told.
+    pub passive: std::collections::HashMap<String, (bool, Instant)>,
     /// The own windows drawn this frame (a closed one forgets its border state).
     pub windows_shown: std::collections::HashSet<String>,
     /// A screen being renamed and the text so far.
@@ -292,9 +297,11 @@ impl CoPilot {
             .unwrap_or(0);
         Self {
             screen,
-            editing: false,
+            editing: cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_EDIT").is_some(),
+            editor: Default::default(),
             bare: false,
             borderless: Default::default(),
+            passive: Default::default(),
             windows_shown: Default::default(),
             rename: None,
             draft: settings.clone(),
@@ -1417,6 +1424,16 @@ impl eframe::App for CoPilot {
                 .frame(tray)
                 .show(root, |ui| self.tray(ui, &mut ops));
         }
+        if let Some(si) = self.edited_canvas() {
+            let tools = egui::Frame::new()
+                .fill(sc_ui::col::bg())
+                .inner_margin(egui::Margin::symmetric(10, 4));
+            egui::Panel::right("canvas-tools")
+                .resizable(false)
+                .exact_size(300.0)
+                .frame(tools)
+                .show(root, |ui| self.canvas_tools(ui, si, &mut ops));
+        }
         let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
         egui::CentralPanel::default().frame(page).show(root, |ui| {
             if offline {
@@ -1434,6 +1451,7 @@ impl eframe::App for CoPilot {
             self.floating_windows(&ctx);
             let shown = std::mem::take(&mut self.windows_shown);
             self.borderless.retain(|t, _| shown.contains(t));
+            self.passive.retain(|t, _| shown.contains(t));
         }
         self.settings_window(&ctx);
     }

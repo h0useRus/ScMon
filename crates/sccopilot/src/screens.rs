@@ -9,6 +9,7 @@ use egui::{
 use sc_ui::{Skinned as _, col, icon};
 
 use crate::app::CoPilot;
+use crate::canvas::Canvas;
 use crate::layout::{self, Op, Target};
 use crate::settings;
 use crate::ship::Do;
@@ -77,7 +78,7 @@ impl CoPilot {
     }
 
     /// Draws one block.
-    fn block(&mut self, id: &str, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    pub(crate) fn block(&mut self, id: &str, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         match id {
             "mfd-1" => self.mfd(ui, todo, "mfd-1"),
             "mfd-2" => self.mfd(ui, todo, "mfd-2"),
@@ -94,6 +95,15 @@ impl CoPilot {
 
     /// Draws screen `si` in the space left in `ui`; editor changes go to `ops`.
     pub fn screen_ui(&mut self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
+        if self
+            .settings
+            .layout
+            .screens
+            .get(si)
+            .is_some_and(|s| s.canvas.is_some())
+        {
+            return self.canvas_ui(ui, si, ops);
+        }
         let mut todo = Vec::new();
         let mut rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
@@ -435,11 +445,39 @@ impl CoPilot {
         }
     }
 
+    /// The button that makes a canvas: empty, or from the template for wide displays; as large as
+    /// the widest display.
+    fn new_canvas(&self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+        let text = format!("{}  {}", icon::FRAME_CORNERS, self.tr("canvas-new"));
+        ui.menu_button(text, |ui| {
+            let wide = crate::platform::monitors()
+                .into_iter()
+                .map(|m| [m[2], m[3]])
+                .max_by(|a, b| (a[0] / a[1]).total_cmp(&(b[0] / b[1])))
+                .unwrap_or([1920.0, 720.0]);
+            if ui.button(self.tr("canvas-wide")).clicked() {
+                ops.push(Op::AddCanvas(
+                    self.tr("canvas-wide-name"),
+                    Canvas::wide(wide),
+                ));
+                ui.close();
+            }
+            if ui.button(self.tr("canvas-empty")).clicked() {
+                ops.push(Op::AddCanvas(self.tr("canvas-title"), Canvas::new(wide)));
+                ui.close();
+            }
+        });
+    }
+
     /// The editor's tray: hidden blocks to drag back, and the editor's buttons.
     pub fn tray(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+        // A canvas has its own list of elements ([Self::canvas_tools]).
+        let canvas = self
+            .shown_screen()
+            .is_some_and(|si| self.settings.layout.screens[si].canvas.is_some());
         let resp = sc_ui::boxed(ui, 4, egui::Margin::symmetric(10, 8), |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
+            let blocks = |ui: &mut egui::Ui| {
                 ui.label(
                     RichText::new(format!("{}  {}", icon::LAYOUT, self.tr("layout-tray")))
                         .color(col::muted())
@@ -463,11 +501,14 @@ impl CoPilot {
                         ops.push(Op::Move(id.clone(), Target::Screen(si)));
                     }
                 }
-            });
-            ui.add_space(4.0);
+            };
+            if !canvas {
+                ui.horizontal_wrapped(blocks);
+                ui.add_space(4.0);
+            }
             ui.add(
                 egui::Label::new(
-                    RichText::new(self.tr("layout-hint"))
+                    RichText::new(self.tr(if canvas { "canvas-hint" } else { "layout-hint" }))
                         .color(col::muted())
                         .size(11.0),
                 )
@@ -482,26 +523,29 @@ impl CoPilot {
                     {
                         self.editing = false;
                     }
-                    if ui
-                        .button(format!(
-                            "{}  {}",
-                            icon::ARROW_COUNTER_CLOCKWISE,
-                            self.tr("layout-reset")
-                        ))
-                        .clicked()
+                    // Not beside a canvas: it would take that away too.
+                    if !canvas
+                        && ui
+                            .button(format!(
+                                "{}  {}",
+                                icon::ARROW_COUNTER_CLOCKWISE,
+                                self.tr("layout-reset")
+                            ))
+                            .clicked()
                     {
                         self.settings.layout = layout::Layout::default();
                         self.screen = 0;
                         self.settings.page = self.settings.layout.screens[0].id.clone();
                         settings::save(&self.settings);
                     }
-                    if ui
-                        .button(format!(
-                            "{}  {}",
-                            icon::COLUMNS,
-                            self.tr("layout-add-column")
-                        ))
-                        .clicked()
+                    if !canvas
+                        && ui
+                            .button(format!(
+                                "{}  {}",
+                                icon::COLUMNS,
+                                self.tr("layout-add-column")
+                            ))
+                            .clicked()
                     {
                         // The screen in the main window, not a detached one.
                         if let Some(si) = self.shown_screen() {
@@ -525,6 +569,7 @@ impl CoPilot {
                     } else if r.clicked() {
                         ops.push(Op::AddScreen(String::new()));
                     }
+                    self.new_canvas(ui, ops);
                 });
             });
         })
@@ -568,8 +613,12 @@ impl CoPilot {
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             let saved = s.window;
             let pin_tip = self.tr("window-on-top");
+            // A canvas has its own margins.
+            let margin = if s.canvas.is_some() { 0 } else { 10 };
             ctx.show_viewport_immediate(vid, b, |root, _| {
-                let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
+                let page = egui::Frame::new()
+                    .fill(sc_ui::col::bg())
+                    .inner_margin(margin);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
                     drag_window(ui, on_top, ("drag-screen", si));
                     self.screen_ui(ui, si, &mut ops);
@@ -615,13 +664,22 @@ impl CoPilot {
         self.apply_ops(ops);
     }
 
-    /// A pinned window without the thin border Windows draws around it; once per change (and
-    /// until the window exists).
+    /// A pinned window without the thin border Windows draws around it, once per change (and
+    /// until the window exists); and it does not take the keyboard.
     fn window_border(&mut self, title: &str, on_top: bool) {
         self.windows_shown.insert(title.to_string());
         if self.borderless.get(title) != Some(&on_top) && crate::platform::borderless(title, on_top)
         {
             self.borderless.insert(title.to_string(), on_top);
+        }
+        // A click or a tap on a pinned window leaves the keyboard to the game. Said again now and
+        // then: a change of the window (its place, its level) takes that back.
+        let passive = on_top && !self.editing;
+        let told = self.passive.get(title);
+        if told.is_none_or(|(p, at)| *p != passive || at.elapsed().as_millis() > 500) {
+            crate::platform::passive(title, passive);
+            let now = std::time::Instant::now();
+            self.passive.insert(title.to_string(), (passive, now));
         }
     }
 
@@ -809,11 +867,17 @@ fn pin(
 
 /// In a pinned window, without a title bar: dragging anywhere the content does not take moves
 /// it. Call before drawing the content, so its own widgets stay on top.
-fn drag_window(ui: &mut egui::Ui, on: bool, key: impl std::hash::Hash + std::fmt::Debug) {
+pub(crate) fn drag_window(
+    ui: &mut egui::Ui,
+    on: bool,
+    key: impl std::hash::Hash + std::fmt::Debug,
+) {
     if on {
         let resp = ui.interact(ui.max_rect(), Id::unique(key), Sense::drag());
-        // The left button only: a right click stays a click (it turns an MFD's page).
-        if resp.drag_started_by(egui::PointerButton::Primary) {
+        // The left button only: a right click stays a click (it turns an MFD's page). Never by a
+        // finger: one that slips on a touch screen must not take the window along.
+        let finger = ui.input(|i| i.any_touches());
+        if resp.drag_started_by(egui::PointerButton::Primary) && !finger {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
     }

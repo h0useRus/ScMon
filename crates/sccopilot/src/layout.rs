@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::canvas::{Canvas, Edit};
+
 /// Every block: its id (saved in the settings) and the i18n key of its name.
 pub const BLOCKS: &[(&str, &str)] = &[
     ("mfd-1", "block-mfd-1"),
@@ -77,6 +79,9 @@ pub struct Screen {
     pub window: Option<[f32; 4]>,
     /// That window above all others; `None`: as the settings' always on top.
     pub on_top: Option<bool>,
+    /// Elements placed freely instead of the columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<Canvas>,
 }
 
 /// A block shown in its own window; its place on the screen waits for it.
@@ -227,6 +232,12 @@ pub enum Op {
     ScreenOnTop(usize, bool),
     /// A block's own window above all others.
     BlockOnTop(String, bool),
+    /// A new canvas of the user's.
+    AddCanvas(String, Canvas),
+    /// A change on canvas `s`.
+    Canvas(usize, Edit),
+    /// Screen `s` in its own window that fills this place (a display), above all others.
+    Fill(usize, [f32; 4]),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -281,6 +292,9 @@ impl Layout {
             }
             if s.columns.is_empty() {
                 s.columns.push(col(1.0, Vec::new()));
+            }
+            if let Some(c) = &mut s.canvas {
+                c.normalize();
             }
         }
         self.hidden
@@ -451,6 +465,24 @@ impl Layout {
                     f.on_top = Some(on);
                 }
             }
+            Op::AddCanvas(name, canvas) => {
+                self.add_screen(name, vec![col(1.0, Vec::new())]);
+                if let Some(s) = self.screens.last_mut() {
+                    s.canvas = Some(canvas);
+                }
+            }
+            Op::Canvas(s, edit) => {
+                if let Some(c) = self.screens.get_mut(s).and_then(|s| s.canvas.as_mut()) {
+                    c.apply(edit);
+                }
+            }
+            Op::Fill(s, at) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.detached = true;
+                    sc.on_top = Some(true);
+                    sc.window = Some(at);
+                }
+            }
         }
         // A block that left every screen (its screen removed, swapped out to the tray) stops
         // floating.
@@ -543,7 +575,11 @@ impl Layout {
                 rows.push(row(h, &[id]));
             }
             Target::Screen(s) => {
+                // A canvas takes its elements from its own list.
                 let Some(c) = self.screens.get(s).and_then(|sc| {
+                    if sc.canvas.is_some() {
+                        return None;
+                    }
                     sc.columns
                         .iter()
                         .enumerate()
@@ -927,6 +963,24 @@ mod tests {
         assert!(l.apply(Op::Move("session-info".into(), Target::NewScreen)));
         assert!(l.hidden.is_empty());
         every_block_once(&l);
+    }
+
+    #[test]
+    fn a_canvas_beside_the_other_screens() {
+        let mut l = Layout::default();
+        assert!(l.apply(Op::AddCanvas("Wide".into(), Canvas::wide([2608.0, 720.0]))));
+        let s = l.screens.len() - 1;
+        // The blocks of the other screens stay where they are.
+        every_block_once(&l);
+        assert!(!l.apply(Op::Move("emotes".into(), Target::Screen(s))));
+        assert!(l.apply(Op::Canvas(s, Edit::Add("emotes".into(), None))));
+        assert!(l.apply(Op::Fill(s, [545.0, 1440.0, 2608.0, 720.0])));
+        assert!(l.screens[s].detached);
+        let before = l.clone();
+        l.normalize();
+        assert_eq!(l, before, "already normal");
+        let back: Layout = toml::from_str(&toml::to_string_pretty(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
     }
 
     #[test]

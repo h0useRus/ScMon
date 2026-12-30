@@ -11,7 +11,7 @@ use crate::app::{CoPilot, cell_card};
 use crate::ship::Do;
 
 /// Caption, the game's action, icon.
-type Item = (&'static str, &'static str, &'static str);
+pub type Item = (&'static str, &'static str, &'static str);
 
 pub const CHARACTER: [Item; 6] = [
     ("MOBIGLAS", "mobiglas", icon::DEVICE_MOBILE),
@@ -75,6 +75,16 @@ pub const EMOTES: [(&str, &[Item]); 3] = [
     ),
 ];
 
+/// The tile that sends this action.
+pub fn item(action: &str) -> Option<Item> {
+    let emotes = EMOTES.iter().flat_map(|(_, l)| l.iter());
+    CHARACTER
+        .iter()
+        .chain(emotes)
+        .find(|(_, a, _)| *a == action)
+        .copied()
+}
+
 /// Emote tiles per row.
 const PER_ROW: usize = 9;
 
@@ -89,7 +99,7 @@ impl CoPilot {
     }
 
     /// One tile: the icon large, the caption under it; a tap sends the action.
-    fn icon_tile(&self, ui: &mut egui::Ui, r: Rect, item: Item, todo: &mut Vec<Do>) {
+    pub(crate) fn icon_tile(&self, ui: &mut egui::Ui, r: Rect, item: Item, todo: &mut Vec<Do>) {
         let (label, action, glyph) = item;
         let can = self.can(action);
         let resp = ui.interact(

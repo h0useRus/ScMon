@@ -208,6 +208,64 @@ pub fn borderless(_title: &str, _on: bool) -> bool {
     true
 }
 
+/// The window of ours with this title does not become the active one when it is clicked or
+/// tapped (`on`), so the game keeps the keyboard; or it does again.
+#[cfg(windows)]
+pub fn passive(title: &str, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_APPWINDOW,
+        WS_EX_NOACTIVATE,
+    };
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the title lives here; the window is found by it and only its style changed.
+    unsafe {
+        let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) else {
+            return;
+        };
+        let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        // Such a window would leave the taskbar without the second style.
+        let bits = (WS_EX_NOACTIVATE | WS_EX_APPWINDOW).0 as isize;
+        let new = if on {
+            old | bits
+        } else {
+            old & !(WS_EX_NOACTIVATE.0 as isize)
+        };
+        if new != old {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn passive(_title: &str, _on: bool) {}
+
+/// The displays: x, y, width, height in pixels, as they lie on the desktop. Empty where they are
+/// not known.
+#[cfg(windows)]
+pub fn monitors() -> Vec<[f32; 4]> {
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    use windows::core::BOOL;
+    unsafe extern "system" fn each(_: HMONITOR, _: HDC, r: *mut RECT, to: LPARAM) -> BOOL {
+        // SAFETY: Windows gives a valid rectangle, `to` is the vector below for the whole call.
+        let (r, to) = unsafe { (&*r, &mut *(to.0 as *mut Vec<[f32; 4]>)) };
+        to.push([r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32));
+        true.into()
+    }
+    let mut list: Vec<[f32; 4]> = Vec::new();
+    // SAFETY: the vector outlives the call.
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut list as isize));
+    }
+    list
+}
+
+#[cfg(not(windows))]
+pub fn monitors() -> Vec<[f32; 4]> {
+    Vec::new()
+}
+
 #[cfg(target_os = "android")]
 pub use crate::android::Player;
 

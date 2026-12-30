@@ -7,6 +7,8 @@ mod actions;
 mod android;
 mod app;
 mod bio;
+mod canvas;
+mod canvasview;
 mod character;
 mod connect;
 #[cfg(debug_assertions)]
