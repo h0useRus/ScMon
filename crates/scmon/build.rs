@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 fn main() {
+    write_ships(&PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("ships.rs"));
     // gRPC client and server (the server is for scmon-mock) from the game's schema.
     println!("cargo:rerun-if-changed=proto");
     let protoc = protoc_bin_vendored::protoc_bin_path().expect("vendored protoc");
@@ -41,6 +42,39 @@ fn main() {
             .set("ProductVersion", &version);
         res.compile().expect("failed to embed Windows resources");
     }
+}
+
+/// The views of the ships in assets/ships as (name, WebP bytes), sorted by name: `SHIPS` from the
+/// top, `SIDES` and `FRONTS`.
+fn write_ships(out: &std::path::Path) {
+    let dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets/ships");
+    let mut src = String::new();
+    for (name, dir) in [
+        ("SHIPS", dir.clone()),
+        ("SIDES", dir.join("side")),
+        ("FRONTS", dir.join("front")),
+    ] {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .expect("assets/ships")
+            .filter_map(|e| {
+                let name = e.ok()?.file_name().into_string().ok()?;
+                name.strip_suffix(".webp").map(str::to_string)
+            })
+            .collect();
+        names.sort();
+        src += &format!("static {name}: &[(&str, &[u8])] = &[\n");
+        for n in &names {
+            let path = dir.join(format!("{n}.webp"));
+            println!("cargo:rerun-if-changed={}", path.display());
+            src += &format!(
+                "    ({n:?}, include_bytes!({:?})),\n",
+                path.display().to_string()
+            );
+        }
+        src += "];\n";
+    }
+    std::fs::write(out, src).expect("writing ships.rs");
 }
 
 /// Multi-size .ico of the emblem on a filled circle of `rgb`.

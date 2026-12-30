@@ -27,7 +27,7 @@ use scmon_model::{
     Quantum, Shields, VehicleKind,
 };
 
-use crate::flight::fmt_dist;
+use crate::units;
 
 /// What the display shows; every part copes with missing data.
 pub struct PfdData<'a> {
@@ -316,13 +316,24 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
 
     // Speed tape (km/h on the ground) and trend arrow.
     let acc = speed.map_or(0.0, |s| speed_trend(ui.ctx(), t, s));
-    let (unit, title) = if ground_view {
-        (3.6, "SPD km/h")
+    let shown_in = units::current();
+    let (unit, name) = if ground_view {
+        shown_in.drive_speed()
     } else {
-        (1.0, "SPD m/s")
+        shown_in.flight_speed()
     };
+    let (high, high_name) = shown_in.height();
     let shown = speed.map(|s| s * unit);
-    tape(&p, spd, shown, Side::Speed, fs, None, title, 10.0);
+    tape(
+        &p,
+        spd,
+        shown,
+        Side::Speed,
+        fs,
+        None,
+        &format!("SPD {name}"),
+        10.0,
+    );
     // The speed limiter on: SPD boxed in cyan under the speed tape (the game may send it active
     // without enabled).
     if d.assists
@@ -364,7 +375,16 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
         .filter(|v| v.is_finite())
         .map(|v| smooth(&ctx, "vs", v, false));
     if ground_view {
-        tape(&p, alt, altitude, Side::Altitude, fs, None, "ELEV m", 20.0);
+        tape(
+            &p,
+            alt,
+            altitude.map(|a| a * high),
+            Side::Altitude,
+            fs,
+            None,
+            &format!("ELEV {high_name}"),
+            20.0 * high.round(),
+        );
         let slope = speed.zip(vs).map(|(s, v)| path_angle_deg(s, v));
         ground_panel(&p, centre, heading_deg, slope, radar, d.kind, fs);
         return;
@@ -402,16 +422,16 @@ pub fn pfd(ui: &mut egui::Ui, rect: Rect, d: &PfdData, t: f64) {
     if air > 0.5 {
         let mut ap = p.clone();
         ap.multiply_opacity(air * 2.0 - 1.0);
-        let terrain = near.altitude.zip(near.radar).map(|(a, r)| a - r);
+        let terrain = near.altitude.zip(near.radar).map(|(a, r)| (a - r) * high);
         tape(
             &ap,
             alt,
-            near.altitude,
+            near.altitude.map(|a| a * high),
             Side::Altitude,
             fs,
             terrain,
-            "ALT m",
-            20.0,
+            &format!("ALT {high_name}"),
+            20.0 * high.round(),
         );
         vertical_speed(&ap, vsi, near.vs, near.radar, fs);
     } else {
@@ -766,9 +786,13 @@ fn fuel_readout(p: &Painter, r: Rect, d: &PfdData, fs: f32) {
     }
 }
 
-/// A message in one line, cut to `width`: a contract's title may be long.
+/// A message in one line, smaller where it is a little too wide, then cut to `width`: a contract's
+/// title may be long.
 fn message_text(p: &Painter, m: &ActiveMessage, size: f32, width: f32) -> Arc<egui::Galley> {
     let color = sc_ui::message_color(m);
+    let full = p.layout_no_wrap(m.text.clone(), font(size), color).size().x;
+    // A hair under it: letters do not scale exactly.
+    let size = size * (width / full.max(1.0) * 0.98).clamp(0.7, 1.0);
     let mut job = LayoutJob::simple_singleline(m.text.clone(), font(size), color);
     job.wrap = TextWrapping::truncate_at_width(width.max(size));
     p.layout_job(job)
@@ -1115,10 +1139,11 @@ fn ground_panel(
     if kind == VehicleKind::Gravlev
         && let Some(h) = radar
     {
+        let (k, unit) = units::current().height();
         p.text(
             pos2(r.right() - 6.0, sr.top()),
             Align2::RIGHT_TOP,
-            format!("HOVER {h:.1} m"),
+            format!("HOVER {:.1} {unit}", h * k),
             font(fs * 0.85),
             col::ok(),
         );
@@ -1162,8 +1187,10 @@ fn tape(
     let ppu = (r.height() - fs * 1.5) / (7.0 * step);
     let y = |u: f32| r.center().y - (u - v) * ppu;
     let label = |u: f32| {
-        if u.abs() >= 100_000.0 {
-            fmt_dist(u)
+        let (k, _) = units::current().height();
+        // From 100 km on as a distance; mph are none.
+        if u.abs() >= 100_000.0 * k && (side == Side::Altitude || k == 1.0) {
+            units::current().distance(u / k)
         } else {
             format!("{u:.0}")
         }
@@ -1287,9 +1314,15 @@ fn vertical_speed(p: &Painter, r: Rect, vs: Option<f32>, radar: Option<f32>, fs:
     let c = r.center().y;
     // Room for the title band above and the values at both ends.
     let half = (r.height() / 2.0 - fs * 3.4).max(10.0);
-    for m in [5.0f32, 10.0, 20.0, 50.0] {
+    let (k, _) = units::current().height();
+    // Round values in the units shown, up to about 50 m/s.
+    let marks = match units::current() {
+        units::Units::Metric => [5.0f32, 10.0, 20.0, 50.0],
+        units::Units::Imperial => [15.0, 30.0, 60.0, 150.0],
+    };
+    for m in marks {
         for s in [1.0f32, -1.0] {
-            let y = c - vsi_pos(m * s) * half;
+            let y = c - vsi_pos(m * s / k) * half;
             p.line_segment(
                 [pos2(r.left() + 2.0, y), pos2(r.left() + 8.0, y)],
                 Stroke::new(1.0, col::text()),
@@ -1329,7 +1362,7 @@ fn vertical_speed(p: &Painter, r: Rect, vs: Option<f32>, radar: Option<f32>, fs:
         p.text(
             pos2(r.center().x, y),
             Align2::CENTER_CENTER,
-            format!("{v:+.0}"),
+            format!("{:+.0}", v * k),
             font(fs * 0.9),
             color,
         );
@@ -1497,7 +1530,7 @@ fn attitude(
         p.text(
             pos2(r.center().x, r.bottom() - fs * 1.6),
             Align2::CENTER_CENTER,
-            format!("{ra:.0}"),
+            format!("{:.0}", ra * units::current().height().0),
             font(fs * 1.6),
             color,
         );

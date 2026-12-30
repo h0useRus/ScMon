@@ -28,7 +28,7 @@ macro_rules! reads {
         )*
 
         #[derive(OpenApi)]
-        #[openapi(paths($($name,)* events, shards, raw, values, clip))]
+        #[openapi(paths($($name,)* events, shards, raw, values, clip, model, picture))]
         pub struct ReadDoc;
 
         pub fn routes() -> Router<Ctx> {
@@ -39,6 +39,8 @@ macro_rules! reads {
                 .route("/telemetry/raw", get(raw))
                 .route("/values", get(values))
                 .route("/vehicle/messages/clips/{clip}", get(clip))
+                .route("/vehicle/model", get(model))
+                .route("/vehicle/model/images/{id}/{view}", get(picture))
         }
     };
 }
@@ -170,6 +172,54 @@ pub async fn clip(
     }
     let kind = (CONTENT_TYPE, "audio/wav".to_string());
     Ok(([kind, (ETAG, tag)], wav).into_response())
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ModelQuery {
+    /// Class name, e.g. `DRAK_Cutlass_Black`.
+    class: Option<String>,
+    /// Display name, for a class that is not known.
+    name: Option<String>,
+}
+
+/// What SC Monitor knows of a vehicle's model: role, career, size, crew, dimensions and its views.
+/// Of the vehicle the player sits in, or of the one asked for.
+#[utoipa::path(get, path = "/vehicle/model", tag = "Vehicle", params(ModelQuery),
+    responses((status = 200, body = VehicleModel), (status = 404, body = ApiError)))]
+pub async fn model(
+    State(c): State<Ctx>,
+    Query(q): Query<ModelQuery>,
+) -> Result<Json<VehicleModel>, Fail> {
+    let (class, name) = if q.class.is_none() && q.name.is_none() {
+        let v = View::new(&c.hub).vehicle().data;
+        v.map(|v| (v.class_name, v.name)).unwrap_or_default()
+    } else {
+        (q.class.unwrap_or_default(), q.name.unwrap_or_default())
+    };
+    crate::ships::model(&class, &name)
+        .map(Json)
+        .ok_or_else(|| Fail::not_found("no such model"))
+}
+
+/// A view of a model: a grey WebP image on black, its brightness meant as opacity, to be drawn in
+/// any color. With its `ETag` (the tag in `images` of `/vehicle/model`) in `If-None-Match` it
+/// answers 304 while it is the same.
+#[utoipa::path(get, path = "/vehicle/model/images/{id}/{view}", tag = "Vehicle",
+    params(("id" = String, Path, description = "`id` of `/vehicle/model`"),
+        ("view" = String, Path, description = "`top`, `side` or `front`")),
+    responses((status = 200, content_type = "image/webp"), (status = 304),
+        (status = 404, body = ApiError)))]
+pub async fn picture(
+    Path((id, view)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, Fail> {
+    let file = crate::ships::picture(&id, &view).ok_or_else(|| Fail::not_found("no such image"))?;
+    let tag = format!("\"{}\"", crate::ships::tag(file));
+    if headers.get(IF_NONE_MATCH).is_some_and(|h| *h == *tag) {
+        return Ok((StatusCode::NOT_MODIFIED, [(ETAG, tag)]).into_response());
+    }
+    let kind = (CONTENT_TYPE, "image/webp".to_string());
+    Ok(([kind, (ETAG, tag)], file).into_response())
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

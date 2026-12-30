@@ -144,11 +144,12 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
     let grav = v.map(|v| v.gravity_g);
     let pres = v.map(|v| hpa(v.pressure));
     let dash = || "—".to_string();
+    let units = crate::units::current();
     let items: [(&str, String, &str, Color32); 3] = [
         (
             "EXT",
-            ext.map_or_else(dash, |c| format!("{c:.0}")),
-            "°C",
+            ext.map_or_else(dash, |c| format!("{:.0}", units.temperature(c))),
+            units.temperature_unit(),
             ext.map_or(col::muted(), |c| {
                 if (-20.0..=45.0).contains(&c) {
                     col::text()
@@ -165,8 +166,8 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
         ),
         (
             "PRESS",
-            pres.map_or_else(dash, |p| format!("{p:.0}")),
-            "hPa",
+            pres.map_or_else(dash, |p| units.pressure(p).0),
+            units.pressure(0.0).1,
             pres.map_or(col::muted(), |_| col::text()),
         ),
     ];
@@ -219,7 +220,9 @@ impl Ring {
             title: "BODY TEMP",
             glyph: icon::THERMOMETER,
             fill: c.map(|c| ((c - 30.0) / 12.0).clamp(0.0, 1.0)),
-            value: c.map_or("—".into(), |c| format!("{c:.1}°")),
+            value: c.map_or("—".into(), |c| {
+                format!("{:.1}°", crate::units::current().temperature(c))
+            }),
             color,
             blink: color == col::bad(),
         }

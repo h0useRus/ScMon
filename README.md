@@ -72,7 +72,8 @@ lights, landing gear, power, IFCS assists, quantum drive.
     ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
     arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
     (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
-    journal) and WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches).
+    journal), WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches)
+    and SHIP (three views with the dimensions, role, size and crew).
   - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
@@ -136,6 +137,9 @@ the community projects [verse-data-gateway](https://github.com/zolij/verse-data-
 
 The scan signatures are read with the table and the digit reader of Smart Citizen (Copyright 2026 Osiris DevWorks,
 LLC, Apache License 2.0), ported to Rust: see [NOTICE](NOTICE).
+
+The ship holograms are made from the pictures of [Hullprint](https://github.com/voidput/hullprint) by
+[SC ORG LABS](https://github.com/voidput).
 
 The overlay's fonts are ScMon HUD, made from Chakra Petch (`tools/font/make.py`), and Exo 2, both under the SIL Open Font
 License 1.1 (see [NOTICE](NOTICE)).

@@ -216,6 +216,8 @@ fn refused(status: u16, code: &'static str, message: &str) -> Response {
 
 /// The recordings of the messages, served to whoever may read those.
 const CLIPS: &str = "vehicle/messages/clips/";
+/// The views of the vehicles, served to whoever may read the vehicle.
+const PICTURES: &str = "vehicle/model/images/";
 
 /// The scope a request needs by its method and path; `None`: the handler checks (streams of
 /// several resources, `/values`, the WebSocket, game actions by name) or not an API path.
@@ -231,6 +233,7 @@ fn needed(method: &axum::http::Method, path: &str) -> Option<&'static str> {
             "system/config" => CONFIG,
             "stream" | "values" | "ws" => return None,
             r if r.starts_with(CLIPS) => read_scope("vehicle/messages"),
+            r if r == "vehicle/model" || r.starts_with(PICTURES) => read_scope("vehicle"),
             r if is_resource(r) => read_scope(r),
             r => match r.strip_suffix("/stream") {
                 Some(one) if is_resource(one) => read_scope(one),
@@ -365,6 +368,8 @@ mod tests {
             "/player/vitals",
             "/vehicle/lights",
             "/vehicle/messages/clips/{clip}",
+            "/vehicle/model",
+            "/vehicle/model/images/{id}/{view}",
             "/wallet",
             "/stream",
             "/ws",
@@ -393,6 +398,12 @@ mod tests {
             n(Method::GET, "/api/v1/vehicle/messages/clips/hit"),
             Some("vehicle.status.read")
         );
+        for p in ["model", "model/images/drak_corsair/top"] {
+            assert_eq!(
+                n(Method::GET, &format!("/api/v1/vehicle/{p}")),
+                Some("vehicle.status.read")
+            );
+        }
         assert_eq!(n(Method::GET, "/api/v1/nonsense"), Some(CONFIG));
         assert_eq!(
             n(Method::PATCH, "/api/v1/vehicle/lights"),

@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, RichText};
 use sc_ui::icon;
-use scmon_model::{ActiveMessage, Message, Switches, Voice};
+use scmon_model::{ActiveMessage, Message, Switches, Units, Voice};
 
 use super::{MUTED, ScMonApp};
 
@@ -126,15 +126,23 @@ impl ScMonApp {
         let worse = Message::ALL.into_iter().find(|c| c.milder() == Some(m));
         let min = worse.map_or(t.min, |c| other(c) + t.step);
         let max = m.milder().map_or(t.max, |low| other(low) - t.step);
-        let mut value = other(m);
+        // Kept in metres whatever is shown; a round step in feet is about as large.
+        let feet = t.unit == " m" && self.draft.general.units == Units::Imperial;
+        let (k, step, unit) = if feet {
+            (Units::Imperial.height().0, (t.step / 5.0) * 10.0, " ft")
+        } else {
+            (1.0, t.step, t.unit)
+        };
+        let mut value = other(m) * k;
         let field = sc_ui::Spin::new(&mut value)
-            .range(min..=max.max(min))
-            .step(t.step)
+            .range(min * k..=max.max(min) * k)
+            .step(step)
             .decimals(0)
-            .suffix(t.unit)
+            .suffix(unit)
             .width(86.0);
         if ui.add(field).changed() {
-            on.threshold = Some(value).filter(|v| *v != t.default);
+            let value = value / k;
+            on.threshold = Some(value).filter(|v| (v - t.default).abs() > 0.4);
         }
     }
 }

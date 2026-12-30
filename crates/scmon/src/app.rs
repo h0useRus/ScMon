@@ -44,6 +44,26 @@ pub(crate) fn new_issue_url() -> String {
     format!("{REPO_URL}/issues/new?body={encoded}")
 }
 
+/// Asks for a star on GitHub, a week after the first use. Debug builds show the box at once with
+/// `SCMON_STAR=1`.
+fn star_prompt() -> sc_ui::StarPrompt {
+    if cfg!(debug_assertions) && std::env::var_os("SCMON_STAR").is_some() {
+        return sc_ui::StarPrompt::preview();
+    }
+    sc_ui::StarPrompt::new(crate::settings::data_dir().map(Into::into))
+}
+
+/// The page the window opens with; in debug builds `SCMON_PAGE=messages` shows that one
+/// (tools/promo/shots.ps1).
+fn first_page() -> Page {
+    let page = std::env::var("SCMON_PAGE").unwrap_or_default();
+    match page.as_str() {
+        "messages" if cfg!(debug_assertions) => Page::Messages,
+        "general" if cfg!(debug_assertions) => Page::General,
+        _ => Page::Status,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Status,
@@ -102,6 +122,8 @@ pub struct ScMonApp {
     updater: crate::update::Updater,
     /// The logo of the About page.
     logo: about::Logo,
+    /// The box asking for a star on GitHub.
+    star: sc_ui::StarPrompt,
     /// The new token dialog, while open.
     token_editor: Option<access::ScopeChoice>,
     /// A token just made, shown once.
@@ -178,7 +200,7 @@ impl ScMonApp {
             hub,
             i18n,
             window,
-            page: Page::Status,
+            page: first_page(),
             draft: settings,
             ports_text: String::new(),
             headers_text: String::new(),
@@ -192,6 +214,7 @@ impl ScMonApp {
             drawn: false,
             updater: Default::default(),
             logo: about::Logo::default(),
+            star: star_prompt(),
             token_editor: None,
             new_token: None,
             consent: None,
@@ -852,6 +875,22 @@ impl ScMonApp {
                     }
                 });
         });
+        ui.horizontal(|ui| {
+            ui.label(self.tr("general-units"));
+            let name = |u| match u {
+                Units::Metric => self.tr("units-metric"),
+                Units::Imperial => self.tr("units-imperial"),
+            };
+            let names = Units::ALL.map(|u| (u, name(u)));
+            egui::ComboBox::from_id_salt("units")
+                .selected_text(name(self.draft.general.units))
+                .show_ui(ui, |ui| {
+                    for (u, name) in names {
+                        ui.selectable_value(&mut self.draft.general.units, u, name);
+                    }
+                });
+        });
+        self.help(ui, "general-units-help");
         self.section(ui, icon::FILE_TEXT, "general-log");
         ui.horizontal(|ui| {
             ui.label(self.tr("general-log-level"));
@@ -1045,6 +1084,8 @@ impl eframe::App for ScMonApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Also in the tray, where nothing is drawn: or the window coming back is not noticed.
+        self.star.watch(ctx);
         // The close button hides the window in the tray; Quit is in the tray menu.
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1103,7 +1144,7 @@ impl eframe::App for ScMonApp {
             .resizable(false)
             .exact_size(self.nav_width(root))
             .show(root, |ui| self.nav(ui));
-        egui::Panel::bottom("buttons").show(root, |ui| {
+        let buttons = egui::Panel::bottom("buttons").show(root, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if let Some((text, color)) = &self.message {
@@ -1128,6 +1169,14 @@ impl eframe::App for ScMonApp {
             });
             ui.add_space(4.0);
         });
+        let texts = sc_ui::StarTexts {
+            title: &self.i18n.tr("star-title"),
+            text: &self.i18n.tr("star-text"),
+            star: &self.i18n.tr("star-open"),
+            later: &self.i18n.tr("star-later"),
+        };
+        let above = buttons.response.rect.height();
+        self.star.show(root.ctx(), above, REPO_URL, &texts);
         self.first_passphrase_dialog(root.ctx());
         self.consent_dialog(root.ctx());
         self.token_dialogs(root.ctx());
