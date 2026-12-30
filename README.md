@@ -80,6 +80,8 @@ lights, landing gear, power, IFCS assists, quantum drive.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
 
   Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
+  On a canvas, a screen for a display of any shape, you place single elements freely: MFDs, ship buttons, warning lamps,
+  charts, the clock, the session, the biometrics and the player's data one by one.
 
 <p align="center">
   <img src="site/img/copilot-onfoot.png" width="860" alt="SC Co-Pilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">

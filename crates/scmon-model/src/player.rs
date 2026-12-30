@@ -160,6 +160,21 @@ pub struct Environment {
     pub external_temperature_c: f32,
     pub radiation_rate: f32,
     pub breathable: bool,
+    /// What the air is like; none from a ScMon that does not say.
+    #[serde(default)]
+    pub air: Option<Air>,
+}
+
+/// The air around the player, as far as the game tells: no figures of what is in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Air {
+    Breathable,
+    /// There is some, but not to breathe.
+    Unbreathable,
+    /// Next to none.
+    Vacuum,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

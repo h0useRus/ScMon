@@ -91,7 +91,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
   viewports), widgets.rs painter widgets.
   canvas.rs a canvas, a screen of the user's with elements placed freely (`Screen.canvas`): MFDs (always square, each its
-  own page), the blocks, single buttons, lamps and charts, each as often as wanted; snapping, the `wide` template;
+  own page), the blocks, single buttons, lamps, charts, the clock, the cards of session-info and the parts of the BIOMETRICS and PLAYER pages (bio.rs, playerview.rs `part`), each as often as wanted; snapping, the `wide` template;
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
   never takes the keyboard from the game (`platform::passive`) and a finger does not move it.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,

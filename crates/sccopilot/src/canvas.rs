@@ -72,6 +72,43 @@ pub const CHARTS: [(&str, &str); 8] = [
     ("chart.loss", "PACKET LOSS"),
     ("chart.vram", "VRAM"),
 ];
+/// The clock, and the cards of the session strip one by one, in its order.
+pub const CLOCK: &str = "info.time";
+pub const INFO: [(&str, &str); 7] = [
+    (CLOCK, "TIME"),
+    ("info.game", "GAME"),
+    ("info.shard", "SHARD"),
+    ("info.mode", "MODE"),
+    ("info.player", "PLAYER"),
+    ("info.telemetry", "TELEMETRY"),
+    ("info.scmon", "SC MONITOR"),
+];
+/// The parts of the biometrics display one by one, in the order of [crate::bio::part].
+pub const BIO: [(&str, &str); 14] = [
+    ("bio.figure", "BODY"),
+    ("bio.health", "HEALTH"),
+    ("bio.pulse", "PULSE"),
+    ("bio.hydration", "HYDRATION"),
+    ("bio.nutrition", "NUTRITION"),
+    ("bio.temperature", "BODY TEMP"),
+    ("bio.oxygen", "OXYGEN"),
+    ("bio.radiation", "RADIATION"),
+    ("bio.intoxication", "INTOXICATION"),
+    ("bio.outside", "OUTSIDE TEMP"),
+    ("bio.gravity", "GRAVITY"),
+    ("bio.pressure", "PRESSURE"),
+    ("bio.locomotion", "ON FOOT / EVA / SEATED"),
+    ("bio.air", "AIR QUALITY"),
+];
+/// The parts of the PLAYER page one by one, in the order of [crate::playerview::part].
+pub const PLAYER: [(&str, &str); 6] = [
+    ("player.name", "NAME"),
+    ("player.crimestat", "CRIMESTAT"),
+    ("player.wallet", "WALLET"),
+    ("player.location", "LOCATION"),
+    ("player.contract", "CONTRACT"),
+    ("player.journal", "JOURNAL"),
+];
 
 /// Kinds that send one of the player's actions: `tap.<the game's action>`.
 pub const TAP: &str = "tap.";
@@ -101,6 +138,21 @@ fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
     if CHARTS.iter().any(|(id, _)| *id == kind) {
         return Some(([120.0, 60.0], [300.0, 160.0]));
     }
+    if INFO.iter().any(|(id, _)| *id == kind) {
+        return Some(([90.0, 44.0], [200.0, 70.0]));
+    }
+    match BIO.iter().position(|(id, _)| *id == kind) {
+        Some(0) => return Some(([110.0, 170.0], [240.0, 360.0])),
+        Some(1..=8) => return Some(([70.0, 70.0], [140.0, 140.0])),
+        Some(_) => return Some(([80.0, 36.0], [150.0, 60.0])),
+        None => {}
+    }
+    match PLAYER.iter().position(|(id, _)| *id == kind) {
+        Some(0..=2) => return Some(([100.0, 40.0], [260.0, 70.0])),
+        Some(3 | 4) => return Some(([140.0, 80.0], [300.0, 150.0])),
+        Some(_) => return Some(([240.0, 120.0], [420.0, 300.0])),
+        None => {}
+    }
     let action = kind.strip_prefix(TAP)?;
     crate::interaction::item(action).map(|_| ([60.0, 50.0], [110.0, 100.0]))
 }
@@ -110,7 +162,7 @@ fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
 pub struct Element {
     /// Its number on this canvas.
     pub id: u32,
-    /// [MFD], a block's id, one of [SHIP], [LAMPS] or [CHARTS], or [TAP] with an action.
+    /// [MFD], a block's id, one of [SHIP], [LAMPS], [CHARTS], [INFO], [BIO] or [PLAYER], or [TAP] with an action.
     pub kind: String,
     /// The page an MFD starts on ([page_id]).
     #[serde(skip_serializing_if = "String::is_empty")]

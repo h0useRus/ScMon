@@ -10,7 +10,9 @@ use egui::{
 use sc_ui::{col, icon};
 
 use crate::app::{CoPilot, MfdPage};
-use crate::canvas::{self, CHARTS, Canvas, Edit, Element, LAMPS, MFD, SHIP, TAP};
+use crate::canvas::{
+    self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, INFO, LAMPS, MFD, PLAYER, SHIP, TAP,
+};
 use crate::interaction::{CHARACTER, EMOTES};
 use crate::layout::Op;
 
@@ -67,7 +69,13 @@ impl CoPilot {
         if kind == MFD {
             return self.tr("canvas-mfd");
         }
-        let mut named = SHIP.iter().chain(&LAMPS).chain(&CHARTS);
+        let mut named = SHIP
+            .iter()
+            .chain(&LAMPS)
+            .chain(&CHARTS)
+            .chain(&INFO)
+            .chain(&BIO)
+            .chain(&PLAYER);
         if let Some((_, name)) = named.find(|(id, _)| *id == kind) {
             return name.to_string();
         }
@@ -121,7 +129,7 @@ impl CoPilot {
         if idle && self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
             self.editor.held = None;
         }
-        let (mut tiles, mut lamps) = (None, None);
+        let (mut tiles, mut lamps, mut cards, mut body) = (None, None, None, None);
         for e in &canvas.elements {
             let r = match &self.editor.held {
                 Some((s, id, _, now)) if *s == sid && *id == e.id => *now,
@@ -150,6 +158,18 @@ impl CoPilot {
                 self.ship_button(&mut at, r.size(), &lamps[i], &mut todo);
             } else if let Some(i) = CHARTS.iter().position(|(id, _)| *id == e.kind) {
                 self.one_chart(&at, r, i);
+            } else if let Some(i) = BIO.iter().position(|(id, _)| *id == e.kind) {
+                let body = body.get_or_insert_with(|| self.bio_data());
+                self.one_bio(&mut at, r, body, i);
+            } else if let Some(i) = PLAYER.iter().position(|(id, _)| *id == e.kind) {
+                self.one_player(&mut at, r, i, &mut todo);
+            } else if e.kind == CLOCK {
+                crate::telemetry::clock_card(at.painter(), r);
+            } else if let Some((_, name)) = INFO.iter().find(|(id, _)| *id == e.kind) {
+                let cards = cards.get_or_insert_with(|| self.session_cards());
+                if let Some(c) = cards.iter().find(|c| c.label == *name) {
+                    c.fitted(at.painter(), r);
+                }
             } else if let Some(item) = e.kind.strip_prefix(TAP).and_then(crate::interaction::item) {
                 self.icon_tile(&mut at, r, item, &mut todo);
             } else {
@@ -494,6 +514,12 @@ impl CoPilot {
                 self.chips(ui, si, Some("canvas-lamps"), lamps, ops);
                 let charts = CHARTS.iter().map(|(id, _)| id.to_string());
                 self.chips(ui, si, Some("canvas-charts"), charts, ops);
+                let info = INFO.iter().map(|(id, _)| id.to_string());
+                self.chips(ui, si, Some("canvas-info"), info, ops);
+                let bio = BIO.iter().map(|(id, _)| id.to_string());
+                self.chips(ui, si, Some("canvas-bio"), bio, ops);
+                let player = PLAYER.iter().map(|(id, _)| id.to_string());
+                self.chips(ui, si, Some("canvas-player"), player, ops);
                 let tap = |(_, action, _): &(&str, &'static str, &str)| format!("{TAP}{action}");
                 let own = CHARACTER.iter().map(tap);
                 self.chips(ui, si, Some("block-character-actions"), own, ops);
@@ -803,7 +829,14 @@ mod tests {
         let mut c = Canvas::new([8000.0, 4000.0]);
         let mut kinds: Vec<String> = vec![MFD.into()];
         kinds.extend(canvas::blocks().map(String::from));
-        for (id, _) in SHIP.iter().chain(&LAMPS).chain(&CHARTS) {
+        for (id, _) in SHIP
+            .iter()
+            .chain(&LAMPS)
+            .chain(&CHARTS)
+            .chain(&INFO)
+            .chain(&BIO)
+            .chain(&PLAYER)
+        {
             kinds.push(id.to_string());
         }
         let own = CHARACTER.iter();
