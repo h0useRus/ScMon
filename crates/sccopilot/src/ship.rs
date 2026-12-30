@@ -580,7 +580,7 @@ impl CoPilot {
                 done: c.objectives_completed,
                 total: c.objectives_total,
                 progress: c.progress_ratio,
-                left: c.ends_at_unix_ms.and_then(|end| time_left(end, now_ms())),
+                left: c.seconds_left.map(time_left),
             }),
             shard: shard.as_deref(),
             fps: perf.map(|p| p.fps),
@@ -1150,21 +1150,14 @@ pub fn mode_label(m: OperatorMode) -> Option<&'static str> {
     })
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
-
-/// The time until `end` (`1:05:09`, `4:30`); none once it is over.
-fn time_left(end: i64, now: i64) -> Option<String> {
-    let s = end.checked_sub(now).filter(|ms| *ms > 0)? / 1000;
+/// Seconds as `1:05:09` or `4:30`.
+fn time_left(s: u64) -> String {
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    Some(if h > 0 {
+    if h > 0 {
         format!("{h}:{m:02}:{s:02}")
     } else {
         format!("{m}:{s:02}")
-    })
+    }
 }
 
 #[cfg(test)]
@@ -1173,10 +1166,9 @@ mod tests {
 
     #[test]
     fn the_time_left_counts_down() {
-        assert_eq!(time_left(3_909_000, 0).as_deref(), Some("1:05:09"));
-        assert_eq!(time_left(271_000, 1_000).as_deref(), Some("4:30"));
-        assert_eq!(time_left(1_000, 1_000), None);
-        assert_eq!(time_left(0, 1_000), None);
+        assert_eq!(time_left(3_909), "1:05:09");
+        assert_eq!(time_left(270), "4:30");
+        assert_eq!(time_left(0), "0:00");
     }
 
     #[test]
