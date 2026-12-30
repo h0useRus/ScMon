@@ -121,6 +121,7 @@ pub fn session(game: Option<&pb::GameFrame>, header: Option<&pb::FrameHeader>) -
         };
         s.menu_open = g.menu_open;
         s.game_mode = text(&g.game_mode);
+        s.game_mode_name = s.game_mode.as_deref().map(mode_name);
         if let Some(d) = &g.debug {
             s.universe_time_unix_ms =
                 (d.universe_time_unix_ms > 0).then_some(d.universe_time_unix_ms);
@@ -129,6 +130,27 @@ pub fn session(game: Option<&pb::GameFrame>, header: Option<&pb::FrameHeader>) -
         }
     }
     s
+}
+
+/// A game mode in words: `EA_FreeFlight` (of Arena Commander) is `Free Flight`.
+fn mode_name(id: &str) -> String {
+    match id {
+        "SC_Default" => return "Persistent Universe".into(),
+        "SC_Frontend" => return "Menus".into(),
+        _ => {}
+    }
+    let rest = id.strip_prefix("EA_").or_else(|| id.strip_prefix("SC_"));
+    let mut out = String::new();
+    for c in rest.filter(|r| !r.is_empty()).unwrap_or(id).chars() {
+        let word = c.is_uppercase() && out.ends_with(|p: char| p.is_lowercase());
+        if (word || c == '_') && !out.is_empty() {
+            out.push(' ');
+        }
+        if c != '_' {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub fn performance(d: &pb::GameDebugInfo) -> m::Performance {
@@ -634,6 +656,20 @@ pub fn action_status(v: i32) -> m::ActionStatus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn modes_in_words() {
+        for (id, name) in [
+            ("SC_Default", "Persistent Universe"),
+            ("SC_Frontend", "Menus"),
+            ("EA_FreeFlight", "Free Flight"),
+            ("EA_Team_Elimination", "Team Elimination"),
+            ("EA_FPSGunGame", "FPSGun Game"),
+            ("EA_", "EA"),
+        ] {
+            assert_eq!(super::mode_name(id).trim_end(), name);
+        }
+    }
+
     #[test]
     fn game_names() {
         use super::*;

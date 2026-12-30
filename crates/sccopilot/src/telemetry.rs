@@ -319,7 +319,7 @@ impl CoPilot {
                 "MODE",
                 session
                     .as_ref()
-                    .and_then(|s| s.game_mode.clone())
+                    .and_then(|s| s.game_mode_name.clone().or(s.game_mode.clone()))
                     .map_or_else(dash, |m| m.to_uppercase()),
                 session.as_ref().map_or(String::new(), |s| match s.state {
                     GameState::InGame => "in game".into(),

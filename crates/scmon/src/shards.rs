@@ -25,7 +25,7 @@ const GONE: i64 = 10_000;
 const BACK: i64 = 5 * 60_000;
 /// Two times of joining closer than this, ms, are the same one.
 const SAME: i64 = 60_000;
-/// The game's own shard while the player is in its menus.
+/// The game's own shard while the player is in its menus: no server, never a visit.
 const MENUS: &str = "local_shard";
 /// Visits kept.
 const KEEP: usize = 1000;
@@ -67,6 +67,24 @@ struct Look<'a> {
     joined: Option<i64>,
     /// On the loading screen too: the connection to the server is up by then.
     net: Option<&'a Network>,
+}
+
+impl<'a> Look<'a> {
+    /// `sent`: the shard the telemetry has the player on. While one is joined or left it may be
+    /// another than the log's; what is measured then is not of the log's shard.
+    fn new(
+        log: Option<&'a (String, i64)>,
+        sent: Option<&'a str>,
+        net: Option<&'a Network>,
+    ) -> Self {
+        let shard = log.map(|(id, _)| id.as_str()).or(sent);
+        let shard = shard.filter(|id| *id != MENUS);
+        Look {
+            shard,
+            joined: log.map(|(_, at)| *at),
+            net: net.filter(|_| sent.is_none() || sent == shard),
+        }
+    }
 }
 
 impl State {
@@ -159,7 +177,7 @@ impl Inner {
         if let Some(j) = look.joined {
             visit.joined_unix_ms = visit.joined_unix_ms.min(j);
         }
-        if let Some(net) = look.net.filter(|_| id != MENUS) {
+        if let Some(net) = look.net {
             measure(visit, net, &mut self.hitches);
         }
         started
@@ -185,7 +203,7 @@ impl Inner {
 
     fn learn(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();
-        if id.is_empty() || name.is_empty() || name.len() > 80 {
+        if id.is_empty() || id == MENUS || name.is_empty() || name.len() > 80 {
             return false;
         }
         if self.name(id).as_deref() == Some(name) {
@@ -260,10 +278,11 @@ fn measure(v: &mut ShardVisit, n: &Network, last: &mut Option<u32>) {
             Stat::add(&mut v.packet_loss_ratio, loss);
         }
     }
-    if let Some(b) = n.bits_per_second_in {
+    // Nothing at all: not connected yet.
+    if let Some(b) = n.bits_per_second_in.filter(|b| *b > 0) {
         Stat::add(&mut v.bits_per_second_in, f64::from(b));
     }
-    if let Some(b) = n.bits_per_second_out {
+    if let Some(b) = n.bits_per_second_out.filter(|b| *b > 0) {
         Stat::add(&mut v.bits_per_second_out, f64::from(b));
     }
 }
@@ -303,7 +322,9 @@ fn load(hub: &Hub) {
     let mut told = false;
     loop {
         match read(&path) {
-            Ok(saved) => {
+            Ok(mut saved) => {
+                // 0.5.0 recorded them.
+                saved.visits.retain(|v| v.shard_id != MENUS);
                 hub.shards.lock().saved = saved;
                 return;
             }
@@ -364,11 +385,7 @@ fn watch(hub: &Arc<Hub>) {
             let log = s.log.clone();
             let look = match (session.state, &log) {
                 (GameState::FrontEnd, _) => Look::default(),
-                (_, log) => Look {
-                    shard: log.as_ref().map(|(id, _)| id.as_str()).or(sent),
-                    joined: log.as_ref().map(|(_, at)| *at),
-                    net: net.as_ref(),
-                },
+                (_, log) => Look::new(log.as_ref(), sent, net.as_ref()),
             };
             let changed = !s.behind && s.step(&look, now);
             changed || learned || (s.on && written.elapsed() >= SAVE)
@@ -578,26 +595,46 @@ mod tests {
     }
 
     #[test]
-    fn the_menus_are_not_measured() {
-        let mut s = Inner::default();
+    fn the_menus_are_no_visit() {
         let net = Network {
             ping_ms: Some(20.0),
-            bits_per_second_in: Some(1_000),
             ..Default::default()
         };
-        for (id, now) in [(MENUS, 1_000), (A, 2_000)] {
-            let look = Look {
-                net: Some(&net),
-                ..on(id)
-            };
-            s.step(&look, now);
-        }
-        let [menus, shard] = &s.saved.visits[..] else {
-            panic!("two visits");
+        let mut s = Inner::default();
+        assert!(!s.step(&Look::new(None, Some(MENUS), Some(&net)), 1_000));
+        assert!(s.saved.visits.is_empty());
+        // Joined, still loading.
+        s.step(&Look::new(None, Some(A), Some(&net)), 2_000);
+        assert_eq!(s.saved.visits[0].ping_ms.unwrap().avg, 20.0);
+        // Back in the menus: over.
+        s.step(&Look::new(None, Some(MENUS), Some(&net)), 2_000 + GONE + 1);
+        assert!(!s.on && s.saved.visits.len() == 1);
+        assert_eq!(s.saved.visits[0].left_unix_ms, Some(2_000));
+        assert!(!s.learn(MENUS, "x"), "it has its name");
+    }
+
+    #[test]
+    fn a_shard_gets_only_its_own_measurements() {
+        let net = Network::default();
+        let log = (A.to_string(), 5);
+        let measured = |sent| {
+            let look = Look::new(Some(&log), sent, Some(&net));
+            assert_eq!((look.shard, look.joined), (Some(A), Some(5)));
+            look.net.is_some()
         };
-        assert!(menus.ping_ms.is_none() && menus.bits_per_second_in.is_none());
-        assert_eq!(shard.ping_ms.unwrap().avg, 20.0);
-        assert!(shard.server_fps.is_none(), "not sent yet");
+        assert!(measured(Some(A)) && measured(None));
+        assert!(!measured(Some(MENUS)) && !measured(Some(B)));
+        assert_eq!(Look::new(None, Some(B), None).shard, Some(B));
+        // Not connected yet.
+        let mut v = ShardVisit::default();
+        let silent = Network {
+            ping_ms: Some(0.0),
+            bits_per_second_in: Some(0),
+            bits_per_second_out: Some(0),
+            ..Default::default()
+        };
+        measure(&mut v, &silent, &mut None);
+        assert_eq!(v, ShardVisit::default());
     }
 
     #[test]
