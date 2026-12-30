@@ -57,6 +57,17 @@ impl Action {
     }
 }
 
+/// The page `turn` leads to. On foot STATUS shows the player already: PLAYER is passed over,
+/// not to come twice.
+fn turned(page: MfdPage, turn: fn(MfdPage) -> MfdPage, on_foot: bool) -> MfdPage {
+    let to = turn(page);
+    if on_foot && to == MfdPage::Player {
+        turn(to)
+    } else {
+        to
+    }
+}
+
 impl CoPilot {
     /// The page an MFD shows.
     pub fn mfd_page(&self, mfd: &str) -> MfdPage {
@@ -69,11 +80,11 @@ impl CoPilot {
     pub fn run_action(&mut self, a: Action) {
         match a {
             Action::MfdNext(m) => {
-                let p = self.mfd_page(m).next();
+                let p = turned(self.mfd_page(m), MfdPage::next, self.on_foot());
                 self.mfd_pages.insert(m, p);
             }
             Action::MfdPrev(m) => {
-                let p = self.mfd_page(m).prev();
+                let p = turned(self.mfd_page(m), MfdPage::prev, self.on_foot());
                 self.mfd_pages.insert(m, p);
             }
         }
@@ -102,5 +113,16 @@ mod tests {
             p = p.next();
         }
         assert_eq!(p, MfdPage::Navigation);
+    }
+
+    #[test]
+    fn the_player_comes_once_in_a_round() {
+        let (next, prev) = (MfdPage::next, MfdPage::prev);
+        assert_eq!(turned(MfdPage::Ship, next, false), MfdPage::Player);
+        assert_eq!(turned(MfdPage::Navigation, prev, false), MfdPage::Player);
+        assert_eq!(turned(MfdPage::Ship, next, true), MfdPage::Navigation);
+        assert_eq!(turned(MfdPage::Navigation, prev, true), MfdPage::Ship);
+        // Chosen in the seat it stays after getting up, and leads on from there.
+        assert_eq!(turned(MfdPage::Player, next, true), MfdPage::Navigation);
     }
 }

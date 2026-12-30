@@ -71,9 +71,9 @@ lights, landing gear, power, IFCS assists, quantum drive.
   - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
     ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
     arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
-    (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
-    journal), WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches)
-    and SHIP (three views with the dimensions, role, size and crew).
+    (the ship from above in its shield faces and hull), WEAPONS (preset, master mode, the weapons, decoys and
+    noise, the weapon settings as switches), SHIP (three views with the dimensions, role, size and crew) and PLAYER
+    (CrimeStat, wallet, location, contract, journal; on foot in place of STATUS).
   - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.

@@ -90,6 +90,10 @@ pub fn run() -> eframe::Result {
     if settings.always_on_top {
         viewport = viewport.with_always_on_top();
     }
+    // Taking pictures, it leaves the keyboard to who works or plays meanwhile.
+    if cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_SHOTS").is_some() {
+        viewport = viewport.with_active(false);
+    }
     eframe::run_native(
         APP_NAME,
         eframe::NativeOptions {

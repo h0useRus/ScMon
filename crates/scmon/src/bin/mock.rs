@@ -527,7 +527,7 @@ impl Mock {
                         }),
                         objectives_completed: 1,
                         objectives_total: 3,
-                        ends_at_unix_ms: None,
+                        ends_at_unix_ms: Some(*CONTRACT_ENDS),
                     }),
                 }),
                 crime_stat: 0,
@@ -1568,6 +1568,13 @@ async fn main() {
         .await
         .expect("serving");
 }
+
+/// The contract runs out 47 minutes after the start.
+static CONTRACT_ENDS: std::sync::LazyLock<i64> = std::sync::LazyLock::new(|| {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64 + 47 * 60_000)
+});
 
 /// The balance: a trickle every 10 s, a contract reward every 40 s and a purchase 20 s after
 /// each, so the wallet goes up and down in steps of every size.
