@@ -70,19 +70,22 @@ struct Look<'a> {
 }
 
 impl<'a> Look<'a> {
-    /// `sent`: the shard the telemetry has the player on. While one is joined or left it may be
-    /// another than the log's; what is measured then is not of the log's shard.
+    /// `sent`: the shard the telemetry has the player on. While one is joined or left (`loading`)
+    /// it may be another than the log's, or none; what is measured then is not surely of the
+    /// log's shard.
     fn new(
         log: Option<&'a (String, i64)>,
         sent: Option<&'a str>,
         net: Option<&'a Network>,
+        loading: bool,
     ) -> Self {
-        let shard = log.map(|(id, _)| id.as_str()).or(sent);
-        let shard = shard.filter(|id| *id != MENUS);
+        let shard = log
+            .map(|(id, _)| id.as_str())
+            .or(sent.filter(|id| *id != MENUS));
         Look {
             shard,
             joined: log.map(|(_, at)| *at),
-            net: net.filter(|_| sent.is_none() || sent == shard),
+            net: net.filter(|_| sent == shard || sent.is_none() && !loading),
         }
     }
 }
@@ -385,7 +388,9 @@ fn watch(hub: &Arc<Hub>) {
             let log = s.log.clone();
             let look = match (session.state, &log) {
                 (GameState::FrontEnd, _) => Look::default(),
-                (_, log) => Look::new(log.as_ref(), sent, net.as_ref()),
+                (state, log) => {
+                    Look::new(log.as_ref(), sent, net.as_ref(), state != GameState::InGame)
+                }
             };
             let changed = !s.behind && s.step(&look, now);
             changed || learned || (s.on && written.elapsed() >= SAVE)
@@ -524,7 +529,12 @@ pub fn mark(line: &str) -> Option<Mark<'_>> {
     } else {
         None
     };
-    Some(Mark::On(id?, line_time(line)?))
+    let (id, at) = (id?, line_time(line)?);
+    Some(if id == MENUS {
+        Mark::Off(at)
+    } else {
+        Mark::On(id, at)
+    })
 }
 
 /// The time a line begins with: `<2026-12-29T11:50:17.946Z>`, Unix ms.
@@ -601,13 +611,16 @@ mod tests {
             ..Default::default()
         };
         let mut s = Inner::default();
-        assert!(!s.step(&Look::new(None, Some(MENUS), Some(&net)), 1_000));
+        assert!(!s.step(&Look::new(None, Some(MENUS), Some(&net), true), 1_000));
         assert!(s.saved.visits.is_empty());
         // Joined, still loading.
-        s.step(&Look::new(None, Some(A), Some(&net)), 2_000);
+        s.step(&Look::new(None, Some(A), Some(&net), true), 2_000);
         assert_eq!(s.saved.visits[0].ping_ms.unwrap().avg, 20.0);
         // Back in the menus: over.
-        s.step(&Look::new(None, Some(MENUS), Some(&net)), 2_000 + GONE + 1);
+        s.step(
+            &Look::new(None, Some(MENUS), Some(&net), true),
+            2_000 + GONE + 1,
+        );
         assert!(!s.on && s.saved.visits.len() == 1);
         assert_eq!(s.saved.visits[0].left_unix_ms, Some(2_000));
         assert!(!s.learn(MENUS, "x"), "it has its name");
@@ -617,14 +630,17 @@ mod tests {
     fn a_shard_gets_only_its_own_measurements() {
         let net = Network::default();
         let log = (A.to_string(), 5);
-        let measured = |sent| {
-            let look = Look::new(Some(&log), sent, Some(&net));
+        let measured = |sent, loading| {
+            let look = Look::new(Some(&log), sent, Some(&net), loading);
             assert_eq!((look.shard, look.joined), (Some(A), Some(5)));
             look.net.is_some()
         };
-        assert!(measured(Some(A)) && measured(None));
-        assert!(!measured(Some(MENUS)) && !measured(Some(B)));
-        assert_eq!(Look::new(None, Some(B), None).shard, Some(B));
+        assert!(measured(Some(A), true) && measured(None, false));
+        assert!(!measured(None, true) && !measured(Some(MENUS), true));
+        assert!(!measured(Some(B), false));
+        assert_eq!(Look::new(None, Some(B), None, true).shard, Some(B));
+        let left = "<2026-12-20T10:26:23.433Z> <Update Shard Id> New Shard Id: local_shard. Old";
+        assert!(matches!(mark(left), Some(Mark::Off(_))));
         // Not connected yet.
         let mut v = ShardVisit::default();
         let silent = Network {
