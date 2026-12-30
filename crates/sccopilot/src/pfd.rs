@@ -1530,7 +1530,7 @@ fn attitude(
         p.text(
             pos2(r.center().x, r.bottom() - fs * 1.6),
             Align2::CENTER_CENTER,
-            format!("{ra:.0}"),
+            format!("{:.0}", ra * units::current().height().0),
             font(fs * 1.6),
             color,
         );

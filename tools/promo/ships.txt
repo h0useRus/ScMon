@@ -1,7 +1,7 @@
 # The tiles of the promo picture, in order: skin|class name|name|manufacturer|caption|event
 # event: missile, prox, thr (warnings), ground (a ground vehicle's display) or nothing.
 aegis|AEGS_Gladius|Aegis Gladius|Aegis Dynamics|Gladius|missile
-anvil|ANVL_Hornet_F7A|Anvil F7A Hornet|Anvil Aerospace|F7A Hornet|
+anvil|ANVL_Hornet_F7A_Mk1|Anvil F7A Hornet|Anvil Aerospace|F7A Hornet|
 aopoa|XIAN_Scout|Aopoa Khartu-al|Aopoa|Khartu-al|
 argo|ARGO_MOLE|Argo MOLE|Argo Astronautics|MOLE|prox
 banu|BANU_Defender|Banu Defender|Banu|Defender|
@@ -19,4 +19,4 @@ origin|ORIG_400i|Origin 400i|Origin Jumpworks|400i|
 rsi|RSI_Constellation_Taurus|RSI Constellation Taurus|Roberts Space Industries|Constellation Taurus|prox
 tumbril|TMBL_Cyclone|Tumbril Cyclone|Tumbril Land Systems|Cyclone|ground
 vanduul|VNCL_Scythe|Vanduul Scythe|Vanduul|Scythe|missile
-default|AEGS_Avenger|Aegis Avenger|Aegis Dynamics|any other manufacturer|
+default|AEGS_Avenger_Titan|Aegis Avenger|Aegis Dynamics|any other manufacturer|

@@ -15,7 +15,7 @@ const INFO: &str = include_str!("../assets/ships/info.tsv");
 
 /// The model of a vehicle by its class or display name; `None` for one we do not know.
 pub fn model(class: &str, name: &str) -> Option<VehicleModel> {
-    let id = find(class, name)?;
+    let (id, sure) = find(class, name)?;
     let tag = |view| Some(self::tag(picture(id, view)?));
     let mut m = VehicleModel {
         id: id.into(),
@@ -26,6 +26,10 @@ pub fn model(class: &str, name: &str) -> Option<VehicleModel> {
         },
         ..Default::default()
     };
+    if !sure {
+        // Only looks like it: its images, not its facts.
+        return Some(m);
+    }
     let line = INFO.lines().find_map(|l| {
         let (stem, facts) = l.split_once('\t')?;
         (stem == id).then_some(facts)
@@ -62,11 +66,11 @@ pub fn tag(file: &[u8]) -> String {
     hash.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
-/// The top view of a vehicle: its class name lowercased (`DRAK_Cutlass_Black` ->
-/// `drak_cutlass_black`), else the class name with its last words dropped one by one (variants
-/// share their base model's image) or an image that only adds a word to it, else its display
-/// name in the image list.
-fn find(class: &str, name: &str) -> Option<&'static str> {
+/// The model of a vehicle, and whether it is that one: its class name lowercased
+/// (`DRAK_Cutlass_Black` -> `drak_cutlass_black`), else the class name with its last words
+/// dropped one by one (a variant of a base model), else its display name in the image list,
+/// else, not sure, another variant of the same model (`MISC_Hull_D` -> `misc_hull_a`).
+fn find(class: &str, name: &str) -> Option<(&'static str, bool)> {
     let mut key = class.trim().to_ascii_lowercase();
     // AI and mission variants (`misc_freelancer_pu_ai_crim`), entity ids at the end.
     if let Some(i) = key.find("_pu_") {
@@ -78,20 +82,25 @@ fn find(class: &str, name: &str) -> Option<&'static str> {
     {
         key.truncate(key.rfind('_').unwrap_or(0));
     }
-    while key.contains('_') {
+    let mut sibling = None;
+    while sibling.is_none() && key.contains('_') {
         if let Some(s) = image(&key) {
-            return Some(s);
+            return Some((s, true));
         }
         let prefix = format!("{key}_");
-        if let Some((s, _)) = SHIPS
+        sibling = SHIPS
             .iter()
-            .filter(|(s, _)| s.starts_with(&prefix))
-            .min_by_key(|(s, _)| s.len())
-        {
-            return Some(s);
-        }
+            .map(|(s, _)| *s)
+            .filter(|s| s.starts_with(&prefix))
+            .min_by_key(|s| s.len());
         key.truncate(key.rfind('_').unwrap_or(0));
     }
+    by_name(name)
+        .map(|s| (s, true))
+        .or(sibling.map(|s| (s, false)))
+}
+
+fn by_name(name: &str) -> Option<&'static str> {
     let name = name.trim();
     if name.is_empty() {
         return None;
@@ -102,10 +111,11 @@ fn find(class: &str, name: &str) -> Option<&'static str> {
         .filter(|l| !l.starts_with('#'))
         .filter_map(|l| l.split_once('\t'))
         .filter(|(full, _)| {
-            full.eq_ignore_ascii_case(name)
-                || full.len() > name.len()
-                    && full[full.len() - name.len()..].eq_ignore_ascii_case(name)
-                    && full.as_bytes()[full.len() - name.len() - 1] == b' '
+            // In bytes: a name may have letters longer than one ("San'tok.yāi").
+            let (full, name) = (full.as_bytes(), name.as_bytes());
+            full.len().checked_sub(name.len()).is_some_and(|at| {
+                full[at..].eq_ignore_ascii_case(name) && (at == 0 || full[at - 1] == b' ')
+            })
         })
         .min_by_key(|(full, _)| full.len())
         .and_then(|(_, stem)| image(stem))
@@ -124,6 +134,7 @@ mod tests {
 
     #[test]
     fn images_found_by_class_and_name() {
+        let find = |class: &str, name: &str| super::find(class, name).map(|(s, _)| s);
         assert!(!SHIPS.is_empty());
         assert!(
             SHIPS.windows(2).all(|w| w[0].0 < w[1].0),
@@ -146,6 +157,19 @@ mod tests {
         // By display name.
         assert_eq!(find("", "Gladius Valiant"), Some("aegs_gladius_valiant"));
         assert_eq!(find("", "Nothing Like It"), None);
+        // Any length of a name against one with letters longer than a byte.
+        for n in 1..40 {
+            assert_eq!(find("", &"~".repeat(n)), None);
+        }
+        assert!(find("", "San'tok.yāi").is_some());
+        // An edition is its own variant's, not the group's first.
+        for (edition, stem) in [
+            ("Crusader C1 Spirit Wikelo Special", "crus_spirit_c1"),
+            ("Aegis Idris-P Wikelo War Special", "aegs_idris_p"),
+            ("RSI Zeus Mk II ES Wikelo Work Special", "rsi_zeus_es"),
+        ] {
+            assert_eq!(find("", edition), Some(stem));
+        }
         // Every name of the list has its image.
         for l in NAMES.lines().filter(|l| !l.starts_with('#')) {
             let (name, stem) = l.split_once('\t').expect(l);
@@ -168,6 +192,12 @@ mod tests {
         assert_eq!(size(&c), [Some(111.5), Some(39.5), None]);
         assert_eq!(model("TMBL_Cyclone", "").unwrap().length_m, None);
         assert_eq!(model("MOCK_Rover", "Mock Rover"), None);
+        // A variant we do not have: the images of another, not its facts, unless the name says.
+        let d = model("MISC_Hull_D", "Hull D").unwrap();
+        assert!(d.images.top.is_some() && d.role.is_none() && d.crew.is_none());
+        assert!(d.length_m.is_none());
+        let p = model("AEGS_Idris", "Aegis Idris-P").unwrap();
+        assert!(p.id == "aegs_idris_p" && p.role.is_some());
         assert_eq!(picture("drak_cutlass_black", "back"), None);
         for l in INFO.lines().filter(|l| !l.starts_with('#')) {
             let (stem, _) = l.split_once('\t').expect(l);

@@ -109,6 +109,7 @@ print("no dimensions:", *none)
 print("some:", *part)
 
 names = {s["name"]: i.lower() for i, s in ships.items()}
+known = dict(names)
 # sccraftlab's list has more names (editions of the same hull).
 for url, more in json.load(open(os.path.join(here, "image_urls.json"), encoding="utf-8")).items():
     stem = url.rsplit("/", 1)[-1].removesuffix(".png")
@@ -116,7 +117,9 @@ for url, more in json.load(open(os.path.join(here, "image_urls.json"), encoding=
     if stem not in images:
         stem = min((s for s in images if s.startswith(stem + "_")), key=lambda s: (len(s), s), default=None)
     for n in more if stem else []:
-        names.setdefault(n, stem)
+        # An edition is its own variant's ("C1 Spirit Wikelo Special"), not the group's.
+        own = max((k for k in known if (n.replace("HM6 ", "") + " ").startswith(k + " ")), key=len, default=None)
+        names.setdefault(n, known[own] if own else stem)
 with open(os.path.join(dst, "names.tsv"), "w", encoding="utf-8", newline="\n") as f:
     f.write("# Display name <TAB> image\n" + "".join(f"{n}\t{s}\n" for n, s in sorted(names.items())))
 print(len(names), "names")

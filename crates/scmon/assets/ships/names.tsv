@@ -12,7 +12,7 @@ Aegis Gladius Valiant	aegs_gladius_valiant
 Aegis Hammerhead	aegs_hammerhead
 Aegis Idris-M	aegs_idris_m
 Aegis Idris-P	aegs_idris_p
-Aegis Idris-P Wikelo War Special	aegs_idris_m
+Aegis Idris-P Wikelo War Special	aegs_idris_p
 Aegis Javelin	aegs_javelin
 Aegis Reclaimer	aegs_reclaimer
 Aegis Redeemer	aegs_redeemer
@@ -58,11 +58,11 @@ Anvil F7C-S Hornet Ghost Mk I	anvl_hornet_f7cs
 Anvil F7C-S Hornet Ghost Mk II	anvl_hornet_f7cs_mk2
 Anvil F8A Lightning	anvl_lightning_f8
 Anvil F8C Lightning	anvl_lightning_f8c
-Anvil F8C Lightning Executive Edition	anvl_lightning_f8
-Anvil F8C Lightning Wikelo Sneak Special	anvl_lightning_f8
-Anvil F8C Lightning Wikelo War Special	anvl_lightning_f8
+Anvil F8C Lightning Executive Edition	anvl_lightning_f8c
+Anvil F8C Lightning Wikelo Sneak Special	anvl_lightning_f8c
+Anvil F8C Lightning Wikelo War Special	anvl_lightning_f8c
 Anvil Gladiator	anvl_gladiator
-Anvil HM6 Ballista	anvl_centurion
+Anvil HM6 Ballista	anvl_ballista
 Anvil HM6 Centurion	anvl_centurion
 Anvil HM6 Spartan	anvl_spartan
 Anvil Hawk	anvl_hawk
@@ -71,7 +71,7 @@ Anvil Paladin	anvl_paladin
 Anvil Spartan	anvl_spartan
 Anvil Terrapin	anvl_terrapin
 Anvil Terrapin Medic	anvl_terrapin_medic
-Anvil Terrapin Medic Wikelo Savior Special	anvl_terrapin
+Anvil Terrapin Medic Wikelo Savior Special	anvl_terrapin_medic
 Anvil Valkyrie	anvl_valkyrie
 Aopoa Khartu-al	xian_scout
 Aopoa Nox	xian_nox
@@ -100,11 +100,11 @@ Crusader A1 Spirit	crus_spirit_a1
 Crusader A2 Hercules Starlifter	crus_starlifter_a2
 Crusader A2 Hercules Starlifter Wikelo War Special	crus_starlifter_a2
 Crusader Ares Star Fighter Inferno	crus_starfighter_inferno
-Crusader Ares Star Fighter Inferno Wikelo War Special	crus_starfighter_ion
+Crusader Ares Star Fighter Inferno Wikelo War Special	crus_starfighter_inferno
 Crusader Ares Star Fighter Ion	crus_starfighter_ion
 Crusader Ares Star Fighter Ion Wikelo Sneak Special	crus_starfighter_ion
 Crusader C1 Spirit	crus_spirit_c1
-Crusader C1 Spirit Wikelo Special	crus_spirit_a1
+Crusader C1 Spirit Wikelo Special	crus_spirit_c1
 Crusader C2 Hercules Starlifter	crus_starlifter_c2
 Crusader Intrepid	crus_intrepid
 Crusader Intrepid Wikelo Work Special	crus_intrepid
@@ -133,7 +133,7 @@ Drake Golem Wikelo Work Special	drak_golem
 Drake Herald	drak_herald
 Drake Ironclad	drak_ironclad
 Drake Ironclad Assault	drak_ironclad_assault
-Drake Ironclad Assault Wikelo War Special	drak_ironclad
+Drake Ironclad Assault Wikelo War Special	drak_ironclad_assault
 Drake Ironclad Wikelo Work Special	drak_ironclad
 Drake Mule	drak_mule
 Drake Pitbull	drak_pitbull
@@ -166,7 +166,7 @@ Kruger L-22 Alpha Wolf	krig_l22_alphawolf
 Kruger L-22 Alpha Wolf Wikelo War Special	krig_l22_alphawolf
 Kruger P-52 Merlin	krig_p52_merlin
 Kruger P-72 Archimedes	krig_p72_archimedes
-Kruger P-72 Archimedes Emerald	krig_p52_merlin
+Kruger P-72 Archimedes Emerald	krig_p72_archimedes
 Kruger S-65 Stingray	krig_s65_stingray
 MISC Fortune	misc_fortune
 MISC Fortune Wikelo Special	misc_fortune
@@ -199,7 +199,7 @@ Mirai Guardian	mrai_guardian
 Mirai Guardian MX	mrai_guardian_mx
 Mirai Guardian MX Wikelo War Special	mrai_guardian_mx
 Mirai Guardian QI	mrai_guardian_qi
-Mirai Guardian QI Wikelo Special	mrai_guardian
+Mirai Guardian QI Wikelo Special	mrai_guardian_qi
 Mirai Guardian Wikelo War Special	mrai_guardian_military
 Mirai Pulse	mrai_pulse
 Mirai Pulse LX	mrai_pulse_lx
@@ -261,7 +261,7 @@ RSI Ursa Medivac	rsi_ursa_medivac
 RSI Ursa Medivac Wikelo Special	rsi_ursa_medivac_stealth
 RSI Zeus Mk II CL	rsi_zeus_cl
 RSI Zeus Mk II ES	rsi_zeus_es
-RSI Zeus Mk II ES Wikelo Work Special	rsi_zeus_cl
+RSI Zeus Mk II ES Wikelo Work Special	rsi_zeus_es
 Tumbril Cyclone	tmbl_cyclone
 Tumbril Cyclone AA	tmbl_cyclone_aa
 Tumbril Cyclone MT	tmbl_cyclone_mt
