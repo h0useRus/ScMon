@@ -6,7 +6,7 @@ aopoa|XIAN_Scout|Aopoa Khartu-al|Aopoa|Khartu-al|
 argo|ARGO_MOLE|Argo MOLE|Argo Astronautics|MOLE|prox
 banu|BANU_Defender|Banu Defender|Banu|Defender|
 outland|CNOU_Nomad|C.O. Nomad|Consolidated Outland|Nomad|prox
-crusader|CRUS_Starlifter|Crusader C2 Hercules|Crusader Industries|C2 Hercules|
+crusader|CRUS_Starlifter_C2|Crusader C2 Hercules|Crusader Industries|C2 Hercules|
 drake|DRAK_Cutlass_Black|Drake Cutlass Black|Drake Interplanetary|Cutlass Black|thr
 esperia|ESPR_Talon|Esperia Talon|Esperia|Talon|missile
 gatac|GAMA_Railen|Gatac Railen|Gatac Manufacture|Railen|

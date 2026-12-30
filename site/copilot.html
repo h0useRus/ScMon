@@ -32,7 +32,7 @@
 <p><a class="btn btn-primary" href="android.html"><i class="ph ph-android-logo" aria-hidden="true"></i> Download and install the Android app</a></p>
 <h2>MFD</h2>
 <img src="img/copilot-mfd.png" alt="MFD panel in atmospheric flight" loading="lazy">
-<p>Two multi-function displays with the warning lamps between them (missile, hit, proximity, power, thrusters, shields, weapons, coolers, radar, quantum drive, fuel, boost) and the main actions below: flight ready, power, engines, shields, weapons, landing gear, request landing and request docking. Each MFD has its own page, turned with the arrows of the bar under it or a right click: NAVIGATION, STATUS or WEAPONS.</p>
+<p>Two multi-function displays with the warning lamps between them (missile, hit, proximity, power, thrusters, shields, weapons, coolers, radar, quantum drive, fuel, boost) and the main actions below: flight ready, power, engines, shields, weapons, landing gear, request landing and request docking. Each MFD has its own page, turned with the arrows of the bar under it or a right click: NAVIGATION, STATUS, WEAPONS or SHIP.</p>
 <div class="note info">With Game Telemetry Actions off in the game, everything is shown and nothing is clickable. The tooltip says so.</div>
 <h3>NAVIGATION</h3>
 <img src="img/copilot-flight.png" alt="Primary flight display" loading="lazy">
@@ -41,7 +41,7 @@
 <img src="img/copilot-ground.png" alt="Drive display of a ground vehicle" loading="lazy">
 <p>In a ground vehicle, grav-lev bike or boat it becomes a drive display: speed in km/h, a compass rose, the grade of the slope and the elevation.</p>
 <h3 id="messages">Messages</h3>
-<img src="img/scmon-messages.png" alt="The Messages page of SC Monitor: a threshold, show and voice switches and a test button for every message" width="612" loading="lazy">
+<img src="img/scmon-messages.png" alt="The Messages page of SC Monitor: a threshold, show and voice switches and a test button for every message" width="720" loading="lazy">
 <p>SC Monitor finds the messages and shows them on the flight display and on the <a href="start.html#overlay">overlay in the game</a>. Its <b>Messages</b> page lists them all. Each one can be shown or not and spoken or not, and the button under <b>Test</b> tries it out.</p>
 <table>
   <tr><th>Message</th><th>When</th><th>Begins at</th></tr>
@@ -65,10 +65,13 @@
 <p>The last column is the default; change it under <b>Threshold</b>. The three ground messages stay quiet with the landing gear down. The messages about you (health, hydration, nutrition, radiation and air) come on foot, in EVA and in a seat, and are shown on the overlay only, not on the flight display.</p>
 <p>The voice is off until you switch on <b>Speak the messages</b>: then SC Monitor speaks on its own computer. With <b>Speak on other devices</b> a phone, a tablet or a second computer with SC Co-Pilot speaks too. There is nothing to set up on them: they show and say what SC Monitor sends, with SC Monitor's recordings. Both have to be version 0.4.0 or newer for that. Choose a female or a male ship's computer; in an alien ship it sounds half synthetic, except for the messages about you. <b>Volume</b> sets how loud SC Monitor speaks on its own computer; the other devices have their own. Below 100 % a recording of yours in a compressed format gives way to the built-in one. To use your own recordings on Windows, put them in a <code>sounds</code> folder next to SC Monitor's settings or program, named <code>pull_up.wav</code>, <code>hull_low.wav</code> and so on; the other devices get them from SC Monitor within seconds, without an update of the app. Speech works on Windows and Android, not on Linux yet.</p>
 <h3>STATUS</h3>
-<p>The ship's name with its manufacturer under it, the ship from above in rings: the shield faces outside, then the armour (once the game sends it) and the hull; below, the shield and hull levels and the state of every subsystem. Top left, your CrimeStat in its shield and the armistice mark.</p>
+<p>The ship's name with its manufacturer under it, the ship from above in rings: the shield faces outside, then the armour (once the game sends it) and the hull; below, the shield and hull levels and the state of every subsystem. Top left, your CrimeStat in its shield and the armistice mark; in the other corners the ship's role, size, crew and length.</p>
 <h3>WEAPONS</h3>
 <img src="img/copilot-weapons.png" alt="WEAPONS page" loading="lazy">
 <p>The active preset, master mode and weapons power, every weapon (ready, not ready or off, and whether it is in the preset), decoy and noise counts, and the eight weapon settings (gimbal lock, staggered fire, lag pips, single pips, fading pips, precision lines, magnified UI, convergence) as switches.</p>
+<h3>SHIP</h3>
+<img src="img/copilot-ship.png" alt="SHIP page: the ship from above, from the side and from the front with its dimensions, role, size and crew" loading="lazy">
+<p>The ship from above, from the side and from the front, with its length, width and height, its role and career, size and crew. A dimension is left out where the known figures do not agree with the ship's shape. SC Monitor sends the pictures and the details, so it has to be as new as SC Co-Pilot.</p>
 <h3>On foot</h3>
 <img src="img/copilot-onfoot.png" alt="Biometrics and player pages" loading="lazy">
 <p>On foot or in EVA, NAVIGATION shows <b>BIOMETRICS</b>: a live body figure, health, pulse, hydration, nutrition, body temperature, oxygen, radiation and intoxication, with the outside temperature, gravity and pressure. STATUS shows <b>PLAYER</b>: your name, CrimeStat, wallet, location and tracked contract side by side, the journal of game events (boarding, quantum jumps, objectives) you can clear and filter by type, and the session: shard, FPS, ping and server FPS.</p>
@@ -89,6 +92,7 @@
   <div>
     <b style="color:var(--text);letter-spacing:.3em">SC MONITOR</b>
     <p>Star Citizen telemetry as a local API, and SC Co-Pilot, a dashboard that shows it. Free and open source (MIT).</p>
+    <p>Ship holograms from <a href="https://hullprint.starorg.tools/" rel="noopener">Hullprint</a> by <a href="https://github.com/voidput" rel="noopener">SC ORG LABS</a>.</p>
     <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" class="community" title="Star Citizen, with the author's referral link" rel="noopener"><img src="img/made-by-the-community.png" alt="Made by the Community" width="72" height="72"></a>
     <p>New to Star Citizen? <a href="https://www.robertsspaceindustries.com/enlist?referral=STAR-YHV2-4J7R" rel="noopener">Enlist with the author's referral link</a>.</p>
     <p>A fan project, not affiliated with Cloud Imperium Games or Roberts Space Industries. Star Citizen&reg; is a registered trademark of Cloud Imperium Rights LLC.</p>

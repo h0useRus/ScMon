@@ -60,6 +60,12 @@ check_updates = false
 passphrase_asked = true
 [access]
 local = "full"
+# These warnings are of the mock's own flight, not of the one recorded.
+[messages.list]
+pull_up = { show = false }
+terrain = { show = false }
+too_low_terrain = { show = false }
+proximity = { show = false }
 "@
     $procs = @()
     try {
