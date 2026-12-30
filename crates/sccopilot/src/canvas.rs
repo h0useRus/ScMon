@@ -147,7 +147,9 @@ pub fn page_id(p: MfdPage) -> &'static str {
         MfdPage::Status => "status",
         MfdPage::Weapons => "weapons",
         MfdPage::Ship => "ship",
+        MfdPage::Biometrics => "biometrics",
         MfdPage::Player => "player",
+        MfdPage::Server => "server",
     }
 }
 

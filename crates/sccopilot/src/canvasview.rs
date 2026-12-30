@@ -364,6 +364,7 @@ impl CoPilot {
         let next = ids.max().unwrap_or(0) + 1;
         // A number used before may still have the page it was turned to.
         self.mfd_pages.remove(mfd_key(&s.id, next));
+        self.foot_pages.remove(mfd_key(&s.id, next));
         self.editor.chosen = Some((s.id.clone(), next));
     }
 
@@ -412,6 +413,7 @@ impl CoPilot {
     pub fn forget_canvas(&mut self, sid: &str) {
         let own = format!("{sid}.");
         self.mfd_pages.retain(|k, _| !k.starts_with(&own));
+        self.foot_pages.retain(|k, _| !k.starts_with(&own));
         self.editor = Editor::default();
     }
 
@@ -551,6 +553,7 @@ impl CoPilot {
                 for p in MfdPage::ALL {
                     if ui.selectable_label(e.page() == p, p.label()).clicked() {
                         self.mfd_pages.insert(mfd_key(sid, e.id), p);
+                        self.foot_pages.remove(mfd_key(sid, e.id));
                         ops.push(Op::Canvas(si, Edit::Page(e.id, p)));
                     }
                 }

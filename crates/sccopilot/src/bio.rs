@@ -56,14 +56,16 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
         ],
         Stroke::new(1.0, col::line()),
     );
-    let loco = match d.locomotion {
-        Locomotion::Eva => "EVA",
-        _ => "ON FOOT",
+    let (sign, loco) = match d.locomotion {
+        Locomotion::Eva => (icon::PERSON_SIMPLE_WALK, "EVA"),
+        Locomotion::OnFoot => (icon::PERSON_SIMPLE_WALK, "ON FOOT"),
+        Locomotion::Seated => (icon::SEAT, "SEATED"),
+        Locomotion::Unknown => (icon::PERSON_SIMPLE_WALK, "—"),
     };
     p.text(
         pos2(cell.right() + fs, row.center().y),
         Align2::LEFT_CENTER,
-        format!("{}  {loco}", icon::PERSON_SIMPLE_WALK),
+        format!("{sign}  {loco}"),
         font(fs),
         col::glow(),
     );

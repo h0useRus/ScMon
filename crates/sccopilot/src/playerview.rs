@@ -1,4 +1,4 @@
-//! The PLAYER display: an MFD page of its own, and the STATUS page on foot or in EVA. Top down: the name and
+//! The PLAYER display: an MFD page, in a seat too. Top down: the name and
 //! the CrimeStat, the wallet, the location and the tracked contract side by side, the journal;
 //! the session along the bottom (shard, FPS, ping, server FPS).
 

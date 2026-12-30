@@ -62,26 +62,34 @@ const RESOURCES: &[&str] = &[
 /// An MFD's page; the arrows under the display (or a right click on it) turn them round.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MfdPage {
-    /// The primary flight display (the drive display in a ground vehicle, the biometrics on
-    /// foot).
+    /// The primary flight display (the drive display in a ground vehicle).
     Navigation,
     /// The ship: its top view in the shield, armour and hull rings, its systems.
     Status,
     Weapons,
     /// The ship's card: three views with the dimensions, role, size and crew.
     Ship,
-    /// The character and the tracked contract, in a seat too.
+    /// The body: health, pulse, air and the like.
+    Biometrics,
+    /// The character and the tracked contract.
     Player,
+    /// The server the player is on, with the statistics of the visit.
+    Server,
 }
 
 impl MfdPage {
-    pub const ALL: [MfdPage; 5] = [
+    /// All of them, as in a seat.
+    pub const ALL: [MfdPage; 7] = [
         MfdPage::Navigation,
         MfdPage::Status,
         MfdPage::Weapons,
         MfdPage::Ship,
+        MfdPage::Biometrics,
         MfdPage::Player,
+        MfdPage::Server,
     ];
+    /// Those there are on foot or in EVA.
+    pub const ON_FOOT: [MfdPage; 3] = [MfdPage::Biometrics, MfdPage::Player, MfdPage::Server];
 
     /// The page's name, under the display.
     pub fn label(self) -> &'static str {
@@ -90,22 +98,26 @@ impl MfdPage {
             MfdPage::Status => "STATUS",
             MfdPage::Weapons => "WEAPONS",
             MfdPage::Ship => "SHIP",
+            MfdPage::Biometrics => "BIOMETRICS",
             MfdPage::Player => "PLAYER",
+            MfdPage::Server => "SERVER",
         }
     }
 
-    fn index(self) -> usize {
-        Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    /// The page shown on foot or in EVA for one chosen in the seat: the vehicle's give way to the
+    /// player's.
+    pub fn on_foot(self) -> Self {
+        match self {
+            MfdPage::Navigation | MfdPage::Weapons | MfdPage::Biometrics => MfdPage::Biometrics,
+            MfdPage::Status | MfdPage::Ship | MfdPage::Player => MfdPage::Player,
+            MfdPage::Server => MfdPage::Server,
+        }
     }
 
-    /// The next page, round.
-    pub fn next(self) -> Self {
-        Self::ALL[(self.index() + 1) % Self::ALL.len()]
-    }
-
-    /// The previous page, round.
-    pub fn prev(self) -> Self {
-        Self::ALL[(self.index() + Self::ALL.len() - 1) % Self::ALL.len()]
+    /// The page `by` further among `pages`, round.
+    pub fn turned(self, pages: &[MfdPage], by: isize) -> Self {
+        let at = pages.iter().position(|p| *p == self).unwrap_or(0) as isize;
+        pages[(at + by).rem_euclid(pages.len() as isize) as usize]
     }
 }
 
@@ -183,6 +195,10 @@ pub struct CoPilot {
     rename: Option<(String, String)>,
     /// The page each MFD block shows (absent: its default, see [crate::actions::default_page]).
     pub mfd_pages: std::collections::HashMap<&'static str, MfdPage>,
+    /// On foot or in EVA ([CoPilot::follow_seat]).
+    pub left_seat: bool,
+    /// Those turned to on foot: back in the seat the MFD has its page of before.
+    pub foot_pages: std::collections::HashMap<&'static str, MfdPage>,
     /// The last two minutes of the changing values (TELEMETRY), and the one shown large.
     pub history: crate::telemetry::History,
     pub chart: usize,
@@ -319,6 +335,8 @@ impl CoPilot {
             cmd,
             messages,
             mfd_pages: Default::default(),
+            left_seat: false,
+            foot_pages: Default::default(),
             history: Default::default(),
             chart: 0,
             shards: Default::default(),
@@ -388,8 +406,11 @@ impl CoPilot {
         self.reconnect(ctx);
     }
 
-    /// Another ScMon: the last one's answer to a request for a token is not for it.
+    /// Another ScMon: the last one's answer to a request for a token is not for it, nor what it
+    /// said of the player.
     fn drop_requests(&mut self) {
+        self.left_seat = false;
+        self.foot_pages.clear();
         self.auth_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.auth = None;
@@ -1363,6 +1384,7 @@ impl eframe::App for CoPilot {
             crate::units::set(s.units);
         }
         self.ships.update(ctx, self.live.connected);
+        self.follow_seat();
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)
