@@ -597,7 +597,7 @@ impl CoPilot {
     /// The screens shown in their own windows; closing one brings it back.
     pub fn detached_windows(&mut self, ctx: &egui::Context) {
         let mut ops = Vec::new();
-        let mut moved: Vec<(usize, [f32; 4], f32)> = Vec::new();
+        let mut moved: Vec<(usize, [f32; 4])> = Vec::new();
         for si in 0..self.settings.layout.screens.len() {
             let s = &self.settings.layout.screens[si];
             if !s.detached {
@@ -628,7 +628,8 @@ impl CoPilot {
             };
             let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
-            let saved = s.window;
+            // The window that fills a display is put there, wherever Windows moves it meanwhile.
+            let (saved, display) = (s.window, s.display);
             let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
             // A canvas has its own margins.
             let margin = if s.canvas.is_some() { 0 } else { 10 };
@@ -637,11 +638,17 @@ impl CoPilot {
                     .fill(sc_ui::col::bg())
                     .inner_margin(margin);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
-                    drag_window(ui, on_top, ("drag-screen", si));
+                    if drag_window(ui, on_top, ("drag-screen", si)) {
+                        ops.push(Op::Free(si));
+                    }
                     self.screen_ui(ui, si, &mut ops);
                 });
-                if pin(root, ("pin-screen", si), on_top, &pin_tip) {
+                let (pinned, resized) = pin(root, ("pin-screen", si), on_top, &pin_tip);
+                if pinned {
                     ops.push(Op::ScreenOnTop(si, !on_top));
+                }
+                if resized {
+                    ops.push(Op::Free(si));
                 }
                 // Position of the outer frame, size of the inside: what the builder takes back
                 // (an outer size given as the inner one grows the window by its frame each run).
@@ -665,36 +672,16 @@ impl CoPilot {
                 }
                 if let Some((o, r)) = rect {
                     let w = [o.min.x, o.min.y, r.width(), r.height()];
-                    if saved != Some(w) && !fullscreen && released {
-                        moved.push((si, w, root.ctx().pixels_per_point()));
+                    if saved != Some(w) && !fullscreen && released && display.is_none() {
+                        moved.push((si, w));
                     }
                 }
             });
-            self.window_border(&title, on_top);
-            // Onto the display it fills, once for each window; a display that is gone leaves it
-            // where it is.
-            let s = &self.settings.layout.screens[si];
-            if let Some(at) = s.display
-                && !self.placed.contains(&s.id)
-            {
-                let there = crate::platform::monitors().iter().any(|m| m.rect == at);
-                if !there || crate::platform::place(&title, at) {
-                    self.placed.insert(s.id.clone());
-                }
-            }
+            self.window_border(&title, on_top, display);
         }
-        // A window opened again is put there again.
-        let screens = &self.settings.layout.screens;
-        self.placed
-            .retain(|id| screens.iter().any(|s| s.id == *id && s.detached));
-        for (si, w, k) in moved {
+        for (si, w) in moved {
             if let Some(s) = self.settings.layout.screens.get_mut(si) {
                 s.window = Some(w);
-                // Moved by hand: it no longer fills the display.
-                let off = |d: [f32; 4]| (0..4).any(|i| (w[i] * k - d[i]).abs() > 2.0);
-                if s.display.is_some_and(off) {
-                    s.display = None;
-                }
             }
             settings::save(&self.settings);
         }
@@ -702,8 +689,9 @@ impl CoPilot {
     }
 
     /// A pinned window without the thin border Windows draws around it, once per change (and
-    /// until the window exists); and it does not take the keyboard.
-    fn window_border(&mut self, title: &str, on_top: bool) {
+    /// until the window exists); and it does not take the keyboard,
+    /// and stays on the `display` it fills.
+    fn window_border(&mut self, title: &str, on_top: bool, display: Option<[f32; 4]>) {
         self.windows_shown.insert(title.to_string());
         if self.borderless.get(title) != Some(&on_top) && crate::platform::borderless(title, on_top)
         {
@@ -715,6 +703,12 @@ impl CoPilot {
         let told = self.passive.get(title);
         if told.is_none_or(|(p, at)| *p != passive || at.elapsed().as_millis() > 500) {
             crate::platform::passive(title, passive);
+            // One that is switched off is waited for.
+            if let Some(at) = display
+                && crate::platform::monitors().iter().any(|m| m.rect == at)
+            {
+                crate::platform::place(title, at);
+            }
             let now = std::time::Instant::now();
             self.passive.insert(title.to_string(), (passive, now));
         }
@@ -761,7 +755,7 @@ impl CoPilot {
                     self.block(&f.id, &mut child, &mut todo);
                     self.bare = false;
                 });
-                if pin(root, ("pin-block", f.id.as_str()), on_top, &pin_tip) {
+                if pin(root, ("pin-block", f.id.as_str()), on_top, &pin_tip).0 {
                     ops.push(Op::BlockOnTop(f.id.clone(), !on_top));
                 }
                 let (close, fullscreen, f11, outer, inner, released) = root.input(|i| {
@@ -805,7 +799,7 @@ impl CoPilot {
                     }
                 }
             });
-            self.window_border(&title, on_top);
+            self.window_border(&title, on_top, None);
         }
         self.apply(todo);
         if !moved.is_empty() {
@@ -849,7 +843,8 @@ fn level(on_top: bool) -> egui::WindowLevel {
     }
 }
 
-/// The always-on-top pin in a window's top right corner; returns whether it was clicked.
+/// The always-on-top pin in a window's top right corner; returns whether it was clicked,
+/// and whether the window is being resized.
 /// A pinned window has no title bar: it moves by dragging it anywhere (see [drag_window]),
 /// a grip in the bottom right corner resizes it.
 fn pin(
@@ -857,12 +852,12 @@ fn pin(
     key: impl std::hash::Hash + std::fmt::Debug,
     on: bool,
     [tip, full_tip]: &[String; 2],
-) -> bool {
+) -> (bool, bool) {
     // Only while the mouse is over the window: a pinned display stays clean.
     if !ctx.input(|i| i.pointer.has_pointer()) {
-        return false;
+        return (false, false);
     }
-    let mut clicked = false;
+    let (mut clicked, mut resized) = (false, false);
     let id = Id::unique(key);
     egui::Area::new(id)
         .anchor(Align2::RIGHT_TOP, vec2(-4.0, 4.0))
@@ -888,6 +883,7 @@ fn pin(
                 let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::drag());
                 let resp = resp.on_hover_cursor(CursorIcon::ResizeNwSe);
                 if resp.drag_started() {
+                    resized = true;
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::BeginResize(
                             egui::viewport::ResizeDirection::SouthEast,
@@ -909,16 +905,17 @@ fn pin(
                 }
             });
     }
-    clicked
+    (clicked, resized)
 }
 
 /// In a pinned window, without a title bar: dragging anywhere the content does not take moves
-/// it. Call before drawing the content, so its own widgets stay on top.
+/// it; returns whether that begins. Call before drawing the content, so its own widgets stay on
+/// top.
 pub(crate) fn drag_window(
     ui: &mut egui::Ui,
     on: bool,
     key: impl std::hash::Hash + std::fmt::Debug,
-) {
+) -> bool {
     if on {
         let resp = ui.interact(ui.max_rect(), Id::unique(key), Sense::drag());
         // The left button only: a right click stays a click (it turns an MFD's page). Never by a
@@ -926,8 +923,10 @@ pub(crate) fn drag_window(
         let finger = ui.input(|i| i.any_touches());
         if resp.drag_started_by(egui::PointerButton::Primary) && !finger {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            return true;
         }
     }
+    false
 }
 
 fn pin_button(ui: &mut egui::Ui, on: bool, tip: &str) -> bool {

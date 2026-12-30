@@ -240,12 +240,13 @@ pub fn passive(title: &str, on: bool) {
 #[cfg(not(windows))]
 pub fn passive(_title: &str, _on: bool) {}
 
-/// The window of ours with this title to this place (x, y, width, height in pixels); returns
-/// whether it was found.
+/// The window of ours with this title to this place (x, y, width, height in pixels), if it is
+/// not there.
 #[cfg(windows)]
-pub fn place(title: &str, at: [f32; 4]) -> bool {
+pub fn place(title: &str, at: [f32; 4]) {
+    use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        FindWindowW, GetWindowRect, IsIconic, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
     };
     use windows::core::PCWSTR;
     let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
@@ -253,20 +254,23 @@ pub fn place(title: &str, at: [f32; 4]) -> bool {
     // SAFETY: the title lives here; the window is found by it.
     unsafe {
         let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) else {
-            return false;
+            return;
         };
+        let mut r = RECT::default();
+        let known = GetWindowRect(hwnd, &mut r).is_ok();
+        let there = [r.left, r.top, r.right - r.left, r.bottom - r.top] == [x, y, w, h];
+        if !known || there || IsIconic(hwnd).as_bool() {
+            return;
+        }
         // Twice: on the way to a display of another scale the window is resized by it.
         for _ in 0..2 {
             let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
     }
-    true
 }
 
 #[cfg(not(windows))]
-pub fn place(_title: &str, _at: [f32; 4]) -> bool {
-    true
-}
+pub fn place(_title: &str, _at: [f32; 4]) {}
 
 /// A display.
 pub struct Monitor {

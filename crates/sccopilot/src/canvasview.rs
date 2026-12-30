@@ -30,6 +30,8 @@ pub struct Editor {
     /// The canvas's size while it is dragged: applied when let go, as a smaller canvas moves and
     /// shrinks what lies on it.
     size: Option<[f32; 2]>,
+    /// The element whose number is dragged and its place then: applied when let go too.
+    place: Option<(u32, [f32; 4])>,
     /// The pointer on the desktop in pixels while a new element is dragged out of the list, and
     /// whether it was let go: a canvas in another window does not get to see it.
     carried: Option<(Pos2, bool)>,
@@ -103,8 +105,11 @@ impl CoPilot {
                 .max_rect(Rect::from_min_size(Pos2::ZERO, size)),
         );
         child.set_clip_rect(to_global.inverse() * all.intersect(ui.clip_rect()));
-        if pinned && !self.editing {
-            crate::screens::drag_window(&mut child, true, ("drag-canvas", &sid));
+        if pinned
+            && !self.editing
+            && crate::screens::drag_window(&mut child, true, ("drag-canvas", &sid))
+        {
+            ops.push(Op::Free(si));
         }
         if self.editing {
             self.canvas_back(&mut child, &sid, &canvas, scale);
@@ -225,7 +230,10 @@ impl CoPilot {
                 && let Some((_, _, start, now)) = &mut self.editor.held
                 && let Some(d) = resp.total_drag_delta()
             {
-                *now = rect(if sizing {
+                *now = rect(if d == Vec2::ZERO {
+                    // Pressing alone changes nothing.
+                    place(*start)
+                } else if sizing {
                     let to = Rect::from_min_size(start.min, (start.size() + d).max(Vec2::ZERO));
                     c.sized(&e.kind, e.id, place(to))
                 } else {
@@ -430,7 +438,12 @@ impl CoPilot {
             return;
         };
         self.editor.carried = ui.input(|i| {
-            let at = i.viewport().inner_rect?.min + i.pointer.latest_pos()?.to_vec2();
+            let at = i.pointer.latest_pos()?;
+            // Over this window: a canvas window there may lie hidden behind it.
+            if i.content_rect().contains(at) {
+                return None;
+            }
+            let at = i.viewport().inner_rect?.min + at.to_vec2();
             let px = (at.to_vec2() * i.pixels_per_point()).to_pos2();
             Some((px, i.pointer.any_released()))
         });
@@ -529,8 +542,9 @@ impl CoPilot {
             });
             ui.add_space(4.0);
         }
-        let mut r = e.rect;
-        let mut changed = false;
+        let place = self.editor.place.filter(|(id, _)| *id == e.id);
+        let mut r = place.map_or(e.rect, |(_, r)| r);
+        let mut held = false;
         egui::Grid::new("canvas-place")
             .num_columns(4)
             .spacing(vec2(6.0, 4.0))
@@ -545,13 +559,14 @@ impl CoPilot {
                         .range(0.0..=canvas::SIDES.1)
                         // Not each digit typed.
                         .update_while_editing(false);
-                    changed |= ui.add_enabled(own, value).changed();
+                    held |= ui.add_enabled(own, value).dragged();
                     if i == 1 {
                         ui.end_row();
                     }
                 }
             });
-        if changed {
+        self.editor.place = held.then_some((e.id, r));
+        if !held && r != e.rect {
             ops.push(Op::Canvas(si, Edit::Place(e.id, r)));
         }
         ui.add_space(4.0);
@@ -621,7 +636,6 @@ impl CoPilot {
                     // Windows are placed in points, by the scale of the display they are on.
                     let k = ui.ctx().zoom_factor() * m.scale;
                     ops.push(Op::Fill(si, m.rect.map(|v| v / k), m.rect));
-                    self.placed.clear();
                 }
             });
         }

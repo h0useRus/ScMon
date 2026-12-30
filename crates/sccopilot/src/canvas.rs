@@ -339,13 +339,26 @@ impl Canvas {
     /// corner stays. An MFD keeps its shape.
     pub fn sized(&self, kind: &str, id: u32, r: [f32; 4]) -> [f32; 4] {
         let [x, y, w, h] = r;
-        let w = w + snap(&[x + w], &self.lines(0, Some(id)));
-        let h = h + snap(&[y + h], &self.lines(1, Some(id)));
+        let [_, _, old_w, old_h] = self.get(id).map_or(r, |e| e.rect);
+        // Only along the way it was pulled.
+        let along = |axis: usize, from: f32, size: f32, old: f32| {
+            if (size - old).abs() < 0.01 {
+                return size;
+            }
+            size + snap(&[from + size], &self.lines(axis, Some(id)))
+        };
+        let (w, h) = (along(0, x, w, old_w), along(1, y, h, old_h));
         let (right, bottom) = (self.size[0] - x, self.size[1] - y);
         if kind == MFD {
             let tall = 1.0 + MFD_BAR;
             // The way that was pulled further.
-            let w = w.max(h / tall).min(right).min(bottom / tall);
+            let by_h = h / tall;
+            let w = if (w - old_w).abs() >= (by_h - old_w).abs() {
+                w
+            } else {
+                by_h
+            };
+            let w = w.min(right).min(bottom / tall);
             return fit(kind, [x, y, w, w * tall], self.size);
         }
         fit(kind, [x, y, w.min(right), h.min(bottom)], self.size)
@@ -468,6 +481,21 @@ mod tests {
         }
         c.apply(Edit::Place(id, [-50.0, 4000.0, 300.0, 9000.0]));
         inside(&c);
+    }
+
+    #[test]
+    fn only_the_side_that_is_pulled_snaps() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 163.0, 83.0]));
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 163.0, 83.0]);
+        assert_eq!(r, [100.0, 100.0, 163.0, 83.0]);
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 204.0, 83.0]);
+        assert_eq!(r, [100.0, 100.0, 200.0, 83.0]);
+        // An MFD gets smaller too when only its width is pulled.
+        c.apply(Edit::Add(MFD.into(), None));
+        let [x, y, w, h] = c.elements[1].rect;
+        assert!(c.sized(MFD, 2, [x, y, w - 100.0, h])[2] < w - 90.0);
     }
 
     #[test]

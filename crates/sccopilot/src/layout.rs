@@ -243,6 +243,8 @@ pub enum Op {
     /// Screen `s` in its own window that fills a display, above all others: its place in points
     /// and in pixels.
     Fill(usize, [f32; 4], [f32; 4]),
+    /// Screen `s`'s window moved or resized by hand: it no longer fills a display.
+    Free(usize),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -455,6 +457,7 @@ impl Layout {
             Op::Detach(s, on) => {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.detached = on;
+                    sc.display = None;
                 }
             }
             Op::Float(id, on) => {
@@ -470,6 +473,8 @@ impl Layout {
             Op::ScreenOnTop(s, on) => {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.on_top = Some(on);
+                    // With its title bar it does not fill it any more.
+                    sc.display = sc.display.filter(|_| on);
                 }
             }
             Op::BlockOnTop(id, on) => {
@@ -486,6 +491,11 @@ impl Layout {
             Op::Canvas(s, edit) => {
                 if let Some(c) = self.screens.get_mut(s).and_then(|s| s.canvas.as_mut()) {
                     c.apply(edit);
+                }
+            }
+            Op::Free(s) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.display = None;
                 }
             }
             Op::Fill(s, at, pixels) => {
@@ -990,6 +1000,10 @@ mod tests {
         let at = [545.0, 1440.0, 2608.0, 720.0];
         assert!(l.apply(Op::Fill(s, at.map(|v| v / 1.5), at)));
         assert!(l.screens[s].detached && l.screens[s].display == Some(at));
+        for op in [Op::Free(s), Op::ScreenOnTop(s, false), Op::Detach(s, false)] {
+            let mut m = l.clone();
+            assert!(m.apply(op) && m.screens[s].display.is_none());
+        }
         let before = l.clone();
         l.normalize();
         assert_eq!(l, before, "already normal");
