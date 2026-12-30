@@ -71,13 +71,11 @@ impl CoPilot {
         foot.unwrap_or_else(|| seat.on_foot())
     }
 
-    /// On foot or in EVA, or in a seat: what the game last said stays while it says nothing (no
-    /// link to ScMon, loading).
+    /// On foot or in EVA, or not: what the game last said stays while there is no player at all
+    /// (no link to ScMon).
     pub(crate) fn follow_seat(&mut self) {
-        match self.live.data::<Player>("player").map(|p| p.locomotion) {
-            Some(Locomotion::OnFoot | Locomotion::Eva) => self.left_seat = true,
-            Some(Locomotion::Seated) => self.left_seat = false,
-            Some(Locomotion::Unknown) | None => {}
+        if let Some(p) = self.live.data::<Player>("player") {
+            self.left_seat = matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva);
         }
     }
 

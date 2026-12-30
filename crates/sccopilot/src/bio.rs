@@ -59,7 +59,8 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
     let (sign, loco) = match d.locomotion {
         Locomotion::Eva => (icon::PERSON_SIMPLE_WALK, "EVA"),
         Locomotion::OnFoot => (icon::PERSON_SIMPLE_WALK, "ON FOOT"),
-        _ => (icon::SEAT, "SEATED"),
+        Locomotion::Seated => (icon::SEAT, "SEATED"),
+        Locomotion::Unknown => (icon::PERSON_SIMPLE_WALK, "—"),
     };
     p.text(
         pos2(cell.right() + fs, row.center().y),
