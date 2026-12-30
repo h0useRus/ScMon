@@ -6,7 +6,7 @@ use sha2::{Digest as _, Sha256};
 
 include!(concat!(env!("OUT_DIR"), "/ships.rs"));
 
-/// Display name (as the image source lists it) -> image, for the ships whose class name does
+/// Display name (as the image source lists it) -> model, for the ships whose class name does
 /// not lead to one.
 const NAMES: &str = include_str!("../assets/ships/names.tsv");
 
@@ -84,7 +84,7 @@ fn find(class: &str, name: &str) -> Option<(&'static str, bool)> {
     }
     let mut sibling = None;
     while sibling.is_none() && key.contains('_') {
-        if let Some(s) = image(&key) {
+        if let Some(s) = known(&key) {
             return Some((s, true));
         }
         let prefix = format!("{key}_");
@@ -118,7 +118,7 @@ fn by_name(name: &str) -> Option<&'static str> {
             })
         })
         .min_by_key(|(full, _)| full.len())
-        .and_then(|(_, stem)| image(stem))
+        .and_then(|(_, stem)| known(stem))
 }
 
 fn image(stem: &str) -> Option<&'static str> {
@@ -126,6 +126,16 @@ fn image(stem: &str) -> Option<&'static str> {
         .binary_search_by(|(s, _)| (*s).cmp(stem))
         .ok()
         .map(|i| SHIPS[i].0)
+}
+
+/// A model we have the images or, for a vehicle the image source lacks, only the facts of.
+fn known(stem: &str) -> Option<&'static str> {
+    image(stem).or_else(|| {
+        INFO.lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| Some(l.split_once('\t')?.0))
+            .find(|s| *s == stem)
+    })
 }
 
 #[cfg(test)]
@@ -170,10 +180,10 @@ mod tests {
         ] {
             assert_eq!(find("", edition), Some(stem));
         }
-        // Every name of the list has its image.
+        // Every name of the list leads to a model.
         for l in NAMES.lines().filter(|l| !l.starts_with('#')) {
             let (name, stem) = l.split_once('\t').expect(l);
-            assert!(image(stem).is_some() && find("", name).is_some(), "{l}");
+            assert!(known(stem).is_some() && find("", name).is_some(), "{l}");
         }
         assert_eq!(find("MOCK_Rover", "Mock Rover"), None);
     }
@@ -199,6 +209,17 @@ mod tests {
         let p = model("AEGS_Idris", "Aegis Idris-P").unwrap();
         assert!(p.id == "aegs_idris_p" && p.role.is_some());
         assert_eq!(picture("drak_cutlass_black", "back"), None);
+        // Facts without images; a ground vehicle's box of its class left out.
+        let a = model("ANVL_Auxilia", "").unwrap();
+        assert_eq!(a.role.as_deref(), Some("Generalist"));
+        assert_eq!((a.size, a.crew, a.length_m), (Some(4), Some(1), None));
+        assert_eq!(a.images, ModelImages::default());
+        assert_eq!(model("", "HM6 Auxilia"), Some(a));
+        let l = model("ANVL_Liberator_123456789012", "").unwrap();
+        assert_eq!(size(&l), [Some(119.0), Some(67.0), Some(25.0)]);
+        assert_eq!(model("RSI_Galaxy_TEMP_Cargo", "").unwrap().crew, Some(6));
+        let geo = model("ARGO_ATLS_GEO_Collector_Grad01", "").unwrap();
+        assert_eq!(geo.id, "argo_atls_geo");
         for l in INFO.lines().filter(|l| !l.starts_with('#')) {
             let (stem, _) = l.split_once('\t').expect(l);
             let m = model(stem, "").expect(l);
@@ -207,11 +228,10 @@ mod tests {
                 "{l}"
             );
             assert!(m.size.is_some() && m.crew.is_some(), "{l}");
-            let i = m.images;
-            assert!(
-                i.top.is_some() && i.side.is_some() && i.front.is_some(),
-                "{l}"
-            );
+            // All its images, or none where the source lacks the vehicle.
+            let i = [m.images.top, m.images.side, m.images.front];
+            let n = i.iter().flatten().count();
+            assert_eq!(n, if image(stem).is_some() { 3 } else { 0 }, "{l}");
         }
     }
 

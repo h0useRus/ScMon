@@ -1,0 +1,16 @@
+# Vehicles Hullprint does not have (yet): their facts from the game (5.0.0), without images. A line goes
+# unused once Hullprint has the vehicle. Dimensions only of ships: a ground vehicle has the box of its class.
+# Class <TAB> name <TAB> role <TAB> career <TAB> size <TAB> crew <TAB> length <TAB> width <TAB> height, m
+ANVL_Auxilia	Anvil HM6 Auxilia	Generalist	Combat	4	1			
+ANVL_Liberator	Anvil Liberator	Light Carrier	Transporter	5	2	119	67	25
+ARGO_ATLS	Argo ATLS	Cargo	Ground	1	1			
+ARGO_ATLS_GEO	Argo ATLS GEO	Mining	Ground	1	1			
+ARGO_ATLS_GEO_IKTI	Argo ATLS GEO IKTI	Combat	Ground	1	1			
+ARGO_ATLS_IKTI	Argo ATLS IKTI	Combat	Ground	1	1			
+DRAK_Marauder	Drake Marauder	Medium Fighter	Combat	2	1	20	19	6
+GAMA_Hyun	Gatac Hyun	Generalist	Generalist	5	1	36.8	31.9	22.6
+GRIN_MFC	Greycat MFC	Fabrication	Industrial	1	1			
+MISC_Raptor	MISC RAPTOR	Cleaning	Ground	1	1			
+MISC_Raptor_Cargo	MISC PELICAN	Light Freight	Ground	1	1			
+ORIG_m60	Origin M60	Interceptor	Combat	1	1	11.5	11	3.5
+RSI_Galaxy	RSI Galaxy	Modular	Multi-Role	5	6	110	60	25
