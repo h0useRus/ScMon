@@ -492,35 +492,89 @@ impl CoPilot {
 
     /// BIOMETRICS page.
     fn mfd_bio(&self, ui: &mut egui::Ui, r: Rect) {
-        let vitals = self.live.data::<Vitals>("player/vitals");
-        let env = self.live.data::<Environment>("player/environment");
-        let locomotion = self
-            .live
-            .data::<Player>("player")
-            .map_or(Locomotion::OnFoot, |p| p.locomotion);
-        let data = crate::bio::BioData {
-            vitals: vitals.as_ref(),
-            environment: env.as_ref(),
-            locomotion,
-        };
+        let data = self.bio_data();
         let t = ui.input(|i| i.time);
         let (resp, part) = crate::bio::bio(ui, r, &data, t);
         if let Some(part) = part {
-            let state = match vitals.as_ref().and_then(|v| v.injuries.as_ref()) {
-                Some(i) => self.injury_name(i.get(part)),
-                None => self.tr("injury-unknown"),
-            };
-            resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
+            self.tell_part(resp, &data, part);
         }
+    }
+
+    pub(crate) fn bio_data(&self) -> crate::bio::BioData {
+        let player = self.live.data::<Player>("player");
+        crate::bio::BioData {
+            vitals: self.live.data::<Vitals>("player/vitals"),
+            environment: self.live.data::<Environment>("player/environment"),
+            locomotion: player.map_or(Locomotion::Unknown, |p| p.locomotion),
+        }
+    }
+
+    /// One part of the biometrics alone ([crate::canvas::BIO]).
+    pub(crate) fn one_bio(&self, ui: &mut egui::Ui, r: Rect, data: &crate::bio::BioData, i: usize) {
+        let t = ui.input(|i| i.time);
+        if let Some((resp, part)) = crate::bio::part(ui, r, data, i, t) {
+            self.tell_part(resp, data, part);
+        }
+    }
+
+    /// The body part under the pointer and its injury.
+    fn tell_part(&self, resp: egui::Response, data: &crate::bio::BioData, part: BodyPart) {
+        let state = match data.vitals.as_ref().and_then(|v| v.injuries.as_ref()) {
+            Some(i) => self.injury_name(i.get(part)),
+            None => self.tr("injury-unknown"),
+        };
+        resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
     }
 
     /// PLAYER page: the player and the tracked contract.
     fn mfd_player(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
+        let room = self.with_player(ui.ctx(), |data| {
+            crate::playerview::player_page(ui.painter(), r, data, fs)
+        });
+        // The journal in the room the page leaves for it.
+        if room.height() > fs * 3.0 {
+            self.journal_in(ui, room, fs, todo);
+        }
+    }
+
+    /// One part of the PLAYER page alone ([crate::canvas::PLAYER]).
+    pub(crate) fn one_player(&self, ui: &mut egui::Ui, r: Rect, i: usize, todo: &mut Vec<Do>) {
+        let room = self.with_player(ui.ctx(), |data| {
+            crate::playerview::part(ui.painter(), r, data, i)
+        });
+        if let Some((room, fs)) = room {
+            self.journal_in(ui, room, fs, todo);
+        }
+    }
+
+    fn journal_in(&self, ui: &mut egui::Ui, room: Rect, fs: f32, todo: &mut Vec<Do>) {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("mfd-journal")
+                .max_rect(room)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(room.intersect(ui.clip_rect()));
+        // The journal block's own sizes; larger only on a large MFD.
+        self.journal_list(
+            &mut child,
+            Some(&self.tr("journal")),
+            (fs / 13.0).max(1.0),
+            todo,
+        );
+    }
+
+    /// What the PLAYER page shows.
+    fn with_player<R>(
+        &self,
+        ctx: &egui::Context,
+        show: impl FnOnce(&crate::playerview::PlayerData) -> R,
+    ) -> R {
         let player = self.live.data::<Player>("player");
         let wallet = self.live.data::<Wallet>("wallet");
         // The balance counts to a new value instead of jumping.
         let counted = wallet.map(|w| {
-            crate::widgets::counting(ui.ctx(), egui::Id::unique("wallet-count"), w.balance_auec)
+            crate::widgets::counting(ctx, egui::Id::unique("wallet-count"), w.balance_auec)
         });
         let loc = self.live.data::<Location>("player/location");
         let contract = self.live.data::<Contract>("contracts/tracked");
@@ -580,24 +634,7 @@ impl CoPilot {
             ping_ms: net.as_ref().and_then(|n| n.ping_ms),
             server_fps: net.as_ref().and_then(|n| n.server_fps),
         };
-        // The journal in the room the page leaves for it.
-        let room = crate::playerview::player_page(ui.painter(), r, &data, fs);
-        if room.height() > fs * 3.0 {
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("mfd-journal")
-                    .max_rect(room)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            child.set_clip_rect(room);
-            // The journal block's own sizes; larger only on a large MFD.
-            self.journal_list(
-                &mut child,
-                Some(&self.tr("journal")),
-                (fs / 13.0).max(1.0),
-                todo,
-            );
-        }
+        show(&data)
     }
 
     /// The caution / warning lamps, in the order of [crate::canvas::LAMPS].

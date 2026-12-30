@@ -122,15 +122,20 @@ fn length(v: &ShardVisit, now_ms: i64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
 }
 
-/// `29 Dec 22:43`, for a time already moved to the local one.
-fn date(local_s: i64) -> String {
+/// `29 Dec`, for a time already moved to the local one.
+pub fn day_month(local_s: i64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let (_, m, d) = civil_from_days(local_s.div_euclid(86_400));
+    format!("{d} {}", MONTHS[(m as usize - 1).min(11)])
+}
+
+/// `29 Dec 22:43`, the same way.
+fn date(local_s: i64) -> String {
     let s = local_s.rem_euclid(86_400);
-    let month = MONTHS[(m as usize - 1).min(11)];
-    format!("{d} {month} {:02}:{:02}", s / 3600, s % 3600 / 60)
+    let (h, m) = (s / 3600, s % 3600 / 60);
+    format!("{} {h:02}:{m:02}", day_month(local_s))
 }
 
 /// A row of the statistics: what, the three numbers, the average's color and the highest's.

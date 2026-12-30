@@ -1,20 +1,21 @@
-//! The biometrics display, shown on the FLT page of the MFD while the player is on foot or in
-//! EVA: the body figure with its injuries, rings for health, pulse, hydration, nutrition, body
-//! temperature, oxygen, radiation and intoxication, and the environment readouts.
+//! The biometrics display, an MFD's page, and its parts one by one for a canvas ([part]): the body
+//! figure with its injuries, rings for health, pulse, hydration, nutrition, body temperature,
+//! oxygen, radiation and intoxication, and the environment readouts.
 
 use std::f32::consts::PI;
 
 use egui::{Align2, Color32, FontId, Painter, Rect, Response, Sense, Stroke, pos2, vec2};
 use sc_ui::{Skinned as _, col, icon, level_color};
-use scmon_model::{BodyPart, Environment, Gauge, Locomotion, Vitals};
+use scmon_model::{Air, BodyPart, Environment, Gauge, Locomotion, Vitals};
 
 use crate::pfd::{ROW_FILL, mode_box, mode_box_size, readout};
+use crate::telemetry::card_frame;
 use crate::widgets as w;
 
 /// What the display shows; every part copes with missing data.
-pub struct BioData<'a> {
-    pub vitals: Option<&'a Vitals>,
-    pub environment: Option<&'a Environment>,
+pub struct BioData {
+    pub vitals: Option<Vitals>,
+    pub environment: Option<Environment>,
     pub locomotion: Locomotion,
 }
 
@@ -26,96 +27,32 @@ fn ratio(g: Option<Gauge>) -> Option<f32> {
     g.and_then(|g| g.ratio)
 }
 
-/// Draws the display in `rect`; returns the figure's response and the body part under the
-/// pointer (the caller names it in a tooltip).
-pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Option<BodyPart>) {
-    ui.allocate_rect(rect, Sense::hover());
-    let p = ui.painter_at(rect);
-    let fs = (rect.height() / 30.0)
-        .min(rect.width() / 32.0)
-        .clamp(8.0, 15.0);
-    let v = d.vitals;
-    let health = ratio(v.and_then(|v| v.health));
-    let bpm = v.map(|v| v.heart_rate_bpm).filter(|b| *b > 0.0);
-    let gap = fs * 0.6;
-
-    // Mode row: BIO boxed in cyan in the first cell, the locomotion and the pulse after it.
-    let row = Rect::from_min_size(rect.min, vec2(rect.width(), fs * 2.0));
-    p.skin_fill(row, 4.0, ROW_FILL);
-    let cell = Rect::from_min_size(row.min, vec2(row.width() / 6.0, row.height()));
-    mode_box(
-        &p,
-        cell.center() - mode_box_size(&p, "BIO", fs) / 2.0,
-        "BIO",
-        fs,
-    );
-    p.line_segment(
-        [
-            pos2(cell.right(), cell.top() + 4.0),
-            pos2(cell.right(), cell.bottom() - 4.0),
-        ],
-        Stroke::new(1.0, col::line()),
-    );
-    let (sign, loco) = match d.locomotion {
-        Locomotion::Eva => (icon::PERSON_SIMPLE_WALK, "EVA"),
-        Locomotion::OnFoot => (icon::PERSON_SIMPLE_WALK, "ON FOOT"),
-        Locomotion::Seated => (icon::SEAT, "SEATED"),
-        Locomotion::Unknown => (icon::PERSON_SIMPLE_WALK, "—"),
-    };
-    p.text(
-        pos2(cell.right() + fs, row.center().y),
-        Align2::LEFT_CENTER,
-        format!("{sign}  {loco}"),
-        font(fs),
-        col::glow(),
-    );
-    let breathable = d.environment.map(|e| e.breathable);
-    let (air, air_c) = match breathable {
-        Some(true) => ("AIR OK", col::ok()),
-        Some(false) => ("NO AIR", col::warn()),
-        None => ("AIR —", col::muted()),
-    };
-    p.text(
-        pos2(row.right() - fs, row.center().y),
-        Align2::RIGHT_CENTER,
-        format!("{}  {air}", icon::WIND),
-        font(fs),
-        air_c,
-    );
-
-    // The readouts along the bottom.
-    let ro_r = Rect::from_min_max(
-        pos2(rect.left(), rect.bottom() - fs * 3.4),
-        rect.right_bottom(),
-    );
-    let main = Rect::from_min_max(
-        pos2(rect.left(), row.bottom() + gap),
-        pos2(rect.right(), ro_r.top() - gap),
-    );
-
-    // The figure on the left.
-    let fig = Rect::from_min_max(
-        main.min,
-        pos2(main.left() + main.width() * 0.46, main.bottom()),
-    );
-    let resp = ui.interact(fig, ui.scope_id().with("mfd-bio-figure"), Sense::hover());
+fn figure(ui: &mut egui::Ui, r: Rect, d: &BioData, t: f64) -> (Response, Option<BodyPart>) {
+    let v = d.vitals.as_ref();
+    let resp = ui.interact(r, ui.scope_id().with("mfd-bio-figure"), Sense::hover());
     let part = w::body_figure_in(
         ui,
-        fig,
+        r,
         &resp,
-        health,
+        ratio(v.and_then(|v| v.health)),
         v.and_then(|v| v.injuries.as_ref()),
-        bpm.unwrap_or(70.0),
+        bpm(v).unwrap_or(70.0),
         t,
     );
+    (resp, part)
+}
 
-    // The rings on the right, two a row: health, pulse, hydration, nutrition, body temperature,
-    // oxygen, radiation and intoxication (an odd last one centred).
-    let col = Rect::from_min_max(pos2(fig.right() + gap * 2.0, main.top()), main.max);
-    let env = d.environment;
-    let rings = [
-        Ring::level("HEALTH", icon::PLUS, health),
-        Ring::pulse(bpm),
+fn bpm(v: Option<&Vitals>) -> Option<f32> {
+    v.map(|v| v.heart_rate_bpm).filter(|b| *b > 0.0)
+}
+
+/// Health, pulse, hydration, nutrition, body temperature, oxygen, radiation and intoxication.
+fn rings(d: &BioData) -> [Ring; 8] {
+    let v = d.vitals.as_ref();
+    let env = d.environment.as_ref();
+    [
+        Ring::level("HEALTH", icon::PLUS, ratio(v.and_then(|v| v.health))),
+        Ring::pulse(bpm(v)),
         Ring::level("HYDRATION", icon::DROP, ratio(v.and_then(|v| v.thirst))),
         Ring::level(
             "NUTRITION",
@@ -126,28 +63,19 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
         Ring::level("OXYGEN", "O₂", ratio(v.and_then(|v| v.oxygen))),
         Ring::radiation(env.map(|e| e.radiation_rate)),
         Ring::intoxication(v.map(|v| v.intoxication_level)),
-    ];
-    let (cols, rows) = (2, rings.len().div_ceil(2));
-    let cw = col.width() / cols as f32;
-    let rh = col.height() / rows as f32;
-    for (i, ring) in rings.iter().enumerate() {
-        let alone = i + 1 == rings.len() && i % cols == 0;
-        let x = if alone {
-            col.center().x - cw / 2.0
-        } else {
-            col.left() + cw * (i % cols) as f32
-        };
-        let cell = Rect::from_min_size(pos2(x, col.top() + rh * (i / cols) as f32), vec2(cw, rh));
-        ring_row(&p, cell, ring, fs, t);
-    }
+    ]
+}
 
-    // Readouts: outside temperature, gravity, pressure.
+/// Outside temperature, gravity, pressure: the title, the value with its unit and its color.
+fn readouts(d: &BioData) -> [(&'static str, String, &'static str, Color32); 3] {
+    let v = d.vitals.as_ref();
+    let env = d.environment.as_ref();
     let ext = env.map(|e| e.external_temperature_c);
     let grav = v.map(|v| v.gravity_g);
     let pres = v.map(|v| hpa(v.pressure));
     let dash = || "—".to_string();
     let units = crate::units::current();
-    let items: [(&str, String, &str, Color32); 3] = [
+    [
         (
             "EXT",
             ext.map_or_else(dash, |c| format!("{:.0}", units.temperature(c))),
@@ -172,7 +100,149 @@ pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Opt
             units.pressure(0.0).1,
             pres.map_or(col::muted(), |_| col::text()),
         ),
-    ];
+    ]
+}
+
+/// On foot, in EVA or in a seat, and what the air is like: icon, text, color.
+fn states(d: &BioData) -> [(&'static str, &'static str, Color32); 2] {
+    let (sign, loco) = match d.locomotion {
+        Locomotion::Eva => (icon::PERSON_SIMPLE_WALK, "EVA"),
+        Locomotion::OnFoot => (icon::PERSON_SIMPLE_WALK, "ON FOOT"),
+        Locomotion::Seated => (icon::SEAT, "SEATED"),
+        Locomotion::Unknown => (icon::PERSON_SIMPLE_WALK, "—"),
+    };
+    let air = d.environment.as_ref().map(|e| match (e.air, e.breathable) {
+        (Some(air), _) => air,
+        // An older ScMon.
+        (None, true) => Air::Breathable,
+        (None, false) => Air::Unbreathable,
+    });
+    let (air, air_c) = match air {
+        Some(Air::Breathable) => ("BREATHABLE", col::ok()),
+        Some(Air::Unbreathable) => ("NOT BREATHABLE", col::warn()),
+        Some(Air::Vacuum) => ("VACUUM", col::warn()),
+        None => ("AIR —", col::muted()),
+    };
+    [(sign, loco, col::glow()), (icon::WIND, air, air_c)]
+}
+
+/// One part of the display alone in `r`, by its place in [crate::canvas::BIO].
+pub fn part(
+    ui: &mut egui::Ui,
+    r: Rect,
+    d: &BioData,
+    i: usize,
+    t: f64,
+) -> Option<(Response, BodyPart)> {
+    let p = ui.painter_at(r);
+    match i {
+        0 => {
+            card_frame(&p, r);
+            let (resp, part) = figure(ui, r, d, t);
+            return part.map(|part| (resp, part));
+        }
+        1..=8 => {
+            card_frame(&p, r);
+            ring_row(&p, r, &rings(d)[i - 1], r.height() * 0.1, t);
+        }
+        9..=11 => {
+            let (title, value, unit, color) = readouts(d)[i - 9].clone();
+            let fs = (r.height() / 3.6).min(r.width() / 8.0);
+            readout(&p, r, title, value, unit, color, fs);
+        }
+        _ => {
+            card_frame(&p, r);
+            let (sign, text, color) = states(d)[(i - 12).min(1)];
+            let text = format!("{sign}  {text}");
+            // As if it had ten letters at least: ON FOOT and EVA in one size.
+            let long = text.chars().count().max(10) as f32;
+            let fs = (r.height() * 0.4).min(r.width() / (long * 0.72));
+            p.text(r.center(), Align2::CENTER_CENTER, text, font(fs), color);
+        }
+    }
+    None
+}
+
+/// Draws the display in `rect`; returns the figure's response and the body part under the
+/// pointer (the caller names it in a tooltip).
+pub fn bio(ui: &mut egui::Ui, rect: Rect, d: &BioData, t: f64) -> (Response, Option<BodyPart>) {
+    ui.allocate_rect(rect, Sense::hover());
+    let p = ui.painter_at(rect);
+    let fs = (rect.height() / 30.0)
+        .min(rect.width() / 32.0)
+        .clamp(8.0, 15.0);
+    let gap = fs * 0.6;
+
+    // Mode row: BIO boxed in cyan in the first cell, the locomotion and the pulse after it.
+    let row = Rect::from_min_size(rect.min, vec2(rect.width(), fs * 2.0));
+    p.skin_fill(row, 4.0, ROW_FILL);
+    let cell = Rect::from_min_size(row.min, vec2(row.width() / 6.0, row.height()));
+    mode_box(
+        &p,
+        cell.center() - mode_box_size(&p, "BIO", fs) / 2.0,
+        "BIO",
+        fs,
+    );
+    p.line_segment(
+        [
+            pos2(cell.right(), cell.top() + 4.0),
+            pos2(cell.right(), cell.bottom() - 4.0),
+        ],
+        Stroke::new(1.0, col::line()),
+    );
+    let [(sign, loco, loco_c), (wind, air, air_c)] = states(d);
+    p.text(
+        pos2(cell.right() + fs, row.center().y),
+        Align2::LEFT_CENTER,
+        format!("{sign}  {loco}"),
+        font(fs),
+        loco_c,
+    );
+    p.text(
+        pos2(row.right() - fs, row.center().y),
+        Align2::RIGHT_CENTER,
+        format!("{wind}  {air}"),
+        font(fs),
+        air_c,
+    );
+
+    // The readouts along the bottom.
+    let ro_r = Rect::from_min_max(
+        pos2(rect.left(), rect.bottom() - fs * 3.4),
+        rect.right_bottom(),
+    );
+    let main = Rect::from_min_max(
+        pos2(rect.left(), row.bottom() + gap),
+        pos2(rect.right(), ro_r.top() - gap),
+    );
+
+    // The figure on the left.
+    let fig = Rect::from_min_max(
+        main.min,
+        pos2(main.left() + main.width() * 0.46, main.bottom()),
+    );
+    let (resp, part) = figure(ui, fig, d, t);
+
+    // The rings on the right, two a row: health, pulse, hydration, nutrition, body temperature,
+    // oxygen, radiation and intoxication (an odd last one centred).
+    let col = Rect::from_min_max(pos2(fig.right() + gap * 2.0, main.top()), main.max);
+    let rings = rings(d);
+    let (cols, rows) = (2, rings.len().div_ceil(2));
+    let cw = col.width() / cols as f32;
+    let rh = col.height() / rows as f32;
+    for (i, ring) in rings.iter().enumerate() {
+        let alone = i + 1 == rings.len() && i % cols == 0;
+        let x = if alone {
+            col.center().x - cw / 2.0
+        } else {
+            col.left() + cw * (i % cols) as f32
+        };
+        let cell = Rect::from_min_size(pos2(x, col.top() + rh * (i / cols) as f32), vec2(cw, rh));
+        ring_row(&p, cell, ring, fs, t);
+    }
+
+    // Readouts: outside temperature, gravity, pressure.
+    let items = readouts(d);
     let n = items.len() as f32;
     let bw = (ro_r.width() - gap * (n - 1.0)) / n;
     for (i, (title, value, unit, color)) in items.into_iter().enumerate() {
@@ -374,6 +444,29 @@ mod tests {
     fn pressure_in_hectopascals() {
         assert_eq!(format!("{:.0}", hpa(1.0)), "1013");
         assert_eq!(hpa(0.0), 0.0);
+    }
+
+    #[test]
+    fn the_canvas_names_the_parts_in_their_order() {
+        let d = BioData {
+            vitals: None,
+            environment: None,
+            locomotion: Locomotion::OnFoot,
+        };
+        // The figure, then the rings and the readouts by their titles, then the two states.
+        let names = crate::canvas::BIO.map(|b| b.1);
+        let titles = rings(&d).map(|r| r.title);
+        let same = |name: &str, title: &str| title.starts_with(name.get(..4).unwrap_or(name));
+        assert!(
+            names[1..9]
+                .iter()
+                .zip(titles)
+                .all(|(n, t)| { same(n, t) || (*n, t) == ("RADIATION", "RAD R/s") })
+        );
+        let titles = readouts(&d).map(|r| r.0);
+        assert_eq!(titles, ["EXT", "GRAV", "PRESS"]);
+        assert_eq!(names[9..12], ["OUTSIDE TEMP", "GRAVITY", "PRESSURE"]);
+        assert_eq!(names.len(), 14);
     }
 
     #[test]
