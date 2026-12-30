@@ -30,6 +30,9 @@ pub struct Editor {
     /// The canvas's size while it is dragged: applied when let go, as a smaller canvas moves and
     /// shrinks what lies on it.
     size: Option<[f32; 2]>,
+    /// The pointer on the desktop in pixels while a new element is dragged out of the list, and
+    /// whether it was let go: a canvas in another window does not get to see it.
+    carried: Option<(Pos2, bool)>,
 }
 
 fn rect(r: [f32; 4]) -> Rect {
@@ -107,6 +110,11 @@ impl CoPilot {
             self.canvas_back(&mut child, &sid, &canvas, scale);
         }
         let mut todo = Vec::new();
+        // Nothing is held with no button down (an element removed while it was dragged).
+        let idle = child.input(|i| !i.pointer.any_down() && !i.pointer.any_released());
+        if idle && self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
+            self.editor.held = None;
+        }
         let (mut tiles, mut lamps) = (None, None);
         for e in &canvas.elements {
             let r = match &self.editor.held {
@@ -291,13 +299,24 @@ impl CoPilot {
         let Some(fresh) = egui::DragAndDrop::payload::<Fresh>(ui.ctx()) else {
             return;
         };
-        let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::from(c.size));
+        let own = ui.input(|i| Some((i.pointer.latest_pos()?, i.pointer.any_released())));
+        // Over from the list's window, by the place on the desktop.
+        let carried = self.editor.carried.and_then(|(px, released)| {
+            let inner = ui.input(|i| i.viewport().inner_rect)?;
+            let at = px.to_vec2() / ui.ctx().pixels_per_point() - inner.min.to_vec2();
+            Some((at.to_pos2(), released))
+        });
+        let on_canvas = |(at, released): (Pos2, bool)| {
+            let at = to_global.inverse() * at;
+            area.contains(at).then_some((at, released))
+        };
+        let Some((at, released)) = own
+            .and_then(on_canvas)
+            .or_else(|| carried.and_then(on_canvas))
+        else {
             return;
         };
-        let at = to_global.inverse() * at;
-        if !Rect::from_min_size(Pos2::ZERO, Vec2::from(c.size)).contains(at) {
-            return;
-        }
         let r = rect(c.dropped(&fresh.0, [at.x, at.y]));
         let p = ui.painter();
         p.rect_filled(r, 0.0, col::glow().gamma_multiply(0.2));
@@ -307,7 +326,7 @@ impl CoPilot {
             Stroke::new(2.0 / scale, col::glow()),
             StrokeKind::Inside,
         );
-        if ui.input(|i| i.pointer.any_released()) {
+        if released {
             egui::DragAndDrop::clear_payload(ui.ctx());
             self.add_element(si, &fresh.0, Some([at.x, at.y]), ops);
         }
@@ -370,6 +389,7 @@ impl CoPilot {
             ops.push(Op::Canvas(si, Edit::Place(e.id, r)));
         }
         if pressed(egui::Key::Delete) {
+            self.editor.held = None;
             ops.push(Op::Canvas(si, Edit::Remove(e.id)));
         }
     }
@@ -409,6 +429,11 @@ impl CoPilot {
         else {
             return;
         };
+        self.editor.carried = ui.input(|i| {
+            let at = i.viewport().inner_rect?.min + i.pointer.latest_pos()?.to_vec2();
+            let px = (at.to_vec2() * i.pixels_per_point()).to_pos2();
+            Some((px, i.pointer.any_released()))
+        });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -595,11 +620,8 @@ impl CoPilot {
                 if ui.button(text).clicked() {
                     // Windows are placed in points, by the scale of the display they are on.
                     let k = ui.ctx().zoom_factor() * m.scale;
-                    ops.push(Op::Fill(si, m.rect.map(|v| v / k)));
-                    // And then exactly: where they are created counts by another scale.
-                    if let Some(s) = self.settings.layout.screens.get(si) {
-                        self.fill.insert(s.id.clone(), m.rect);
-                    }
+                    ops.push(Op::Fill(si, m.rect.map(|v| v / k), m.rect));
+                    self.placed.clear();
                 }
             });
         }
@@ -732,6 +754,18 @@ mod tests {
     }
 
     #[test]
+    fn an_element_removed_while_dragged_leaves_nothing() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        let mut d = Desk::new(c);
+        let r = d.canvas().elements[0].rect;
+        let place = rect(r);
+        d.app.editor.held = Some(("screen-1".into(), 1, place, place));
+        d.frame(Vec::new());
+        assert!(d.app.editor.held.is_none());
+    }
+
+    #[test]
     fn every_element_is_drawn() {
         let mut c = Canvas::new([8000.0, 4000.0]);
         let mut kinds: Vec<String> = vec![MFD.into()];
@@ -763,11 +797,13 @@ mod tests {
             })
             .expect("a click adds one");
         assert_eq!(d.canvas().elements[0].kind, MFD);
-        // Its options push the list down: none chosen, as it was.
+        // The search may have clicked one of this computer's displays, which sets the size: a
+        // new canvas. And the element's options push the list down: none chosen, as it was.
+        d.app.settings.layout.screens[d.si].canvas = Some(Canvas::new([2608.0, 720.0]));
         d.app.editor.chosen = None;
         d.frame(Vec::new());
         d.drag(chip, d.at(2000.0, 360.0));
-        let [_, e] = &d.canvas().elements[..] else {
+        let [e] = &d.canvas().elements[..] else {
             panic!("{:?}", d.canvas().elements);
         };
         assert_eq!(e.kind, MFD);

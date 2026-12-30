@@ -79,6 +79,10 @@ pub struct Screen {
     pub window: Option<[f32; 4]>,
     /// That window above all others; `None`: as the settings' always on top.
     pub on_top: Option<bool>,
+    /// The display that window fills: x, y, width, height in pixels. Points alone do not lead back
+    /// to it where the displays have different scales.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<[f32; 4]>,
     /// Elements placed freely instead of the columns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub canvas: Option<Canvas>,
@@ -236,8 +240,9 @@ pub enum Op {
     AddCanvas(String, Canvas),
     /// A change on canvas `s`.
     Canvas(usize, Edit),
-    /// Screen `s` in its own window that fills this place (a display), above all others.
-    Fill(usize, [f32; 4]),
+    /// Screen `s` in its own window that fills a display, above all others: its place in points
+    /// and in pixels.
+    Fill(usize, [f32; 4], [f32; 4]),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -483,11 +488,12 @@ impl Layout {
                     c.apply(edit);
                 }
             }
-            Op::Fill(s, at) => {
+            Op::Fill(s, at, pixels) => {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.detached = true;
                     sc.on_top = Some(true);
                     sc.window = Some(at);
+                    sc.display = Some(pixels);
                 }
             }
         }
@@ -981,8 +987,9 @@ mod tests {
         every_block_once(&l);
         assert!(!l.apply(Op::Move("emotes".into(), Target::Screen(s))));
         assert!(l.apply(Op::Canvas(s, Edit::Add("emotes".into(), None))));
-        assert!(l.apply(Op::Fill(s, [545.0, 1440.0, 2608.0, 720.0])));
-        assert!(l.screens[s].detached);
+        let at = [545.0, 1440.0, 2608.0, 720.0];
+        assert!(l.apply(Op::Fill(s, at.map(|v| v / 1.5), at)));
+        assert!(l.screens[s].detached && l.screens[s].display == Some(at));
         let before = l.clone();
         l.normalize();
         assert_eq!(l, before, "already normal");

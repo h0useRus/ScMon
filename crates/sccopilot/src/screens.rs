@@ -597,7 +597,7 @@ impl CoPilot {
     /// The screens shown in their own windows; closing one brings it back.
     pub fn detached_windows(&mut self, ctx: &egui::Context) {
         let mut ops = Vec::new();
-        let mut moved: Vec<(usize, [f32; 4])> = Vec::new();
+        let mut moved: Vec<(usize, [f32; 4], f32)> = Vec::new();
         for si in 0..self.settings.layout.screens.len() {
             let s = &self.settings.layout.screens[si];
             if !s.detached {
@@ -629,7 +629,7 @@ impl CoPilot {
             let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             let saved = s.window;
-            let pin_tip = self.tr("window-on-top");
+            let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
             // A canvas has its own margins.
             let margin = if s.canvas.is_some() { 0 } else { 10 };
             ctx.show_viewport_immediate(vid, b, |root, _| {
@@ -666,21 +666,35 @@ impl CoPilot {
                 if let Some((o, r)) = rect {
                     let w = [o.min.x, o.min.y, r.width(), r.height()];
                     if saved != Some(w) && !fullscreen && released {
-                        moved.push((si, w));
+                        moved.push((si, w, root.ctx().pixels_per_point()));
                     }
                 }
             });
             self.window_border(&title, on_top);
-            let sid = &self.settings.layout.screens[si].id;
-            if let Some(at) = self.fill.get(sid)
-                && crate::platform::place(&title, *at)
+            // Onto the display it fills, once for each window; a display that is gone leaves it
+            // where it is.
+            let s = &self.settings.layout.screens[si];
+            if let Some(at) = s.display
+                && !self.placed.contains(&s.id)
             {
-                self.fill.remove(&sid.clone());
+                let there = crate::platform::monitors().iter().any(|m| m.rect == at);
+                if !there || crate::platform::place(&title, at) {
+                    self.placed.insert(s.id.clone());
+                }
             }
         }
-        for (si, w) in moved {
+        // A window opened again is put there again.
+        let screens = &self.settings.layout.screens;
+        self.placed
+            .retain(|id| screens.iter().any(|s| s.id == *id && s.detached));
+        for (si, w, k) in moved {
             if let Some(s) = self.settings.layout.screens.get_mut(si) {
                 s.window = Some(w);
+                // Moved by hand: it no longer fills the display.
+                let off = |d: [f32; 4]| (0..4).any(|i| (w[i] * k - d[i]).abs() > 2.0);
+                if s.display.is_some_and(off) {
+                    s.display = None;
+                }
             }
             settings::save(&self.settings);
         }
@@ -725,7 +739,7 @@ impl CoPilot {
             };
             let on_top = f.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
-            let pin_tip = self.tr("window-on-top");
+            let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
             ctx.show_viewport_immediate(block_viewport(&f.id), b, |root, _| {
                 let bare = crate::actions::is_mfd(&f.id);
                 let margin = if bare { 0 } else { 6 };
@@ -842,7 +856,7 @@ fn pin(
     ctx: &egui::Context,
     key: impl std::hash::Hash + std::fmt::Debug,
     on: bool,
-    tip: &str,
+    [tip, full_tip]: &[String; 2],
 ) -> bool {
     // Only while the mouse is over the window: a pinned display stays clean.
     if !ctx.input(|i| i.pointer.has_pointer()) {
@@ -854,7 +868,17 @@ fn pin(
         .anchor(Align2::RIGHT_TOP, vec2(-4.0, 4.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            clicked = pin_button(ui, on, tip);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                // A pinned window does not get the keyboard, so not F11 either.
+                let full = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                let (a, b) = (icon::CORNERS_IN, icon::CORNERS_OUT);
+                if (on || full) && icon_toggle(ui, a, b, full, full_tip) {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+                }
+                clicked = pin_button(ui, on, tip);
+            });
         });
     if on {
         egui::Area::new(id.with("grip"))
