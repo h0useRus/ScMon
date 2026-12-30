@@ -241,8 +241,8 @@ impl Message {
             Message::NutritionLow => "NUTRITION LOW",
             Message::NutritionCritical => "NUTRITION CRITICAL",
             Message::Radiation => "RADIATION",
-            Message::AirBad => "AIR BAD",
-            Message::AirOk => "AIR OK",
+            Message::AirBad => "AIR NOT BREATHABLE",
+            Message::AirOk => "AIR BREATHABLE",
         }
     }
 

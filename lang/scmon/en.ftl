@@ -373,5 +373,5 @@ message-hydration-critical = Hydration is under this
 message-nutrition-low = Nutrition is under this
 message-nutrition-critical = Nutrition is under this
 message-radiation = More than 0.05 R/s around you; red from 0.5 R/s
-message-air-bad = The air around you cannot be breathed
-message-air-ok = The air around you can be breathed again
+message-air-bad = The air around you cannot be breathed (only a sound, no words)
+message-air-ok = The air around you can be breathed again (only a sound, no words)

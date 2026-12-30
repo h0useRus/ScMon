@@ -117,8 +117,8 @@ fn clips(name: &str) -> Option<[&'static [u8]; 4]> {
         "nutrition_low" => clip!(human "nutrition_low"),
         "nutrition_critical" => clip!(human "nutrition_critical"),
         "radiation" => clip!(human "radiation"),
-        "air_bad" => clip!(human "air_bad"),
-        "air_ok" => clip!(human "air_ok"),
+        // Only a sound: what the air is like is to be read.
+        "air_bad" | "air_ok" => [clip!("tones/", "notice"); 4],
         _ => return None,
     })
 }
@@ -342,7 +342,10 @@ mod tests {
                 assert_eq!(data.len() % 2, 0);
                 let s = seconds(built_in(&own));
                 assert_eq!(wav_seconds(built_in(&own)), Some(s));
-                assert!((0.6..3.2).contains(&s), "{l:?}: {s} s");
+                // Words take longer than a tone.
+                let words = !matches!(l, Message::AirBad | Message::AirOk);
+                let least = if words { 0.6 } else { 0.2 };
+                assert!((least..3.2).contains(&s), "{l:?}: {s} s");
                 if l == Message::PullUp {
                     assert!(s < 1.85, "{s} s");
                 }
@@ -584,6 +587,13 @@ mod tests {
         // Shown only.
         m.speech = None;
         assert_eq!(Script::default().next(0.0, &[m], WHO), None);
+    }
+
+    #[test]
+    fn the_air_is_a_sound_without_words() {
+        for m in [Message::AirBad, Message::AirOk] {
+            assert_eq!(built_in(&line(m, WHO)), clip!("tones/", "notice"));
+        }
     }
 
     #[test]

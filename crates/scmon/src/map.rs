@@ -255,7 +255,24 @@ pub fn environment(a: &pb::ActorFrame) -> Option<m::Environment> {
         external_temperature_c: e.external_temperature,
         radiation_rate: e.ambient_radiation_rate,
         breathable: e.breathable_atmosphere,
+        air: Some(air(
+            e.breathable_atmosphere,
+            a.vitals.as_ref().map(|v| v.pressure),
+        )),
     })
+}
+
+/// Under this pressure, atm, there is next to no air.
+const VACUUM: f32 = 0.01;
+
+fn air(breathable: bool, pressure: Option<f32>) -> m::Air {
+    if breathable {
+        m::Air::Breathable
+    } else if pressure.is_some_and(|p| p < VACUUM) {
+        m::Air::Vacuum
+    } else {
+        m::Air::Unbreathable
+    }
 }
 
 pub fn location(a: &pb::ActorFrame) -> Option<m::Location> {
@@ -748,6 +765,16 @@ mod tests {
         assert_eq!(json, "nav");
         assert_eq!(locomotion(3), m::Locomotion::Seated);
         assert_eq!(warning(5), m::WarningLevel::MajorFlashing);
+    }
+
+    #[test]
+    fn what_the_air_is_like() {
+        use m::Air::{Breathable, Unbreathable, Vacuum};
+        assert_eq!(super::air(true, Some(1.0)), Breathable);
+        assert_eq!(super::air(true, None), Breathable);
+        assert_eq!(super::air(false, Some(0.8)), Unbreathable);
+        assert_eq!(super::air(false, None), Unbreathable);
+        assert_eq!(super::air(false, Some(0.0)), Vacuum);
     }
 
     #[test]
