@@ -272,24 +272,28 @@ pub fn place(title: &str, at: [f32; 4]) {
 #[cfg(not(windows))]
 pub fn place(_title: &str, _at: [f32; 4]) {}
 
-/// Whether the window in front, the one the mouse was pressed in, is what lies at this place
-/// (pixels) and not another window over it.
+/// Whether our window with this title is what lies at this place (pixels), with no other over it.
 #[cfg(windows)]
-pub fn front_at(x: f32, y: f32) -> bool {
+pub fn lies_at(title: &str, x: f32, y: f32) -> bool {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, GetAncestor, GetForegroundWindow, WindowFromPoint,
+        FindWindowW, GA_ROOT, GetAncestor, WindowFromPoint,
     };
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
     let at = POINT {
         x: x as i32,
         y: y as i32,
     };
-    // SAFETY: only window handles, which are compared and not used further.
-    unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) == GetForegroundWindow() }
+    // SAFETY: the title lives here; the window handles are only compared.
+    unsafe {
+        FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr()))
+            .is_ok_and(|own| GetAncestor(WindowFromPoint(at), GA_ROOT) == own)
+    }
 }
 
 #[cfg(not(windows))]
-pub fn front_at(_x: f32, _y: f32) -> bool {
+pub fn lies_at(_title: &str, _x: f32, _y: f32) -> bool {
     true
 }
 

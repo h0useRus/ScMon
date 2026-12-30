@@ -312,7 +312,12 @@ impl CoPilot {
         let own = ui.input(|i| Some((i.pointer.latest_pos()?, i.pointer.any_released())));
         // Over from the list's window, by the place on the desktop.
         let carried = self.editor.carried.and_then(|(px, released)| {
-            let inner = ui.input(|i| i.viewport().inner_rect)?;
+            let (inner, title) =
+                ui.input(|i| Some((i.viewport().inner_rect?, i.viewport().title.clone()?)))?;
+            // Not into a canvas hidden behind another window.
+            if !crate::platform::lies_at(&title, px.x, px.y) {
+                return None;
+            }
             let at = px.to_vec2() / ui.ctx().pixels_per_point() - inner.min.to_vec2();
             Some((at.to_pos2(), released))
         });
@@ -447,12 +452,9 @@ impl CoPilot {
             .filter(|(s, id, _)| chosen.is_some_and(|c| c.0 == *s && c.1 == *id))
             .filter(|(s, id, _)| *s == sid && c.get(*id).is_some());
         self.editor.carried = ui.input(|i| {
-            let own = i.pointer.latest_pos()?;
-            let at = i.viewport().inner_rect?.min + own.to_vec2();
+            let at = i.viewport().inner_rect?.min + i.pointer.latest_pos()?.to_vec2();
             let px = (at.to_vec2() * i.pixels_per_point()).to_pos2();
-            // Over this window: a canvas window there may lie hidden behind it.
-            let hidden = i.content_rect().contains(own) && crate::platform::front_at(px.x, px.y);
-            (!hidden).then(|| (px, i.pointer.any_released()))
+            Some((px, i.pointer.any_released()))
         });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

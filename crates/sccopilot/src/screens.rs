@@ -633,6 +633,8 @@ impl CoPilot {
             let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
             // A canvas has its own margins.
             let margin = if s.canvas.is_some() { 0 } else { 10 };
+            // Moved off its display by hand, or about to be: not put back there.
+            let mut held = self.by_hand.as_ref().is_some_and(|h| h.0 == sid);
             ctx.show_viewport_immediate(vid, b, |root, _| {
                 let page = egui::Frame::new()
                     .fill(sc_ui::col::bg())
@@ -689,7 +691,7 @@ impl CoPilot {
                     }
                 }
             });
-            let held = self.by_hand.as_ref().is_some_and(|h| h.0 == sid);
+            held |= self.by_hand.as_ref().is_some_and(|h| h.0 == sid);
             self.window_border(&title, on_top, display.filter(|_| !held));
         }
         for (si, w) in moved {
