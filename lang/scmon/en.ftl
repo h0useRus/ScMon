@@ -156,6 +156,7 @@ star-text = A star on GitHub helps other people find it. The Star button is at t
 star-open = Star on GitHub
 star-later = Next time
 about-license = Free and open source under the MIT license.
+about-ships = Ship holograms from Hullprint by SC ORG LABS, with permission (NOTICE).
 about-scan-license = Scan reading from Smart Citizen, Apache License 2.0 (NOTICE).
 about-font-license = Overlay fonts based on Chakra Petch and Exo 2, SIL Open Font License 1.1 (NOTICE).
 

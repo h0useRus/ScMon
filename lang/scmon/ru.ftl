@@ -156,6 +156,7 @@ star-text = Звезда на GitHub помогает другим найти п
 star-open = Поставить звезду
 star-later = В другой раз
 about-license = Бесплатно и с открытым кодом, лицензия MIT.
+about-ships = Голограммы кораблей — из Hullprint от SC ORG LABS, с разрешения (NOTICE).
 about-scan-license = Чтение сканов — из Smart Citizen, лицензия Apache 2.0 (NOTICE).
 about-font-license = Шрифты оверлея на основе Chakra Petch и Exo 2, лицензия SIL Open Font License 1.1 (NOTICE).
 

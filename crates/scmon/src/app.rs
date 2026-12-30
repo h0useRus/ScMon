@@ -60,6 +60,7 @@ fn first_page() -> Page {
     match page.as_str() {
         "messages" if cfg!(debug_assertions) => Page::Messages,
         "general" if cfg!(debug_assertions) => Page::General,
+        "about" if cfg!(debug_assertions) => Page::About,
         _ => Page::Status,
     }
 }
