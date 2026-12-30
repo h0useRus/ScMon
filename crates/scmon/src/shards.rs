@@ -25,6 +25,8 @@ const GONE: i64 = 10_000;
 const BACK: i64 = 5 * 60_000;
 /// Two times of joining closer than this, ms, are the same one.
 const SAME: i64 = 60_000;
+/// The game's own shard while the player is in its menus.
+const MENUS: &str = "local_shard";
 /// Visits kept.
 const KEEP: usize = 1000;
 /// The game moves its last log to the backups as it starts: they are read this much later.
@@ -63,7 +65,7 @@ struct Look<'a> {
     shard: Option<&'a str>,
     /// When it was joined, from the log.
     joined: Option<i64>,
-    /// While in the game.
+    /// On the loading screen too: the connection to the server is up by then.
     net: Option<&'a Network>,
 }
 
@@ -116,6 +118,9 @@ impl State {
 
 impl Inner {
     fn name(&self, id: &str) -> Option<String> {
+        if id == MENUS {
+            return Some("Menus".into());
+        }
         let own = self.saved.names.get(id).map(String::as_str);
         own.or_else(|| listed(id)).map(str::to_string)
     }
@@ -154,7 +159,7 @@ impl Inner {
         if let Some(j) = look.joined {
             visit.joined_unix_ms = visit.joined_unix_ms.min(j);
         }
-        if let Some(net) = look.net {
+        if let Some(net) = look.net.filter(|_| id != MENUS) {
             measure(visit, net, &mut self.hitches);
         }
         started
@@ -359,10 +364,10 @@ fn watch(hub: &Arc<Hub>) {
             let log = s.log.clone();
             let look = match (session.state, &log) {
                 (GameState::FrontEnd, _) => Look::default(),
-                (state, log) => Look {
+                (_, log) => Look {
                     shard: log.as_ref().map(|(id, _)| id.as_str()).or(sent),
                     joined: log.as_ref().map(|(_, at)| *at),
-                    net: net.as_ref().filter(|_| state == GameState::InGame),
+                    net: net.as_ref(),
                 },
             };
             let changed = !s.behind && s.step(&look, now);
@@ -573,6 +578,29 @@ mod tests {
     }
 
     #[test]
+    fn the_menus_are_not_measured() {
+        let mut s = Inner::default();
+        let net = Network {
+            ping_ms: Some(20.0),
+            bits_per_second_in: Some(1_000),
+            ..Default::default()
+        };
+        for (id, now) in [(MENUS, 1_000), (A, 2_000)] {
+            let look = Look {
+                net: Some(&net),
+                ..on(id)
+            };
+            s.step(&look, now);
+        }
+        let [menus, shard] = &s.saved.visits[..] else {
+            panic!("two visits");
+        };
+        assert!(menus.ping_ms.is_none() && menus.bits_per_second_in.is_none());
+        assert_eq!(shard.ping_ms.unwrap().avg, 20.0);
+        assert!(shard.server_fps.is_none(), "not sent yet");
+    }
+
+    #[test]
     fn a_restart_goes_on_with_the_visit() {
         let mut s = Inner::default();
         s.step(&on(A), 1_000);
@@ -610,6 +638,7 @@ mod tests {
         assert_eq!(s.name(A).as_deref(), Some("punctual_landing"));
         assert!(!s.learn(B, " "));
         assert_eq!(s.name("pub_apse2a_1_010"), None);
+        assert_eq!(s.name("local_shard").as_deref(), Some("Menus"));
     }
 
     #[test]
