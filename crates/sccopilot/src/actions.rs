@@ -20,7 +20,7 @@ pub fn default_page(mfd: &str) -> MfdPage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    /// An MFD (one of [`MFDS`]) to its next page.
+    /// An MFD (one of [`MFDS`], or one on a canvas) to its next page.
     MfdNext(&'static str),
     /// An MFD to its previous page.
     MfdPrev(&'static str),

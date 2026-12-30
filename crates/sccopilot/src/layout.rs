@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::canvas::{Canvas, Edit};
+
 /// Every block: its id (saved in the settings) and the i18n key of its name.
 pub const BLOCKS: &[(&str, &str)] = &[
     ("mfd-1", "block-mfd-1"),
@@ -77,6 +79,13 @@ pub struct Screen {
     pub window: Option<[f32; 4]>,
     /// That window above all others; `None`: as the settings' always on top.
     pub on_top: Option<bool>,
+    /// The display that window fills: x, y, width, height in pixels. Points alone do not lead back
+    /// to it where the displays have different scales.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<[f32; 4]>,
+    /// Elements placed freely instead of the columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<Canvas>,
 }
 
 /// A block shown in its own window; its place on the screen waits for it.
@@ -227,6 +236,15 @@ pub enum Op {
     ScreenOnTop(usize, bool),
     /// A block's own window above all others.
     BlockOnTop(String, bool),
+    /// A new canvas of the user's.
+    AddCanvas(String, Canvas),
+    /// A change on canvas `s`.
+    Canvas(usize, Edit),
+    /// Screen `s` in its own window that fills a display, above all others: its place in points
+    /// and in pixels.
+    Fill(usize, [f32; 4], [f32; 4]),
+    /// Screen `s`'s window moved or resized by hand: it no longer fills a display.
+    Free(usize),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -282,6 +300,9 @@ impl Layout {
             if s.columns.is_empty() {
                 s.columns.push(col(1.0, Vec::new()));
             }
+            if let Some(c) = &mut s.canvas {
+                c.normalize();
+            }
         }
         self.hidden
             .retain(|b| is_block(b) && seen.insert(b.clone()));
@@ -322,6 +343,13 @@ impl Layout {
             .into_iter()
             .filter(|f| self.find(&f.id).is_some() && once.insert(f.id.clone()))
             .collect();
+    }
+
+    /// The default layout; the user's canvases stay, they hold none of its blocks.
+    pub fn reset(&mut self) {
+        let mut old = std::mem::take(self).screens;
+        old.retain(|s| s.canvas.is_some());
+        self.screens.append(&mut old);
     }
 
     pub fn floating(&self, id: &str) -> bool {
@@ -444,11 +472,37 @@ impl Layout {
             Op::ScreenOnTop(s, on) => {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.on_top = Some(on);
+                    // With its title bar it does not fill it any more.
+                    sc.display = sc.display.filter(|_| on);
                 }
             }
             Op::BlockOnTop(id, on) => {
                 if let Some(f) = self.floating.iter_mut().find(|f| f.id == id) {
                     f.on_top = Some(on);
+                }
+            }
+            Op::AddCanvas(name, canvas) => {
+                self.add_screen(name, vec![col(1.0, Vec::new())]);
+                if let Some(s) = self.screens.last_mut() {
+                    s.canvas = Some(canvas);
+                }
+            }
+            Op::Canvas(s, edit) => {
+                if let Some(c) = self.screens.get_mut(s).and_then(|s| s.canvas.as_mut()) {
+                    c.apply(edit);
+                }
+            }
+            Op::Free(s) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.display = None;
+                }
+            }
+            Op::Fill(s, at, pixels) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.detached = true;
+                    sc.on_top = Some(true);
+                    sc.window = Some(at);
+                    sc.display = Some(pixels);
                 }
             }
         }
@@ -543,7 +597,11 @@ impl Layout {
                 rows.push(row(h, &[id]));
             }
             Target::Screen(s) => {
+                // A canvas takes its elements from its own list.
                 let Some(c) = self.screens.get(s).and_then(|sc| {
+                    if sc.canvas.is_some() {
+                        return None;
+                    }
                     sc.columns
                         .iter()
                         .enumerate()
@@ -927,6 +985,36 @@ mod tests {
         assert!(l.apply(Op::Move("session-info".into(), Target::NewScreen)));
         assert!(l.hidden.is_empty());
         every_block_once(&l);
+    }
+
+    #[test]
+    fn a_canvas_beside_the_other_screens() {
+        let mut l = Layout::default();
+        assert!(l.apply(Op::AddCanvas("Wide".into(), Canvas::wide([2608.0, 720.0]))));
+        let s = l.screens.len() - 1;
+        // The blocks of the other screens stay where they are.
+        every_block_once(&l);
+        assert!(!l.apply(Op::Move("emotes".into(), Target::Screen(s))));
+        assert!(l.apply(Op::Canvas(s, Edit::Add("emotes".into(), None))));
+        let at = [545.0, 1440.0, 2608.0, 720.0];
+        assert!(l.apply(Op::Fill(s, at.map(|v| v / 1.5), at)));
+        assert!(l.screens[s].detached && l.screens[s].display == Some(at));
+        for op in [Op::Free(s), Op::ScreenOnTop(s, false)] {
+            let mut m = l.clone();
+            assert!(m.apply(op) && m.screens[s].display.is_none());
+        }
+        // Closed and opened again it is back there.
+        assert!(l.apply(Op::Detach(s, false)) && l.apply(Op::Detach(s, true)));
+        assert_eq!(l.screens[s].display, Some(at));
+        let before = l.clone();
+        l.normalize();
+        assert_eq!(l, before, "already normal");
+        let mut r = l.clone();
+        r.apply(Op::Move("emotes".into(), Target::Tray));
+        r.reset();
+        assert_eq!(r, l, "a reset leaves it");
+        let back: Layout = toml::from_str(&toml::to_string_pretty(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
     }
 
     #[test]

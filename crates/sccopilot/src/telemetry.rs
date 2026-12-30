@@ -403,6 +403,46 @@ impl CoPilot {
         });
     }
 
+    /// One of [METRICS] alone with its chart: beside the value in a low place, else under it.
+    pub fn one_chart(&self, ui: &egui::Ui, r: Rect, i: usize) {
+        let (m, s) = (&METRICS[i], self.history.series(i));
+        let p = ui.painter();
+        p.skin_fill(r, 4.0, col::panel_2());
+        p.skin_frame(r, 4.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+        let low = r.height() < 100.0;
+        let fs = (r.height() / if low { 4.2 } else { 8.0 })
+            .min(r.width() / 14.0)
+            .clamp(9.0, 26.0);
+        let inner = r.shrink((fs * 0.6).max(5.0));
+        let now = s.back().copied().flatten();
+        let color = now.map_or(col::muted(), m.color);
+        let label = FontId::proportional(fs * 0.85);
+        let value = now.map_or("—".to_string(), |v| fmt(v, m.decimals));
+        let value = p.layout_no_wrap(value, FontId::proportional(fs * 1.5), color);
+        let unit = FontId::proportional(fs * 0.75);
+        let (vw, vh) = (value.size().x, value.size().y);
+        let (cr, slots) = if low {
+            let cr = Rect::from_min_size(inner.min, vec2(inner.width() * 0.42, inner.height()));
+            let x = cr.right() + fs * 0.7;
+            let (top, y) = (inner.top(), inner.bottom() - vh / 2.0);
+            p.text(pos2(x, top), Align2::LEFT_TOP, m.label, label, col::muted());
+            p.galley(pos2(x, y - vh / 2.0), value, color);
+            let at = pos2(x + vw + 5.0, y + fs * 0.2);
+            p.text(at, Align2::LEFT_CENTER, m.unit, unit, col::muted());
+            (cr, KEEP / 2)
+        } else {
+            let y = inner.top() + vh / 2.0;
+            let at = pos2(inner.left(), y);
+            p.text(at, Align2::LEFT_CENTER, m.label, label, col::muted());
+            let at = pos2(inner.right(), y + fs * 0.2);
+            let u = p.text(at, Align2::RIGHT_CENTER, m.unit, unit, col::muted());
+            p.galley(pos2(u.left() - 5.0 - vw, y - vh / 2.0), value, color);
+            let top = pos2(inner.left(), inner.top() + vh + fs * 0.4);
+            (Rect::from_min_max(top, inner.max), KEEP)
+        };
+        chart(p, cr, s, slots, top_of(m, s, slots), color, !low);
+    }
+
     /// LIVE: every changing value with its small chart on the left (a click chooses it), the
     /// chosen one large on the right.
     pub fn live_charts(&mut self, ui: &mut egui::Ui) {
@@ -684,6 +724,12 @@ mod tests {
         h.last = None;
         h.push([None; 8]);
         assert!(stats(h.series(0)).is_none());
+    }
+
+    #[test]
+    fn the_canvas_names_the_charts_in_their_order() {
+        let labels = METRICS.iter().map(|m| m.label);
+        assert!(labels.eq(crate::canvas::CHARTS.map(|c| c.1)));
     }
 
     #[test]

@@ -1,0 +1,582 @@
+//! A canvas: a screen of the user's on which elements lie freely, for a display of any shape (a
+//! wide touch screen under the monitor). Unlike the blocks of the other screens an element can be
+//! there more than once. Places are in the canvas's own points; the window shows it scaled.
+
+use serde::{Deserialize, Serialize};
+
+use crate::app::MfdPage;
+use crate::ship::MFD_BAR;
+
+/// The distance the template and the snapping leave between elements.
+pub const GAP: f32 = 10.0;
+/// Edges snap to another element's (or the canvas's) this near, else to the grid.
+const NEAR: f32 = 9.0;
+/// The smallest and largest side of a canvas.
+pub const SIDES: (f32, f32) = (300.0, 8000.0);
+
+/// A display.
+pub const MFD: &str = "mfd";
+
+/// The blocks of the other screens that can lie on a canvas, with their least and first size.
+const BLOCKS: [(&str, [f32; 2], [f32; 2]); 7] = [
+    ("warning-lamps", [100.0, 70.0], [190.0, 480.0]),
+    ("main-actions", [140.0, 100.0], [300.0, 480.0]),
+    ("character-actions", [300.0, 90.0], [640.0, 150.0]),
+    ("emotes", [420.0, 300.0], [660.0, 480.0]),
+    ("session-info", [420.0, 70.0], [760.0, 90.0]),
+    ("live-charts", [560.0, 260.0], [760.0, 340.0]),
+    ("shard-stats", [640.0, 240.0], [800.0, 340.0]),
+];
+
+/// The ship's switches as single buttons: the element's kind and its caption. Not the emergency
+/// actions: a computer does not ask ScMon for them.
+pub const SHIP: [(&str, &str); 13] = [
+    ("ship.flight-ready", "FLIGHT READY"),
+    ("ship.power", "POWER"),
+    ("ship.engines", "ENGINES"),
+    ("ship.shields", "SHIELDS"),
+    ("ship.weapons", "WEAPONS"),
+    ("ship.gear", "GEAR"),
+    ("ship.landing", "REQUEST LANDING"),
+    ("ship.docking", "REQUEST DOCKING"),
+    ("ship.lights", "LIGHTS"),
+    ("ship.quantum", "QUANTUM"),
+    ("ship.loading", "REQUEST LOADING"),
+    ("ship.doors", "DOORS"),
+    ("ship.locks", "DOOR LOCKS"),
+];
+
+/// Kinds that are one warning lamp or one live value with its chart: `lamp.<name>`,
+/// `chart.<name>`, in the order of `ship.rs`'s lamps and [crate::telemetry::METRICS].
+pub const LAMPS: [(&str, &str); 12] = [
+    ("lamp.misl", "MISL"),
+    ("lamp.hit", "HIT"),
+    ("lamp.prox", "PROX"),
+    ("lamp.pwr", "PWR"),
+    ("lamp.thr", "THR"),
+    ("lamp.shld", "SHLD"),
+    ("lamp.wpn", "WPN"),
+    ("lamp.cool", "COOL"),
+    ("lamp.radr", "RADR"),
+    ("lamp.qdrv", "QDRV"),
+    ("lamp.fuel", "FUEL"),
+    ("lamp.boost", "BOOST"),
+];
+pub const CHARTS: [(&str, &str); 8] = [
+    ("chart.fps", "FPS"),
+    ("chart.frame", "FRAME"),
+    ("chart.ping", "PING"),
+    ("chart.server-fps", "SERVER FPS"),
+    ("chart.inbound", "INBOUND"),
+    ("chart.outbound", "OUTBOUND"),
+    ("chart.loss", "PACKET LOSS"),
+    ("chart.vram", "VRAM"),
+];
+
+/// Kinds that send one of the player's actions: `tap.<the game's action>`.
+pub const TAP: &str = "tap.";
+
+/// The blocks a canvas takes.
+pub fn blocks() -> impl Iterator<Item = &'static str> {
+    BLOCKS.iter().map(|(id, ..)| *id)
+}
+
+/// The least and the first size of an element; `None` for a kind there is not.
+fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
+    if kind == MFD {
+        return Some((
+            [200.0, 200.0 * (1.0 + MFD_BAR)],
+            [480.0, 480.0 * (1.0 + MFD_BAR)],
+        ));
+    }
+    if let Some((_, least, first)) = BLOCKS.iter().find(|(id, ..)| *id == kind) {
+        return Some((*least, *first));
+    }
+    if SHIP.iter().any(|(id, _)| *id == kind) {
+        return Some(([70.0, 40.0], [160.0, 80.0]));
+    }
+    if LAMPS.iter().any(|(id, _)| *id == kind) {
+        return Some(([60.0, 34.0], [120.0, 60.0]));
+    }
+    if CHARTS.iter().any(|(id, _)| *id == kind) {
+        return Some(([120.0, 60.0], [300.0, 160.0]));
+    }
+    let action = kind.strip_prefix(TAP)?;
+    crate::interaction::item(action).map(|_| ([60.0, 50.0], [110.0, 100.0]))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Element {
+    /// Its number on this canvas.
+    pub id: u32,
+    /// [MFD], a block's id, one of [SHIP], [LAMPS] or [CHARTS], or [TAP] with an action.
+    pub kind: String,
+    /// The page an MFD starts on ([page_id]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub page: String,
+    /// x, y, width, height.
+    pub rect: [f32; 4],
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Canvas {
+    pub size: [f32; 2],
+    /// From the back to the front.
+    pub elements: Vec<Element>,
+}
+
+/// A change made in the editor.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// A new element of this kind, its middle here (or where there is room).
+    Add(String, Option<[f32; 2]>),
+    Place(u32, [f32; 4]),
+    Page(u32, MfdPage),
+    Copy(u32),
+    Front(u32),
+    Remove(u32),
+    Size([f32; 2]),
+}
+
+/// An MFD page as it is saved.
+pub fn page_id(p: MfdPage) -> &'static str {
+    match p {
+        MfdPage::Navigation => "navigation",
+        MfdPage::Status => "status",
+        MfdPage::Weapons => "weapons",
+        MfdPage::Ship => "ship",
+    }
+}
+
+impl Element {
+    /// The page an MFD starts on.
+    pub fn page(&self) -> MfdPage {
+        MfdPage::ALL
+            .into_iter()
+            .find(|p| page_id(*p) == self.page)
+            .unwrap_or(MfdPage::Navigation)
+    }
+}
+
+/// `rect` as an element of this kind may have it: not under its least size, on the canvas, an
+/// MFD always the square display with the bar under it.
+pub fn fit(kind: &str, rect: [f32; 4], canvas: [f32; 2]) -> [f32; 4] {
+    let least = sizes(kind).map_or([40.0, 40.0], |s| s.0);
+    let [x, y, w, h] = rect.map(|v| if v.is_finite() { v } else { 0.0 });
+    let (w, h) = if kind == MFD {
+        let tall = 1.0 + MFD_BAR;
+        let w = w.max(least[0]).min(canvas[0]).min(canvas[1] / tall);
+        (w, w * tall)
+    } else {
+        (
+            w.max(least[0]).min(canvas[0]),
+            h.max(least[1]).min(canvas[1]),
+        )
+    };
+    // An MFD's height may come out a hair over the canvas's.
+    let x = x.clamp(0.0, (canvas[0] - w).max(0.0));
+    let y = y.clamp(0.0, (canvas[1] - h).max(0.0));
+    [x, y, w, h]
+}
+
+/// The way from `edges` to the nearest of `lines`, when one is near; else to the grid with the
+/// first edge.
+fn snap(edges: &[f32], lines: &[f32]) -> f32 {
+    let near = edges
+        .iter()
+        .flat_map(|e| lines.iter().map(move |l| l - e))
+        .filter(|d| d.abs() <= NEAR)
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()));
+    near.unwrap_or_else(|| (edges[0] / GAP).round() * GAP - edges[0])
+}
+
+impl Canvas {
+    pub fn new(size: [f32; 2]) -> Self {
+        Self {
+            size: size.map(|v| v.clamp(SIDES.0, SIDES.1)),
+            elements: Vec::new(),
+        }
+    }
+
+    /// The template for a wide display: the ship's actions, then three MFDs with the warnings
+    /// after the first (fewer on a narrow one); what is left under them on a higher one takes
+    /// charts, shard and emotes, where they fit side by side.
+    pub fn wide(size: [f32; 2]) -> Self {
+        let mut c = Self::new(size);
+        let [w, h] = c.size;
+        let tall = 1.0 + MFD_BAR;
+        // The room beside `n` MFDs: the actions, the lamps, the gaps.
+        let free = |n: usize| w - (n + 3) as f32 * GAP;
+        let width = |n: usize| (free(n) - 330.0) / n as f32;
+        let Some(n) = (1..=3).rev().find(|n| width(*n) >= 200.0) else {
+            c.push(MFD, "navigation", [GAP, GAP, w, w * tall]);
+            return c;
+        };
+        let mfd = ((h - 2.0 * GAP) / tall).min(width(n)).floor();
+        let mh = mfd * tall;
+        let sides = free(n) - n as f32 * mfd;
+        let actions = (sides * 0.55).round();
+        let mut x = GAP;
+        for (kind, page, width) in [
+            ("main-actions", "", actions),
+            (MFD, "navigation", mfd),
+            ("warning-lamps", "", sides - actions),
+            (MFD, "status", mfd),
+            (MFD, "weapons", mfd),
+        ]
+        .into_iter()
+        .take(n + 2)
+        {
+            c.push(kind, page, [x, GAP, width, mh]);
+            x += width + GAP;
+        }
+        let rest = h - mh - 3.0 * GAP;
+        let lower = ["live-charts", "shard-stats", "emotes"];
+        let least = lower.map(|k| sizes(k).map_or(0.0, |s| s.0[0]));
+        // What each gets over its least width.
+        let more = (w - 4.0 * GAP - least.iter().sum::<f32>()) / 3.0;
+        if rest >= 300.0 && more >= 0.0 {
+            let mut x = GAP;
+            for (kind, least) in lower.into_iter().zip(least) {
+                c.push(kind, "", [x, mh + 2.0 * GAP, least + more, rest]);
+                x += least + more + GAP;
+            }
+        }
+        c
+    }
+
+    fn push(&mut self, kind: &str, page: &str, rect: [f32; 4]) -> u32 {
+        let id = self.elements.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        self.elements.push(Element {
+            id,
+            kind: kind.into(),
+            page: page.into(),
+            rect: fit(kind, rect, self.size),
+        });
+        id
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Element> {
+        self.elements.iter().find(|e| e.id == id)
+    }
+
+    /// As loaded: kinds there are not (any more) go, places and numbers are made good.
+    pub fn normalize(&mut self) {
+        let size = self
+            .size
+            .map(|v| if v.is_finite() { v } else { 0.0 })
+            .map(|v| v.clamp(SIDES.0, SIDES.1));
+        self.size = size;
+        self.elements.retain(|e| sizes(&e.kind).is_some());
+        let mut seen = std::collections::HashSet::new();
+        let mut next = self.elements.iter().map(|e| e.id).max().unwrap_or(0);
+        for e in &mut self.elements {
+            if !seen.insert(e.id) {
+                next = next.saturating_add(1);
+                e.id = next;
+                seen.insert(next);
+            }
+            e.rect = fit(&e.kind, e.rect, size);
+        }
+    }
+
+    /// Where a new element of this kind goes with its middle at `at`, snapped.
+    pub fn dropped(&self, kind: &str, at: [f32; 2]) -> [f32; 4] {
+        let [w, h] = sizes(kind).map_or([100.0, 100.0], |s| s.1);
+        let r = fit(kind, [at[0] - w / 2.0, at[1] - h / 2.0, w, h], self.size);
+        self.moved(kind, None, r)
+    }
+
+    /// The first free place for a new element, else a little off the last one.
+    fn room(&self, kind: &str) -> [f32; 4] {
+        let [w, h] = sizes(kind).map_or([100.0, 100.0], |s| s.1);
+        let [_, _, w, h] = fit(kind, [0.0, 0.0, w, h], self.size);
+        let hits = |x: f32, y: f32| {
+            self.elements.iter().any(|e| {
+                let [a, b, c, d] = e.rect;
+                x < a + c && a < x + w && y < b + d && b < y + h
+            })
+        };
+        let steps = |to: f32| {
+            (0..)
+                .map(|i| GAP + i as f32 * 2.0 * GAP)
+                .take_while(move |v| *v <= to)
+        };
+        for x in steps(self.size[0] - w) {
+            for y in steps(self.size[1] - h) {
+                if !hits(x, y) {
+                    return [x, y, w, h];
+                }
+            }
+        }
+        let n = (self.elements.len() % 8) as f32;
+        fit(kind, [GAP + n * 30.0, GAP + n * 30.0, w, h], self.size)
+    }
+
+    /// The lines elements align to along an axis (0: x, 1: y): the canvas's edges, the others'
+    /// edges and the usual gap beside them.
+    fn lines(&self, axis: usize, but: Option<u32>) -> Vec<f32> {
+        let end = self.size[axis];
+        let mut v = vec![0.0, GAP, end - GAP, end];
+        for e in self.elements.iter().filter(|e| Some(e.id) != but) {
+            let (a, b) = (e.rect[axis], e.rect[axis] + e.rect[axis + 2]);
+            v.extend([a - GAP, a, b, b + GAP]);
+        }
+        v
+    }
+
+    /// Element `id` (`None`: a new one) moved to `r`: snapped.
+    pub fn moved(&self, kind: &str, id: Option<u32>, r: [f32; 4]) -> [f32; 4] {
+        let [x, y, w, h] = r;
+        let dx = snap(&[x, x + w], &self.lines(0, id));
+        let dy = snap(&[y, y + h], &self.lines(1, id));
+        fit(kind, [x + dx, y + dy, w, h], self.size)
+    }
+
+    /// Element `id` with its lower right corner pulled so that it is `r`: snapped, its upper left
+    /// corner stays. An MFD keeps its shape.
+    pub fn sized(&self, kind: &str, id: u32, r: [f32; 4]) -> [f32; 4] {
+        let [x, y, w, h] = r;
+        let [_, _, old_w, old_h] = self.get(id).map_or(r, |e| e.rect);
+        // Only along the way it was pulled.
+        let along = |axis: usize, from: f32, size: f32, old: f32| {
+            if (size - old).abs() < 0.01 {
+                return size;
+            }
+            size + snap(&[from + size], &self.lines(axis, Some(id)))
+        };
+        let (w, h) = (along(0, x, w, old_w), along(1, y, h, old_h));
+        let (right, bottom) = (self.size[0] - x, self.size[1] - y);
+        if kind == MFD {
+            let tall = 1.0 + MFD_BAR;
+            // The way that was pulled further.
+            let by_h = h / tall;
+            let w = if (w - old_w).abs() >= (by_h - old_w).abs() {
+                w
+            } else {
+                by_h
+            };
+            let w = w.min(right).min(bottom / tall);
+            return fit(kind, [x, y, w, w * tall], self.size);
+        }
+        fit(kind, [x, y, w.min(right), h.min(bottom)], self.size)
+    }
+
+    pub fn apply(&mut self, edit: Edit) {
+        let size = self.size;
+        match edit {
+            Edit::Add(kind, at) => {
+                if sizes(&kind).is_some() {
+                    let r = at.map_or_else(|| self.room(&kind), |at| self.dropped(&kind, at));
+                    self.push(&kind, "", r);
+                }
+            }
+            Edit::Place(id, r) => {
+                if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                    e.rect = fit(&e.kind, r, size);
+                }
+            }
+            Edit::Page(id, p) => {
+                if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                    e.page = page_id(p).into();
+                }
+            }
+            Edit::Copy(id) => {
+                if let Some(e) = self.get(id).cloned() {
+                    let [x, y, w, h] = e.rect;
+                    let d = 2.0 * GAP;
+                    self.push(&e.kind, &e.page, [x + d, y + d, w, h]);
+                }
+            }
+            Edit::Front(id) => {
+                if let Some(i) = self.elements.iter().position(|e| e.id == id) {
+                    let e = self.elements.remove(i);
+                    self.elements.push(e);
+                }
+            }
+            Edit::Remove(id) => self.elements.retain(|e| e.id != id),
+            Edit::Size(to) => {
+                self.size = to;
+                self.normalize();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inside(c: &Canvas) {
+        for e in &c.elements {
+            let [x, y, w, h] = e.rect;
+            assert!(x >= 0.0 && y >= 0.0, "{e:?}");
+            assert!(
+                x + w <= c.size[0] + 0.01 && y + h <= c.size[1] + 0.01,
+                "{e:?}"
+            );
+            if e.kind == MFD {
+                assert!((h / w - 1.0 - MFD_BAR).abs() < 1e-3, "square: {e:?}");
+            }
+        }
+    }
+
+    fn apart(c: &Canvas) {
+        for (i, a) in c.elements.iter().enumerate() {
+            for b in &c.elements[i + 1..] {
+                let ([ax, ay, aw, ah], [bx, by, bw, bh]) = (a.rect, b.rect);
+                let hit = ax + 0.01 < bx + bw
+                    && bx + 0.01 < ax + aw
+                    && ay + 0.01 < by + bh
+                    && by + 0.01 < ay + ah;
+                assert!(!hit, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_wide_template_fills_wide_displays() {
+        for size in [
+            [2608.0, 720.0],
+            [1920.0, 480.0],
+            [2560.0, 720.0],
+            [3440.0, 1440.0],
+        ] {
+            let c = Canvas::wide(size);
+            assert_eq!(c.elements.iter().filter(|e| e.kind == MFD).count(), 3);
+            inside(&c);
+            apart(&c);
+            let mut n = c.clone();
+            n.normalize();
+            assert_eq!(n, c, "already normal");
+        }
+        assert_eq!(Canvas::wide([3440.0, 1440.0]).elements.len(), 8);
+        // Any display: all on it, none over another.
+        for w in (300..4000).step_by(37) {
+            for h in (300..2200).step_by(41) {
+                let c = Canvas::wide([w as f32, h as f32]);
+                inside(&c);
+                apart(&c);
+            }
+        }
+        for size in [[1920.0, 1080.0], [1366.0, 768.0], [320.0, 1480.0]] {
+            apart(&Canvas::wide(size));
+        }
+    }
+
+    #[test]
+    fn an_mfd_stays_square_however_it_is_pulled() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add(MFD.into(), None));
+        let id = c.elements[0].id;
+        for (w, h) in [(900.0, 100.0), (100.0, 650.0), (5000.0, 5000.0), (1.0, 1.0)] {
+            let [x, y, ..] = c.elements[0].rect;
+            let r = c.sized(MFD, id, [x, y, w, h]);
+            let off = (r[0] - x).abs().max((r[1] - y).abs());
+            assert!(off < 0.01, "the corner stays: {r:?}");
+            c.apply(Edit::Place(id, r));
+            inside(&c);
+        }
+        c.apply(Edit::Place(id, [-50.0, 4000.0, 300.0, 9000.0]));
+        inside(&c);
+    }
+
+    #[test]
+    fn only_the_side_that_is_pulled_snaps() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 163.0, 83.0]));
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 163.0, 83.0]);
+        assert_eq!(r, [100.0, 100.0, 163.0, 83.0]);
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 204.0, 83.0]);
+        assert_eq!(r, [100.0, 100.0, 200.0, 83.0]);
+        // An MFD gets smaller too when only its width is pulled.
+        c.apply(Edit::Add(MFD.into(), None));
+        let [x, y, w, h] = c.elements[1].rect;
+        assert!(c.sized(MFD, 2, [x, y, w - 100.0, h])[2] < w - 90.0);
+    }
+
+    #[test]
+    fn edges_snap_to_their_neighbours() {
+        let mut c = Canvas::new([1000.0, 700.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [103.0, 57.0, 160.0, 80.0]));
+        // The usual gap beside it, and level with it.
+        let r = c.moved("ship.power", None, [269.0, 61.0, 160.0, 80.0]);
+        assert_eq!(r, [273.0, 57.0, 160.0, 80.0]);
+        // Far from all: the grid.
+        let r = c.moved("ship.power", None, [514.0, 404.0, 163.0, 83.0]);
+        assert_eq!(r, [510.0, 400.0, 163.0, 83.0]);
+        // Never to itself.
+        let r = c.moved("ship.gear", Some(1), [106.0, 304.0, 160.0, 80.0]);
+        assert_eq!([r[0], r[1]], [110.0, 300.0]);
+    }
+
+    #[test]
+    fn elements_can_be_there_twice() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        for _ in 0..4 {
+            c.apply(Edit::Add(MFD.into(), None));
+        }
+        c.apply(Edit::Add("tap.emote_wave".into(), Some([2500.0, 700.0])));
+        c.apply(Edit::Add("nonsense".into(), None));
+        assert_eq!(c.elements.len(), 5);
+        apart(&c);
+        inside(&c);
+        c.apply(Edit::Page(2, MfdPage::Weapons));
+        c.apply(Edit::Copy(2));
+        let copy = c.elements.last().unwrap();
+        assert_eq!((copy.id, copy.page()), (6, MfdPage::Weapons));
+        c.apply(Edit::Front(1));
+        assert_eq!(c.elements.last().unwrap().id, 1);
+        c.apply(Edit::Remove(1));
+        assert!(c.get(1).is_none());
+    }
+
+    #[test]
+    fn an_mfd_as_high_as_any_canvas() {
+        for h in 300..2000 {
+            let size = [2600.0, h as f32];
+            let r = fit(MFD, [0.0, 0.0, 5000.0, 5000.0], size);
+            assert!(r[1] == 0.0 && r[3] <= size[1] + 0.01, "{h}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn a_smaller_canvas_keeps_its_elements() {
+        let mut c = Canvas::wide([2608.0, 720.0]);
+        c.apply(Edit::Size([1000.0, 500.0]));
+        assert_eq!(c.elements.len(), 5);
+        inside(&c);
+    }
+
+    #[test]
+    fn normalize_repairs() {
+        let mut c = Canvas {
+            size: [f32::NAN, 720.0],
+            elements: vec![
+                Element {
+                    id: 1,
+                    kind: "gone".into(),
+                    ..Default::default()
+                },
+                Element {
+                    id: 2,
+                    kind: MFD.into(),
+                    rect: [f32::INFINITY, 0.0, 300.0, 300.0],
+                    ..Default::default()
+                },
+                Element {
+                    id: 2,
+                    kind: "tap.mobiglas".into(),
+                    ..Default::default()
+                },
+            ],
+        };
+        c.normalize();
+        assert_eq!(c.elements.iter().map(|e| e.id).collect::<Vec<_>>(), [2, 3]);
+        inside(&c);
+    }
+}

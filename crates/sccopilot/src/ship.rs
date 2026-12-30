@@ -15,6 +15,7 @@ use crate::character::JournalType;
 use crate::widgets::{self as w, Lamp};
 
 /// What a click asked for, handled after drawing.
+#[derive(Clone)]
 pub(crate) enum Do {
     Patch(&'static str, &'static str, serde_json::Value),
     Post(&'static str, String, serde_json::Value),
@@ -111,7 +112,7 @@ fn caution_lamps(
 }
 
 /// One tile of a strip: caption, second line, lamp, flashing, what a click does.
-type Tile = (&'static str, &'static str, Lamp, bool, Option<Do>);
+pub(crate) type Tile = (&'static str, &'static str, Lamp, bool, Option<Do>);
 
 /// Tiles in the grid that suits the block (a strip, or a column when it is narrow and tall);
 /// a click on a tile with an action (and ScMon writable) pushes it.
@@ -142,7 +143,14 @@ fn tile_grid(
     let gap = TILE_GAP;
     let tw = (ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32;
     // On a tablet the tiles fill the space under the MFDs.
-    let tallest = if crate::MOBILE { 170.0 } else { 64.0 };
+    // A block taller than wide is filled as well; a strip's tiles stay low.
+    let tallest = if crate::MOBILE {
+        170.0
+    } else if ui.available_height() > ui.available_width() {
+        110.0
+    } else {
+        64.0
+    };
     let th =
         ((ui.available_height() - gap * (rows as f32 - 1.0)) / rows as f32).clamp(24.0, tallest);
     // Wide tiles have both texts side by side.
@@ -207,6 +215,26 @@ fn grid(n: usize, size: egui::Vec2, gap: f32) -> (usize, usize) {
         })
         .max_by(|a, b| a.2.total_cmp(&b.2))
         .map_or((n, 1), |(c, r, _)| (c, r))
+}
+
+/// Columns and rows for `n` warning lamps in `size`: two columns in a tall block, two lines in a
+/// wide one; a block too small for that, or about square, gets what suits it ([grid]).
+fn lamp_grid(n: usize, size: egui::Vec2, gap: f32) -> (usize, usize) {
+    const LEAST: egui::Vec2 = egui::vec2(70.0, 34.0);
+    let half = n.div_ceil(2).max(1);
+    let cells = if size.y >= size.x * 1.6 {
+        (2, half)
+    } else if size.x >= size.y * 1.6 {
+        (half, 2)
+    } else {
+        return grid(n, size, gap);
+    };
+    let tile = |space: f32, count: usize| (space - gap * (count as f32 - 1.0)) / count as f32;
+    if tile(size.x, cells.0) >= LEAST.x && tile(size.y, cells.1) >= LEAST.y {
+        cells
+    } else {
+        grid(n, size, gap)
+    }
 }
 
 fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
@@ -577,23 +605,30 @@ impl CoPilot {
         }
     }
 
-    /// WARNINGS: the caution / warning lamps alone, in a strip (above the MFDs).
-    pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
+    /// The caution / warning lamps, in the order of [crate::canvas::LAMPS].
+    pub(crate) fn lamp_tiles(&self) -> Vec<Tile> {
         let warn = self.live.data::<Warnings>("vehicle/warnings");
         let fuel = self.live.data::<Fuel>("vehicle/fuel");
         let power = self.live.data::<Power>("vehicle/power");
         let hydrogen = hydrogen(fuel.as_ref(), power.as_ref());
         let boost = self.live.data::<Boost>("vehicle/flight/boost");
-        let t = ui.input(|i| i.time);
-        let tiles = caution_lamps(warn.as_ref(), hydrogen, boost.as_ref())
+        caution_lamps(warn.as_ref(), hydrogen, boost.as_ref())
             .into_iter()
             .map(|(a, b, (lamp, fl))| (a, b, lamp, fl, None))
-            .collect();
+            .collect()
+    }
+
+    /// WARNINGS: the caution / warning lamps alone, in two columns or two lines by the block's
+    /// shape.
+    pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
+        let t = ui.input(|i| i.time);
+        let tiles = self.lamp_tiles();
         if self.bare {
             return tile_strip(ui, tiles, false, "", t, &mut Vec::new());
         }
         cell_card(ui, "WARNINGS", col::accent(), |ui| {
-            tile_strip(ui, tiles, false, "", t, &mut Vec::new());
+            let cells = lamp_grid(tiles.len(), ui.available_size(), TILE_GAP);
+            tile_grid(ui, tiles, cells, false, "", t, &mut Vec::new());
         });
     }
 
@@ -636,6 +671,36 @@ impl CoPilot {
         for (ui, tiles) in [(first, switches), (second, rest)] {
             let cells = (tiles.len(), 1);
             tile_grid(ui, tiles, cells, self.writable(), &tip, t, todo);
+        }
+    }
+
+    /// The ship's switches as single buttons, in the order of [crate::canvas::SHIP].
+    pub(crate) fn ship_tiles(&self, ctx: &egui::Context) -> Vec<Tile> {
+        let mut tiles = self.main_tiles();
+        // Without the emergency actions after them.
+        tiles.extend(self.more_actions(ctx).into_iter().take(5));
+        tiles
+    }
+
+    /// One of them, filling `size`.
+    pub(crate) fn ship_button(
+        &self,
+        ui: &mut egui::Ui,
+        size: egui::Vec2,
+        (a, b, lamp, flashing, act): &Tile,
+        todo: &mut Vec<Do>,
+    ) {
+        let clickable = act.is_some() && self.writable();
+        let t = ui.input(|i| i.time);
+        let mut resp = w::annunciator(ui, size, a, b, *lamp, *flashing, clickable, t);
+        if act.is_some() {
+            resp = resp.on_hover_text(self.readonly_tip());
+        }
+        if resp.clicked()
+            && clickable
+            && let Some(d) = act
+        {
+            todo.push(d.clone());
         }
     }
 
@@ -1164,6 +1229,29 @@ mod tests {
         assert_eq!(grid(12, egui::vec2(1600.0, 50.0), 6.0), (12, 1));
         assert_eq!(grid(12, egui::vec2(130.0, 500.0), 6.0), (1, 12));
         assert_eq!(grid(8, egui::vec2(520.0, 90.0), 6.0), (4, 2));
+    }
+
+    #[test]
+    fn the_canvas_names_the_lamps_in_their_order() {
+        let lamps = caution_lamps(None, None, None);
+        assert!(
+            lamps
+                .iter()
+                .map(|l| l.0)
+                .eq(crate::canvas::LAMPS.map(|l| l.1))
+        );
+    }
+
+    #[test]
+    fn lamps_follow_the_shape_of_their_block() {
+        let cells = |w, h| lamp_grid(12, egui::vec2(w, h), 6.0);
+        assert_eq!(cells(160.0, 640.0), (2, 6), "tall: two columns");
+        assert_eq!(cells(1200.0, 100.0), (6, 2), "wide: two lines");
+        // Too narrow or too low for two: one.
+        assert_eq!(cells(120.0, 640.0), (1, 12));
+        assert_eq!(cells(1600.0, 50.0), (12, 1));
+        // About square: neither.
+        assert_eq!(cells(400.0, 400.0), grid(12, egui::vec2(400.0, 400.0), 6.0));
     }
 
     #[test]

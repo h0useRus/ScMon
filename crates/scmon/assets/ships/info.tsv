@@ -28,6 +28,7 @@ aegs_vanguard_hoplite	Dropship	Combat	3	2	48	40	9.5
 aegs_vanguard_sentinel	Heavy Fighter / Bomber	Combat	3	2	48	40	9.5
 anvl_arrow	Light Fighter	Combat	2	1	17.2	12.2	4.5
 anvl_asgard	Dropship	Combat	4	2	48	38	12
+anvl_auxilia	Generalist	Combat	4	1			
 anvl_ballista	Anti-Air	Combat	4	2			
 anvl_ballista_dunestalker	Anti-Air	Combat	4	2			
 anvl_ballista_snowblind	Anti-Air	Combat	4	2			
@@ -53,6 +54,7 @@ anvl_hornet_f7cr_mk2	Pathfinder	Combat	2	1	22.5	22	6.5
 anvl_hornet_f7cs	Stealth Fighter	Combat	2	1	28.2	25.5	7.5
 anvl_hornet_f7cs_mk2	Stealth Fighter	Combat	2	1	22.5	22	6.5
 anvl_hurricane	Heavy Fighter	Combat	2	2	24	18.5	6.5
+anvl_liberator	Light Carrier	Transporter	5	2	119	67	25
 anvl_lightning_f8	Heavy Fighter	Combat	2	1	26	25	8
 anvl_lightning_f8c	Heavy Fighter	Combat	2	1	26	25	8
 anvl_paladin	Gunship	Gunship	4	4	53.5	38	15.5
@@ -60,6 +62,10 @@ anvl_spartan	Passenger	Combat	4	1
 anvl_terrapin	Pathfinder	Support	2	1	20	16.5	7.5
 anvl_terrapin_medic	Medical	Support	2	1	20	16.5	7.5
 anvl_valkyrie	Dropship	Combat	4	5	48	38	12
+argo_atls	Cargo	Ground	1	1			
+argo_atls_geo	Mining	Ground	1	1			
+argo_atls_geo_ikti	Combat	Ground	1	1			
+argo_atls_ikti	Combat	Ground	1	1			
 argo_csv_cargo	Light Freight	Transporter	1	1			
 argo_mole	Medium Mining	Industrial	3	4	45	26	15
 argo_moth	Medium Salvage	Industrial	3	4			
@@ -105,18 +111,21 @@ drak_golem_ox	Light Freight	Industrial	2	1	15.5		5
 drak_herald	Medium Data	Transporter	2	1	24.8	12.5	9
 drak_ironclad	Heavy Freight	Transporter	5	7	117	50	25
 drak_ironclad_assault	Heavy Dropship	Combat	5	7	117	50	25
+drak_marauder	Medium Fighter	Combat	2	1	20	19	6
 drak_mule	Light Freight	Transporter	1	1			
 drak_vulture	Light Salvage	Industrial	2	1	34	16	9
 espr_prowler	Dropship	Combat	3	2	34	32	15
 espr_prowler_utility	Light Freight	Transporter	3	2	34	32	15
 espr_talon	Light Fighter	Combat	1	1	24		8
 espr_talon_shrike	Light Fighter	Combat	1	1	24		8
+gama_hyun	Generalist	Generalist	5	1	36.8	31.9	22.6
 gama_railen	Medium Freight	Transporter	5	4	52	53	67
 gama_syulen	Starter / Pathfinder	Multi-Role	3	1	16	28	25
 gama_tyilui	Snub Carrier	Transporter	5	4	52	58.8	67.2
 glsn_basher	Light Fighter	Combat	2	1	13.7	11.3	4.5
 glsn_shiv	Heavy Fighter	Combat	3	2	37.5	26.5	11.5
 grin_mdc	Anti-Air	Ground	1	1			
+grin_mfc	Fabrication	Industrial	1	1			
 grin_mtc	Passenger	Ground	1	1			
 grin_ptv	Passenger	Transporter	1	1			
 grin_roc	Light Mining	Industrial	1	1			
@@ -140,6 +149,8 @@ misc_hull_a	Light Freight	Transporter	2	1	30	12.5	8
 misc_hull_b	Medium Freight	Transporter	4	2	71		10.7
 misc_hull_c	Heavy Freight	Transporter	5	4	91.2	36	26.3
 misc_prospector	Light Mining	Industrial	2	1	26.5	16.5	8
+misc_raptor	Cleaning	Ground	1	1			
+misc_raptor_cargo	Light Freight	Ground	1	1			
 misc_razor	Racing	Competition	1	1	12.5	9	3
 misc_razor_ex	Stealth Fighter	Combat	1	1	12.5	9	3
 misc_razor_lx	Racing	Competition	1	1	12.5	9	3
@@ -171,6 +182,7 @@ orig_600i_touring	Luxury Touring	Exploration	5	5	91.5	52	17
 orig_85x	Touring	Exploration	1	2	13.5	14	4
 orig_890jump	Luxury Touring	Exploration	6	8	210	80	45
 orig_m50	Racing	Competition	1	1	11.5	11	3.5
+orig_m60	Interceptor	Combat	1	1	11.5	11	3.5
 orig_m80	Heavy Fighter	Combat	2	1			
 orig_x1	Passenger	Exploration	1	1	5.2	1.6	1.9
 orig_x1_force	Passenger	Combat	1	1	5.2		1.9
@@ -190,6 +202,7 @@ rsi_constellation_mk5_centaurus	Medium Freight / Gun Ship	Multi-Role	5	4	82.5	47
 rsi_constellation_phoenix	Luxury Touring	Exploration	4	4	63.5	27.8	15.2
 rsi_constellation_taurus	Medium Freight	Transporter	4	4	70	27.8	15.2
 rsi_constellation_taurus_gs_military	Medium Freight	Transporter	4	4	69	28.6	16.3
+rsi_galaxy	Modular	Multi-Role	5	6	110	60	25
 rsi_hermes	Medium Freight	Transporter	5	2	73	58	14
 rsi_lynx	Luxury Touring	Transporter	3	2			
 rsi_mantis	Interdiction	Combat	2	1	30	17	7.5

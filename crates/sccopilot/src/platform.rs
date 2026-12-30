@@ -208,6 +208,135 @@ pub fn borderless(_title: &str, _on: bool) -> bool {
     true
 }
 
+/// The window of ours with this title does not become the active one when it is clicked or
+/// tapped (`on`), so the game keeps the keyboard; or it does again.
+#[cfg(windows)]
+pub fn passive(title: &str, on: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_APPWINDOW,
+        WS_EX_NOACTIVATE,
+    };
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the title lives here; the window is found by it and only its style changed.
+    unsafe {
+        let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) else {
+            return;
+        };
+        let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        // Such a window would leave the taskbar without the second style.
+        let bits = (WS_EX_NOACTIVATE | WS_EX_APPWINDOW).0 as isize;
+        let new = if on {
+            old | bits
+        } else {
+            old & !(WS_EX_NOACTIVATE.0 as isize)
+        };
+        if new != old {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn passive(_title: &str, _on: bool) {}
+
+/// The window of ours with this title to this place (x, y, width, height in pixels), if it is
+/// not there.
+#[cfg(windows)]
+pub fn place(title: &str, at: [f32; 4]) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetWindowRect, IsIconic, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    };
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    let [x, y, w, h] = at.map(|v| v as i32);
+    // SAFETY: the title lives here; the window is found by it.
+    unsafe {
+        let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) else {
+            return;
+        };
+        let mut r = RECT::default();
+        let known = GetWindowRect(hwnd, &mut r).is_ok();
+        let there = [r.left, r.top, r.right - r.left, r.bottom - r.top] == [x, y, w, h];
+        if !known || there || IsIconic(hwnd).as_bool() {
+            return;
+        }
+        // Twice: on the way to a display of another scale the window is resized by it.
+        for _ in 0..2 {
+            let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn place(_title: &str, _at: [f32; 4]) {}
+
+/// Whether our window with this title is what lies at this place (pixels), with no other over it.
+#[cfg(windows)]
+pub fn lies_at(title: &str, x: f32, y: f32) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GA_ROOT, GetAncestor, WindowFromPoint,
+    };
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+    let at = POINT {
+        x: x as i32,
+        y: y as i32,
+    };
+    // SAFETY: the title lives here; the window handles are only compared.
+    unsafe {
+        FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr()))
+            .is_ok_and(|own| GetAncestor(WindowFromPoint(at), GA_ROOT) == own)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn lies_at(_title: &str, _x: f32, _y: f32) -> bool {
+    true
+}
+
+/// A display.
+pub struct Monitor {
+    /// x, y, width, height in pixels, as it lies on the desktop.
+    pub rect: [f32; 4],
+    /// Its scale (1.0 = 100 %).
+    pub scale: f32,
+}
+
+/// The displays; empty where they are not known.
+#[cfg(windows)]
+pub fn monitors() -> Vec<Monitor> {
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows::core::BOOL;
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, r: *mut RECT, to: LPARAM) -> BOOL {
+        // SAFETY: Windows gives a valid rectangle, `to` is the vector below for the whole call.
+        let (r, to) = unsafe { (&*r, &mut *(to.0 as *mut Vec<Monitor>)) };
+        let (mut dpi, mut same) = (96, 96);
+        // SAFETY: both numbers live here; they stay as they are when it fails.
+        let _ = unsafe { GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+        to.push(Monitor {
+            rect: [r.left, r.top, r.right - r.left, r.bottom - r.top].map(|v| v as f32),
+            scale: dpi as f32 / 96.0,
+        });
+        true.into()
+    }
+    let mut list: Vec<Monitor> = Vec::new();
+    // SAFETY: the vector outlives the call.
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut list as isize));
+    }
+    list
+}
+
+#[cfg(not(windows))]
+pub fn monitors() -> Vec<Monitor> {
+    Vec::new()
+}
+
 #[cfg(target_os = "android")]
 pub use crate::android::Player;
 
