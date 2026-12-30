@@ -25,6 +25,8 @@ const GONE: i64 = 10_000;
 const BACK: i64 = 5 * 60_000;
 /// Two times of joining closer than this, ms, are the same one.
 const SAME: i64 = 60_000;
+/// The game's own shard while the player is in its menus: no server, never a visit.
+const MENUS: &str = "local_shard";
 /// Visits kept.
 const KEEP: usize = 1000;
 /// The game moves its last log to the backups as it starts: they are read this much later.
@@ -63,8 +65,29 @@ struct Look<'a> {
     shard: Option<&'a str>,
     /// When it was joined, from the log.
     joined: Option<i64>,
-    /// While in the game.
+    /// On the loading screen too: the connection to the server is up by then.
     net: Option<&'a Network>,
+}
+
+impl<'a> Look<'a> {
+    /// `sent`: the shard the telemetry has the player on. While one is joined or left (`loading`)
+    /// it may be another than the log's, or none; what is measured then is not surely of the
+    /// log's shard.
+    fn new(
+        log: Option<&'a (String, i64)>,
+        sent: Option<&'a str>,
+        net: Option<&'a Network>,
+        loading: bool,
+    ) -> Self {
+        let shard = log
+            .map(|(id, _)| id.as_str())
+            .or(sent.filter(|id| *id != MENUS));
+        Look {
+            shard,
+            joined: log.map(|(_, at)| *at),
+            net: net.filter(|_| sent == shard || sent.is_none() && !loading),
+        }
+    }
 }
 
 impl State {
@@ -116,6 +139,9 @@ impl State {
 
 impl Inner {
     fn name(&self, id: &str) -> Option<String> {
+        if id == MENUS {
+            return Some("Menus".into());
+        }
         let own = self.saved.names.get(id).map(String::as_str);
         own.or_else(|| listed(id)).map(str::to_string)
     }
@@ -180,7 +206,7 @@ impl Inner {
 
     fn learn(&mut self, id: &str, name: &str) -> bool {
         let name = name.trim();
-        if id.is_empty() || name.is_empty() || name.len() > 80 {
+        if id.is_empty() || id == MENUS || name.is_empty() || name.len() > 80 {
             return false;
         }
         if self.name(id).as_deref() == Some(name) {
@@ -255,10 +281,11 @@ fn measure(v: &mut ShardVisit, n: &Network, last: &mut Option<u32>) {
             Stat::add(&mut v.packet_loss_ratio, loss);
         }
     }
-    if let Some(b) = n.bits_per_second_in {
+    // Nothing at all: not connected yet.
+    if let Some(b) = n.bits_per_second_in.filter(|b| *b > 0) {
         Stat::add(&mut v.bits_per_second_in, f64::from(b));
     }
-    if let Some(b) = n.bits_per_second_out {
+    if let Some(b) = n.bits_per_second_out.filter(|b| *b > 0) {
         Stat::add(&mut v.bits_per_second_out, f64::from(b));
     }
 }
@@ -298,7 +325,9 @@ fn load(hub: &Hub) {
     let mut told = false;
     loop {
         match read(&path) {
-            Ok(saved) => {
+            Ok(mut saved) => {
+                // 0.5.0 recorded them.
+                saved.visits.retain(|v| v.shard_id != MENUS);
                 hub.shards.lock().saved = saved;
                 return;
             }
@@ -359,11 +388,9 @@ fn watch(hub: &Arc<Hub>) {
             let log = s.log.clone();
             let look = match (session.state, &log) {
                 (GameState::FrontEnd, _) => Look::default(),
-                (state, log) => Look {
-                    shard: log.as_ref().map(|(id, _)| id.as_str()).or(sent),
-                    joined: log.as_ref().map(|(_, at)| *at),
-                    net: net.as_ref().filter(|_| state == GameState::InGame),
-                },
+                (state, log) => {
+                    Look::new(log.as_ref(), sent, net.as_ref(), state != GameState::InGame)
+                }
             };
             let changed = !s.behind && s.step(&look, now);
             changed || learned || (s.on && written.elapsed() >= SAVE)
@@ -502,7 +529,12 @@ pub fn mark(line: &str) -> Option<Mark<'_>> {
     } else {
         None
     };
-    Some(Mark::On(id?, line_time(line)?))
+    let (id, at) = (id?, line_time(line)?);
+    Some(if id == MENUS {
+        Mark::Off(at)
+    } else {
+        Mark::On(id, at)
+    })
 }
 
 /// The time a line begins with: `<2026-12-29T11:50:17.946Z>`, Unix ms.
@@ -573,6 +605,55 @@ mod tests {
     }
 
     #[test]
+    fn the_menus_are_no_visit() {
+        let net = Network {
+            ping_ms: Some(20.0),
+            ..Default::default()
+        };
+        let mut s = Inner::default();
+        assert!(!s.step(&Look::new(None, Some(MENUS), Some(&net), true), 1_000));
+        assert!(s.saved.visits.is_empty());
+        // Joined, still loading.
+        s.step(&Look::new(None, Some(A), Some(&net), true), 2_000);
+        assert_eq!(s.saved.visits[0].ping_ms.unwrap().avg, 20.0);
+        // Back in the menus: over.
+        s.step(
+            &Look::new(None, Some(MENUS), Some(&net), true),
+            2_000 + GONE + 1,
+        );
+        assert!(!s.on && s.saved.visits.len() == 1);
+        assert_eq!(s.saved.visits[0].left_unix_ms, Some(2_000));
+        assert!(!s.learn(MENUS, "x"), "it has its name");
+    }
+
+    #[test]
+    fn a_shard_gets_only_its_own_measurements() {
+        let net = Network::default();
+        let log = (A.to_string(), 5);
+        let measured = |sent, loading| {
+            let look = Look::new(Some(&log), sent, Some(&net), loading);
+            assert_eq!((look.shard, look.joined), (Some(A), Some(5)));
+            look.net.is_some()
+        };
+        assert!(measured(Some(A), true) && measured(None, false));
+        assert!(!measured(None, true) && !measured(Some(MENUS), true));
+        assert!(!measured(Some(B), false));
+        assert_eq!(Look::new(None, Some(B), None, true).shard, Some(B));
+        let left = "<2026-12-20T10:26:23.433Z> <Update Shard Id> New Shard Id: local_shard. Old";
+        assert!(matches!(mark(left), Some(Mark::Off(_))));
+        // Not connected yet.
+        let mut v = ShardVisit::default();
+        let silent = Network {
+            ping_ms: Some(0.0),
+            bits_per_second_in: Some(0),
+            bits_per_second_out: Some(0),
+            ..Default::default()
+        };
+        measure(&mut v, &silent, &mut None);
+        assert_eq!(v, ShardVisit::default());
+    }
+
+    #[test]
     fn a_restart_goes_on_with_the_visit() {
         let mut s = Inner::default();
         s.step(&on(A), 1_000);
@@ -610,6 +691,7 @@ mod tests {
         assert_eq!(s.name(A).as_deref(), Some("punctual_landing"));
         assert!(!s.learn(B, " "));
         assert_eq!(s.name("pub_apse2a_1_010"), None);
+        assert_eq!(s.name("local_shard").as_deref(), Some("Menus"));
     }
 
     #[test]

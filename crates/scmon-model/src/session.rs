@@ -18,7 +18,10 @@ pub enum GameState {
 pub struct Session {
     pub state: GameState,
     pub menu_open: bool,
+    /// As the game calls it, e.g. `SC_Default`.
     pub game_mode: Option<String>,
+    /// In words, e.g. `Persistent Universe`.
+    pub game_mode_name: Option<String>,
     pub universe_time_unix_ms: Option<i64>,
     pub shard_id: Option<String>,
     pub shard_name: Option<String>,
