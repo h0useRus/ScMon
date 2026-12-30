@@ -189,7 +189,8 @@ pub struct Contract {
     pub progress_ratio: Option<f32>,
     pub ends_at_unix_ms: Option<i64>,
     /// Seconds until it ends, by the clock of the game's computer; 0 once over, none without
-    /// an end.
+    /// an end. It counts down, so a stream with `changes_only` sends the contract every
+    /// second: compare `revision` to see whether the contract itself changed.
     #[serde(default)]
     pub seconds_left: Option<u64>,
     /// Bumped by the game whenever the contract changes.
