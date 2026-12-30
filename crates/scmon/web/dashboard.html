@@ -61,7 +61,7 @@ const CARDS = [
   ["vehicle/quantum", "Quantum", d => [["State", d.state], ["Spool", pct(d.spool_ratio)], ["Destination", d.destination?.name ?? "—"], ["ETA", d.eta_s == null ? "—" : num(d.eta_s, 0) + " s"]]],
   ["vehicle/weapons", "Weapons", d => [["Preset", d.preset_name || d.preset_index], ["Gimbals locked", yes(d.settings.gimbals_locked)], ...d.weapons.slice(0, 6).map(w => [w.name, w.ready ? "READY" : (w.powered ? "powered" : "off")])]],
   ["vehicle/countermeasures", "Countermeasures", d => [["Decoy", d.decoy ?? "—"], ["Noise", d.noise ?? "—"]]],
-  ["session", "Session", d => [["State", d.state], ["Mode", d.game_mode ?? "—"], ["Shard", d.shard_name ?? "—"]]],
+  ["session", "Session", d => [["State", d.state], ["Mode", d.game_mode_name ?? "—"], ["Shard", d.shard_name ?? "—"]]],
 ];
 const pct = r => r == null ? "—" : Math.round(r * 100) + " %";
 const num = (v, d) => v == null ? "—" : Number(v).toFixed(d);

@@ -100,10 +100,12 @@ impl View {
         let header = self.snap.header.as_ref().map(|h| &h.value);
         self.sec(&self.snap.game, |g| {
             let mut s = map::session(Some(g), header);
+            // The game sends the id only with its Debug Info, the name only while joining.
+            let (id, name) = &self.shard;
             if s.state != GameState::FrontEnd {
-                // The game sends the id only with its Debug Info, the name only while joining.
-                let (id, name) = &self.shard;
                 s.shard_id = s.shard_id.or_else(|| id.clone());
+            }
+            if s.shard_id.is_some() {
                 s.shard_name = s.shard_name.or_else(|| name.clone());
             }
             Some(s)
