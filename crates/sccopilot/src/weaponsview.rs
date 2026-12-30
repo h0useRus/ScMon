@@ -106,7 +106,13 @@ fn weapon_name(name: &str) -> String {
 }
 
 /// `text` in one line, cut with `…` to `w`.
-fn fit(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> std::sync::Arc<egui::Galley> {
+pub(crate) fn fit(
+    p: &Painter,
+    text: &str,
+    size: f32,
+    color: Color32,
+    w: f32,
+) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(
         text.to_string(),
         egui::TextFormat::simple(FontId::proportional(size), color),

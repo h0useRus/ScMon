@@ -27,6 +27,36 @@ pub struct Vehicle {
     pub is_landed: Option<bool>,
 }
 
+/// What SC Monitor knows of a vehicle's model (not from the game).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct VehicleModel {
+    /// For `/vehicle/model/images/{id}/{view}`.
+    pub id: String,
+    /// `Expedition`; several are parted by ` / `.
+    pub role: Option<String>,
+    pub career: Option<String>,
+    /// Size class.
+    pub size: Option<u8>,
+    pub crew: Option<u8>,
+    /// Only the dimensions that agree with the model's shape.
+    pub length_m: Option<f32>,
+    pub width_m: Option<f32>,
+    pub height_m: Option<f32>,
+    pub images: ModelImages,
+}
+
+/// The views there are of a model, each with the tag of its image: another tag, another image.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct ModelImages {
+    pub top: Option<String>,
+    pub side: Option<String>,
+    pub front: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Flight {

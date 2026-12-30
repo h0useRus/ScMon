@@ -1,0 +1,195 @@
+//! What is known of each vehicle's model, and its views (holograms, assets/ships): for every
+//! display, which only shows what it gets from here (`/vehicle/model`).
+
+use scmon_model::{ModelImages, VehicleModel};
+use sha2::{Digest as _, Sha256};
+
+include!(concat!(env!("OUT_DIR"), "/ships.rs"));
+
+/// Display name (as the image source lists it) -> image, for the ships whose class name does
+/// not lead to one.
+const NAMES: &str = include_str!("../assets/ships/names.tsv");
+
+/// Role, career, size, crew, length, width and height of each model (assets/vehicles/prep.py).
+const INFO: &str = include_str!("../assets/ships/info.tsv");
+
+/// The model of a vehicle by its class or display name; `None` for one we do not know.
+pub fn model(class: &str, name: &str) -> Option<VehicleModel> {
+    let id = find(class, name)?;
+    let tag = |view| Some(self::tag(picture(id, view)?));
+    let mut m = VehicleModel {
+        id: id.into(),
+        images: ModelImages {
+            top: tag("top"),
+            side: tag("side"),
+            front: tag("front"),
+        },
+        ..Default::default()
+    };
+    let line = INFO.lines().find_map(|l| {
+        let (stem, facts) = l.split_once('\t')?;
+        (stem == id).then_some(facts)
+    });
+    if let Some(line) = line {
+        let mut f = line.split('\t').map(|s| (!s.is_empty()).then_some(s));
+        let mut next = || f.next().flatten();
+        m.role = next().map(Into::into);
+        m.career = next().map(Into::into);
+        m.size = next().and_then(|s| s.parse().ok());
+        m.crew = next().and_then(|s| s.parse().ok());
+        m.length_m = next().and_then(|s| s.parse().ok());
+        m.width_m = next().and_then(|s| s.parse().ok());
+        m.height_m = next().and_then(|s| s.parse().ok());
+    }
+    Some(m)
+}
+
+/// A view (`top`, `side`, `front`) of a model: a WebP file.
+pub fn picture(id: &str, view: &str) -> Option<&'static [u8]> {
+    let all = match view {
+        "top" => SHIPS,
+        "side" => SIDES,
+        "front" => FRONTS,
+        _ => return None,
+    };
+    let i = all.binary_search_by(|(s, _)| (*s).cmp(id)).ok()?;
+    Some(all[i].1)
+}
+
+/// Tells two pictures apart.
+pub fn tag(file: &[u8]) -> String {
+    let hash = Sha256::digest(file);
+    hash.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The top view of a vehicle: its class name lowercased (`DRAK_Cutlass_Black` ->
+/// `drak_cutlass_black`), else the class name with its last words dropped one by one (variants
+/// share their base model's image) or an image that only adds a word to it, else its display
+/// name in the image list.
+fn find(class: &str, name: &str) -> Option<&'static str> {
+    let mut key = class.trim().to_ascii_lowercase();
+    // AI and mission variants (`misc_freelancer_pu_ai_crim`), entity ids at the end.
+    if let Some(i) = key.find("_pu_") {
+        key.truncate(i);
+    }
+    while key
+        .rsplit_once('_')
+        .is_some_and(|(_, last)| last.chars().all(|c| c.is_ascii_digit()))
+    {
+        key.truncate(key.rfind('_').unwrap_or(0));
+    }
+    while key.contains('_') {
+        if let Some(s) = image(&key) {
+            return Some(s);
+        }
+        let prefix = format!("{key}_");
+        if let Some((s, _)) = SHIPS
+            .iter()
+            .filter(|(s, _)| s.starts_with(&prefix))
+            .min_by_key(|(s, _)| s.len())
+        {
+            return Some(s);
+        }
+        key.truncate(key.rfind('_').unwrap_or(0));
+    }
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    // "Cutlass Black" is "Drake Cutlass Black" in the list: the name, or a maker before it.
+    NAMES
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(full, _)| {
+            full.eq_ignore_ascii_case(name)
+                || full.len() > name.len()
+                    && full[full.len() - name.len()..].eq_ignore_ascii_case(name)
+                    && full.as_bytes()[full.len() - name.len() - 1] == b' '
+        })
+        .min_by_key(|(full, _)| full.len())
+        .and_then(|(_, stem)| image(stem))
+}
+
+fn image(stem: &str) -> Option<&'static str> {
+    SHIPS
+        .binary_search_by(|(s, _)| (*s).cmp(stem))
+        .ok()
+        .map(|i| SHIPS[i].0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn images_found_by_class_and_name() {
+        assert!(!SHIPS.is_empty());
+        assert!(
+            SHIPS.windows(2).all(|w| w[0].0 < w[1].0),
+            "sorted for the search"
+        );
+        assert_eq!(find("DRAK_Cutlass_Black", ""), Some("drak_cutlass_black"));
+        // A variant with an image of its own, one without, and a base model without.
+        assert_eq!(
+            find("AEGS_Gladius_Valiant", ""),
+            Some("aegs_gladius_valiant")
+        );
+        assert_eq!(find("DRAK_Corsair_Special", ""), Some("drak_corsair"));
+        assert_eq!(find("AEGS_Idris", ""), Some("aegs_idris_m"));
+        // AI and entity ids.
+        assert_eq!(
+            find("MISC_Freelancer_PU_AI_CRIM", ""),
+            Some("misc_freelancer")
+        );
+        assert_eq!(find("DRAK_Corsair_932094968980", ""), Some("drak_corsair"));
+        // By display name.
+        assert_eq!(find("", "Gladius Valiant"), Some("aegs_gladius_valiant"));
+        assert_eq!(find("", "Nothing Like It"), None);
+        // Every name of the list has its image.
+        for l in NAMES.lines().filter(|l| !l.starts_with('#')) {
+            let (name, stem) = l.split_once('\t').expect(l);
+            assert!(image(stem).is_some() && find("", name).is_some(), "{l}");
+        }
+        assert_eq!(find("MOCK_Rover", "Mock Rover"), None);
+    }
+
+    #[test]
+    fn facts_of_the_models() {
+        let size = |m: &VehicleModel| [m.length_m, m.width_m, m.height_m];
+        let c = model("DRAK_Cutlass_Black", "").unwrap();
+        assert_eq!(c.role.as_deref(), Some("Light Freight / Medium Fighter"));
+        assert_eq!((c.size, c.crew), (Some(3), Some(3)));
+        assert_eq!(size(&c), [Some(37.5), Some(26.5), Some(11.5)]);
+        let top = picture(&c.id, "top").unwrap();
+        assert_eq!(c.images.top, Some(tag(top)));
+        // A wrong height in the source, and a ground vehicle in a box of its whole class.
+        let c = model("DRAK_Caterpillar", "").unwrap();
+        assert_eq!(size(&c), [Some(111.5), Some(39.5), None]);
+        assert_eq!(model("TMBL_Cyclone", "").unwrap().length_m, None);
+        assert_eq!(model("MOCK_Rover", "Mock Rover"), None);
+        assert_eq!(picture("drak_cutlass_black", "back"), None);
+        for l in INFO.lines().filter(|l| !l.starts_with('#')) {
+            let (stem, _) = l.split_once('\t').expect(l);
+            let m = model(stem, "").expect(l);
+            assert!(
+                m.id == stem && m.role.is_some() && m.career.is_some(),
+                "{l}"
+            );
+            assert!(m.size.is_some() && m.crew.is_some(), "{l}");
+            let i = m.images;
+            assert!(
+                i.top.is_some() && i.side.is_some() && i.front.is_some(),
+                "{l}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_image_decodes() {
+        for (s, png) in [SHIPS, SIDES, FRONTS].concat() {
+            let img = image::load_from_memory(png).unwrap_or_else(|e| panic!("{s}: {e}"));
+            assert!(img.width() <= 512 && img.height() <= 512, "{s}");
+        }
+    }
+}

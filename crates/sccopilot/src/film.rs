@@ -137,10 +137,6 @@ impl Film {
         }
         // Forced, so that the default skin can be shown on a ship with an image.
         app.settings.skin.clone_from(&ship.skin);
-        let pages = [MfdPage::Navigation, MfdPage::Status];
-        for (mfd, page) in crate::actions::MFDS.iter().zip(pages) {
-            app.mfd_pages.insert(mfd, page);
-        }
         let now = Instant::now();
         if now + SETTLE >= self.start {
             let kept = self.kept.get_or_insert_with(|| app.live.values.clone());
@@ -151,6 +147,15 @@ impl Film {
         } else {
             -(self.start - now).as_secs_f32()
         };
+        // The SHIP page in the second half; seen before the start too, so that its images are there.
+        let card = t > LOOP_S * 0.55 || t < -0.3;
+        let second = if card { MfdPage::Ship } else { MfdPage::Status };
+        for (mfd, page) in crate::actions::MFDS
+            .iter()
+            .zip([MfdPage::Navigation, second])
+        {
+            app.mfd_pages.insert(mfd, page);
+        }
         fly(&mut app.live.values, ship, self.offset + self.at as f32, t);
         let got = self
             .asked
@@ -232,6 +237,7 @@ fn fly(values: &mut HashMap<String, Value>, ship: &Ship, k: f32, t: f32) {
         v["class_name"] = json!(ship.class);
         v["name"] = json!(ship.name);
         v["manufacturer"] = json!(ship.maker);
+        v["health_ratio"] = json!(1.0);
         if ground {
             v["kind"] = json!("ground");
         }
@@ -259,15 +265,13 @@ fn fly(values: &mut HashMap<String, Value>, ship: &Ship, k: f32, t: f32) {
         "thr" if on => v["thr"] = json!("minor"),
         _ => {}
     });
-    if event == "missile" {
-        let rear = if t < 6.0 {
-            1.0
-        } else {
-            0.42 + 0.04 * (t - 6.0)
-        };
-        data("vehicle/shields", &|v| {
-            v["faces"] = json!([1.0, rear, 0.98, 0.97]);
-            v["level_ratio"] = json!((2.95 + rear) / 4.0);
-        });
-    }
+    let rear = if event == "missile" && t >= 6.0 {
+        0.42 + 0.04 * (t - 6.0)
+    } else {
+        1.0
+    };
+    data("vehicle/shields", &|v| {
+        v["faces"] = json!([1.0, rear, 1.0, 1.0]);
+        v["level_ratio"] = json!((3.0 + rear) / 4.0);
+    });
 }

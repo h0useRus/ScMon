@@ -20,6 +20,7 @@ pub mod resources;
 pub mod session;
 pub mod shards;
 pub mod system;
+pub mod units;
 pub mod vehicle;
 pub mod weapons;
 
@@ -37,6 +38,7 @@ pub use resources::*;
 pub use session::*;
 pub use shards::*;
 pub use system::*;
+pub use units::*;
 pub use vehicle::*;
 pub use weapons::*;
 

@@ -98,12 +98,14 @@ pub async fn run(hub: Arc<Hub>) {
             frames_total: total,
             uptime_s: hub.started.elapsed().as_secs(),
             version: crate::VERSION.to_string(),
+            units: settings.general.units,
         };
         hub.update_link(|l| l.rate_hz = next.frame_rate_hz);
         hub.status.send_if_modified(|cur| {
             let changed = cur.status != next.status
                 || cur.reason != next.reason
                 || cur.frame_rate_hz != next.frame_rate_hz
+                || cur.units != next.units
                 || cur.uptime_s != next.uptime_s;
             if cur.status != next.status {
                 log::info!("status {:?} ({:?})", next.status, next.reason);

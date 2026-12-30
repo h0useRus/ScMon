@@ -32,6 +32,10 @@ pub struct SystemStatus {
     pub uptime_s: u64,
     /// SC Monitor version.
     pub version: String,
+    /// The units the player wants to read, for displays to convert to; the API's values stay
+    /// metric.
+    #[serde(default)]
+    pub units: crate::Units,
 }
 
 /// Which game builds can do what.

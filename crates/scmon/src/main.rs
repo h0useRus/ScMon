@@ -26,6 +26,7 @@ mod resources;
 mod scan;
 mod settings;
 mod shards;
+mod ships;
 mod status;
 mod sticks;
 mod tray;
