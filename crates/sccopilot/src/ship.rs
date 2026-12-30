@@ -702,7 +702,7 @@ impl CoPilot {
     /// On foot or in EVA. The game lists the requests, the quantum drive and the emergency
     /// actions there too, but they are only for someone in a vehicle.
     fn on_foot(&self) -> bool {
-        crate::skin::seat(&self.live) == crate::skin::Seat::OnFoot
+        self.left_seat
     }
 
     /// ScMon answers and has the game's telemetry.

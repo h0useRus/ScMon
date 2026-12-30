@@ -383,9 +383,6 @@ impl CoPilot {
     }
 
     fn reconnect(&mut self, ctx: &egui::Context) {
-        // What the other one said of the player.
-        self.left_seat = false;
-        self.foot_pages.clear();
         self.client = client_of(&self.settings);
         let c = ctx.clone();
         self.live = Live::start(&self.client, RESOURCES, STREAM_HZ, move || {
@@ -409,8 +406,11 @@ impl CoPilot {
         self.reconnect(ctx);
     }
 
-    /// Another ScMon: the last one's answer to a request for a token is not for it.
+    /// Another ScMon: the last one's answer to a request for a token is not for it, nor what it
+    /// said of the player.
     fn drop_requests(&mut self) {
+        self.left_seat = false;
+        self.foot_pages.clear();
         self.auth_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.auth = None;

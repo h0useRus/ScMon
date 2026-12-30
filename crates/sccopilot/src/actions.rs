@@ -4,6 +4,7 @@
 use scmon_model::{Locomotion, Player};
 
 use crate::app::{CoPilot, MfdPage};
+use crate::skin::Seat;
 
 /// The MFD blocks: the two of the MFD panel.
 pub const MFDS: [&str; 2] = ["mfd-1", "mfd-2"];
@@ -71,11 +72,17 @@ impl CoPilot {
         foot.unwrap_or_else(|| seat.on_foot())
     }
 
-    /// On foot or in EVA, or not: what the game last said stays while there is no player at all
-    /// (no link to ScMon).
+    /// On foot or in EVA, or in a vehicle. While the game does not say (no link to ScMon, in the
+    /// menus, loading) it stays as it was.
     pub(crate) fn follow_seat(&mut self) {
-        if let Some(p) = self.live.data::<Player>("player") {
-            self.left_seat = matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva);
+        let player = self.live.data::<Player>("player");
+        match crate::skin::seat(&self.live) {
+            Seat::OnFoot => self.left_seat = true,
+            Seat::Vehicle(_) => self.left_seat = false,
+            Seat::Unknown if player.is_some_and(|p| p.locomotion == Locomotion::Seated) => {
+                self.left_seat = false;
+            }
+            Seat::Unknown => {}
         }
     }
 
@@ -145,9 +152,9 @@ mod tests {
                 ..Default::default()
             };
             let player = serde_json::json!({"data": player, "meta": scmon_model::Meta::default()});
+            app.live.connected = true;
             app.live.values.insert("player".into(), player);
             app.follow_seat();
-            assert_eq!(app.left_seat, locomotion != Locomotion::Seated);
         };
         sit(&mut app, Locomotion::Seated);
         app.mfd_pages.insert("mfd-1", MfdPage::Weapons);
@@ -155,8 +162,12 @@ mod tests {
         assert_eq!(app.mfd_page("mfd-1"), MfdPage::Biometrics);
         app.run_action(Action::MfdNext("mfd-1"));
         assert_eq!(app.mfd_page("mfd-1"), MfdPage::Player);
-        // The link drops: still on foot, and the arrows leave the seat's page alone.
+        // Nothing said of it, then the link drops: still on foot, and the arrows leave the
+        // seat's page alone.
+        sit(&mut app, Locomotion::Unknown);
+        assert_eq!(app.mfd_page("mfd-1"), MfdPage::Player);
         app.live.values.clear();
+        app.live.connected = false;
         app.follow_seat();
         app.run_action(Action::MfdNext("mfd-1"));
         assert_eq!(app.mfd_page("mfd-1"), MfdPage::Server);
