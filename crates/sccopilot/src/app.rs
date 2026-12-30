@@ -195,6 +195,8 @@ pub struct CoPilot {
     rename: Option<(String, String)>,
     /// The page each MFD block shows (absent: its default, see [crate::actions::default_page]).
     pub mfd_pages: std::collections::HashMap<&'static str, MfdPage>,
+    /// On foot or in EVA ([CoPilot::follow_seat]).
+    pub left_seat: bool,
     /// Those turned to on foot: back in the seat the MFD has its page of before.
     pub foot_pages: std::collections::HashMap<&'static str, MfdPage>,
     /// The last two minutes of the changing values (TELEMETRY), and the one shown large.
@@ -333,6 +335,7 @@ impl CoPilot {
             cmd,
             messages,
             mfd_pages: Default::default(),
+            left_seat: false,
             foot_pages: Default::default(),
             history: Default::default(),
             chart: 0,
@@ -1378,6 +1381,7 @@ impl eframe::App for CoPilot {
             crate::units::set(s.units);
         }
         self.ships.update(ctx, self.live.connected);
+        self.follow_seat();
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)

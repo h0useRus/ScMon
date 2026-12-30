@@ -64,24 +64,27 @@ impl CoPilot {
     pub fn mfd_page(&self, mfd: &str) -> MfdPage {
         let seat = self.mfd_pages.get(mfd).copied();
         let seat = seat.unwrap_or_else(|| default_page(mfd));
-        if !self.left_seat() {
+        if !self.left_seat {
             return seat;
         }
         let foot = self.foot_pages.get(mfd).copied();
         foot.unwrap_or_else(|| seat.on_foot())
     }
 
-    /// On foot or in EVA, by the last the game said.
-    pub(crate) fn left_seat(&self) -> bool {
-        self.live
-            .data::<Player>("player")
-            .is_some_and(|p| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva))
+    /// On foot or in EVA, or in a seat: what the game last said stays while it says nothing (no
+    /// link to ScMon, loading).
+    pub(crate) fn follow_seat(&mut self) {
+        match self.live.data::<Player>("player").map(|p| p.locomotion) {
+            Some(Locomotion::OnFoot | Locomotion::Eva) => self.left_seat = true,
+            Some(Locomotion::Seated) => self.left_seat = false,
+            Some(Locomotion::Unknown) | None => {}
+        }
     }
 
     /// An MFD to the page `by` further. On foot there are only the player's.
     fn turn_mfd(&mut self, mfd: &'static str, by: isize) {
         let page = self.mfd_page(mfd);
-        if self.left_seat() {
+        if self.left_seat {
             self.foot_pages
                 .insert(mfd, page.turned(&MfdPage::ON_FOOT, by));
         } else {
@@ -145,7 +148,8 @@ mod tests {
             };
             let player = serde_json::json!({"data": player, "meta": scmon_model::Meta::default()});
             app.live.values.insert("player".into(), player);
-            assert_eq!(app.left_seat(), locomotion != Locomotion::Seated);
+            app.follow_seat();
+            assert_eq!(app.left_seat, locomotion != Locomotion::Seated);
         };
         sit(&mut app, Locomotion::Seated);
         app.mfd_pages.insert("mfd-1", MfdPage::Weapons);
@@ -153,6 +157,11 @@ mod tests {
         assert_eq!(app.mfd_page("mfd-1"), MfdPage::Biometrics);
         app.run_action(Action::MfdNext("mfd-1"));
         assert_eq!(app.mfd_page("mfd-1"), MfdPage::Player);
+        // The link drops: still on foot, and the arrows leave the seat's page alone.
+        app.live.values.clear();
+        app.follow_seat();
+        app.run_action(Action::MfdNext("mfd-1"));
+        assert_eq!(app.mfd_page("mfd-1"), MfdPage::Server);
         sit(&mut app, Locomotion::Seated);
         assert_eq!(app.mfd_page("mfd-1"), MfdPage::Weapons);
         app.run_action(Action::MfdNext("mfd-1"));

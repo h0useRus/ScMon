@@ -301,7 +301,7 @@ impl CoPilot {
         // The NAVIGATION page has the operator mode and the warnings; the others are displays
         // of their own.
         // On foot the biometrics have the warnings instead.
-        let on_foot = self.left_seat();
+        let on_foot = self.left_seat;
         let nav = page == MfdPage::Navigation || on_foot && page == MfdPage::Biometrics;
         let shields = self.live.data::<Shields>("vehicle/shields");
         // The display's warning area (border, messages in its top half).
