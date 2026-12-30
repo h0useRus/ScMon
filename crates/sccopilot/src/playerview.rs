@@ -231,8 +231,16 @@ fn crime_row(p: &Painter, x: f32, y: f32, d: &PlayerData, fs: f32) -> f32 {
 }
 
 /// The balance, centred at `x`; returns its bottom and how far it reaches from `x`. The change
-/// is beside it, or under it where it would leave `place`.
-fn wallet_row(p: &Painter, place: Rect, y: f32, d: &PlayerData, fs: f32) -> (f32, f32) {
+/// is beside it; where it would leave `place` it is smaller, or with `under` below the balance
+/// (not counted in the bottom).
+fn wallet_row(
+    p: &Painter,
+    place: Rect,
+    y: f32,
+    d: &PlayerData,
+    fs: f32,
+    under: bool,
+) -> (f32, f32) {
     let x = place.center().x;
     let mut job = egui::text::LayoutJob::default();
     job.append(
@@ -250,15 +258,19 @@ fn wallet_row(p: &Painter, place: Rect, y: f32, d: &PlayerData, fs: f32) -> (f32
     let bottom = centred(p, g, x, y);
     // The change beside it while it counts, not moving the balance.
     if let Some((text, color)) = &d.balance_change {
-        let g = p.layout_no_wrap(text.clone(), FontId::proportional(fs * 1.2), *color);
-        let at = pos2(right + fs * 0.8, top + (h - g.size().y) / 2.0);
-        if at.x + g.size().x <= place.right() {
-            p.galley(at, g, *color);
-        } else {
-            let k = ((place.bottom() - bottom) / g.size().y).min(place.width() / g.size().x);
+        let change = |k: f32| {
             let size = (fs * 1.2 * k.min(1.0)).max(SMALLEST);
-            let g = p.layout_no_wrap(text.clone(), FontId::proportional(size), *color);
-            centred(p, g, x, bottom);
+            p.layout_no_wrap(text.clone(), FontId::proportional(size), *color)
+        };
+        let g = change(1.0);
+        let left = right + fs * 0.8;
+        let beside = (place.right() - left) / g.size().x;
+        if beside < 1.0 && under {
+            let k = ((place.bottom() - bottom) / g.size().y).min(place.width() / g.size().x);
+            centred(p, change(k), x, bottom);
+        } else {
+            let g = change(beside);
+            p.galley(pos2(left, top + (h - g.size().y) / 2.0), g, *color);
         }
     }
     (bottom, right - x)
@@ -416,9 +428,9 @@ pub fn part(p: &Painter, r: Rect, d: &PlayerData, i: usize) -> Option<(Rect, f32
             // By the balance alone, which stays as it is while a change is shown.
             let inner = r.shrink(2.0);
             let fs = largest(size(5.4, 24.0), |fs| {
-                wallet_row(&dry, inner, c.y, d, fs).1 <= w / 2.0 - fs * 0.4
+                wallet_row(&dry, inner, c.y, d, fs, true).1 <= w / 2.0 - fs * 0.4
             });
-            wallet_row(p, inner, c.y - fs * 1.6, d, fs);
+            wallet_row(p, inner, c.y - fs * 1.6, d, fs, true);
         }
         3 => {
             let fs = largest(size(10.0, 16.0).min(30.0), |fs| {
@@ -465,7 +477,7 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
 
     // CrimeStat, wallet.
     y = crime_row(p, x, y + fs * 0.5, d, fs) + fs * 0.8;
-    y = wallet_row(p, r, y, d, fs).0;
+    y = wallet_row(p, r, y, d, fs, false).0;
 
     // The session along the bottom: four cells.
     let cell_h = fs * 3.4;

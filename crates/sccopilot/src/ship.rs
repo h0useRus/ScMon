@@ -308,18 +308,8 @@ impl CoPilot {
         let mut warnings = self.messages.shown();
         warnings.retain(|w| !w.ground);
         let test = self.messages.test();
-        // Linked: ScMon answers, it has the game's telemetry, and the frames carry the player
-        // with a name (in the menus and while the game loads they come without one).
-        let actor = self.live.get::<Player>("player");
-        let telemetry = self.telemetry();
-        let loading = telemetry && self.game_loading();
-        let linked = telemetry
-            && !actor.meta.stale
-            && actor
-                .data
-                .as_ref()
-                .and_then(|p| p.name.as_deref())
-                .is_some_and(|n| !n.trim().is_empty());
+        let loading = self.telemetry() && self.game_loading();
+        let linked = self.player_there();
         let player = self.live.data::<Player>("player");
         let op_mode = player
             .as_ref()
@@ -500,7 +490,26 @@ impl CoPilot {
         }
     }
 
+    /// ScMon answers, it has the game's telemetry, and the frames carry the player with a name
+    /// (in the menus and while the game loads they come without one, and with empty values).
+    fn player_there(&self) -> bool {
+        let actor = self.live.get::<Player>("player");
+        self.telemetry()
+            && !actor.meta.stale
+            && actor
+                .data
+                .and_then(|p| p.name)
+                .is_some_and(|n| !n.trim().is_empty())
+    }
+
     pub(crate) fn bio_data(&self) -> crate::bio::BioData {
+        if !self.player_there() {
+            return crate::bio::BioData {
+                vitals: None,
+                environment: None,
+                locomotion: Locomotion::Unknown,
+            };
+        }
         let player = self.live.data::<Player>("player");
         crate::bio::BioData {
             vitals: self.live.data::<Vitals>("player/vitals"),
@@ -570,14 +579,22 @@ impl CoPilot {
         ctx: &egui::Context,
         show: impl FnOnce(&crate::playerview::PlayerData) -> R,
     ) -> R {
-        let player = self.live.data::<Player>("player");
-        let wallet = self.live.data::<Wallet>("wallet");
+        // Nothing of the empty values without a player: the balance would count up from 0.
+        let there = self.player_there();
+        let player = self.live.data::<Player>("player").filter(|_| there);
+        let wallet = self.live.data::<Wallet>("wallet").filter(|_| there);
         // The balance counts to a new value instead of jumping.
         let counted = wallet.map(|w| {
             crate::widgets::counting(ctx, egui::Id::unique("wallet-count"), w.balance_auec)
         });
-        let loc = self.live.data::<Location>("player/location");
-        let contract = self.live.data::<Contract>("contracts/tracked");
+        let loc = self
+            .live
+            .data::<Location>("player/location")
+            .filter(|_| there);
+        let contract = self
+            .live
+            .data::<Contract>("contracts/tracked")
+            .filter(|_| there);
         let session = self.live.data::<Session>("session");
         let perf = self.live.data::<Performance>("session/performance");
         let net = self.live.data::<Network>("session/network");
