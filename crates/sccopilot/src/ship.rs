@@ -300,7 +300,9 @@ impl CoPilot {
         let page = self.mfd_page(id);
         // The NAVIGATION page has the operator mode and the warnings; the others are displays
         // of their own.
-        let nav = page == MfdPage::Navigation;
+        // On foot the biometrics have the warnings instead.
+        let on_foot = self.left_seat();
+        let nav = page == MfdPage::Navigation || on_foot && page == MfdPage::Biometrics;
         let shields = self.live.data::<Shields>("vehicle/shields");
         // The display's warning area (border, messages in its top half).
         let mut warnings = self.messages.shown();
@@ -323,16 +325,7 @@ impl CoPilot {
             .as_ref()
             .and_then(|p| p.operator_mode)
             .and_then(mode_label);
-        // On foot or in EVA the FLT page shows the biometrics display instead (BIO).
-        let on_foot = player
-            .as_ref()
-            .is_some_and(|p| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva));
-        // On foot or in EVA, NAVIGATION shows the biometrics and STATUS the player.
-        let label = match page {
-            MfdPage::Navigation if on_foot => "BIOMETRICS",
-            MfdPage::Status if on_foot => "PLAYER",
-            _ => page.label(),
-        };
+        let label = page.label();
         // Getting into a seat or out of it: CONNECTING for a moment, like a suit or cockpit
         // display handing over.
         let connecting = linked
@@ -395,7 +388,6 @@ impl CoPilot {
             }
             match page {
                 _ if !linked || connecting => {}
-                MfdPage::Status if on_foot => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
                 MfdPage::Player => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
                 MfdPage::Status => {
                     let veh = self.live.data::<Vehicle>("vehicle");
@@ -427,7 +419,8 @@ impl CoPilot {
                         crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::col::glow());
                     }
                 }
-                MfdPage::Navigation if on_foot => self.mfd_bio(ui, inner),
+                MfdPage::Biometrics => self.mfd_bio(ui, inner),
+                MfdPage::Server => self.mfd_server(ui, inner, (13.0 * k).max(8.0)),
                 MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
                 MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
                 MfdPage::Ship => {
@@ -497,7 +490,7 @@ impl CoPilot {
         crate::pfd::pfd(ui, r, &data, t);
     }
 
-    /// FLT page on foot or in EVA: the biometrics display.
+    /// BIOMETRICS page.
     fn mfd_bio(&self, ui: &mut egui::Ui, r: Rect) {
         let vitals = self.live.data::<Vitals>("player/vitals");
         let env = self.live.data::<Environment>("player/environment");
@@ -521,7 +514,7 @@ impl CoPilot {
         }
     }
 
-    /// PLAYER page, on foot or in EVA the STATUS page too: the player and the tracked contract.
+    /// PLAYER page: the player and the tracked contract.
     fn mfd_player(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
         let player = self.live.data::<Player>("player");
         let wallet = self.live.data::<Wallet>("wallet");
@@ -708,7 +701,7 @@ impl CoPilot {
 
     /// On foot or in EVA. The game lists the requests, the quantum drive and the emergency
     /// actions there too, but they are only for someone in a vehicle.
-    pub(crate) fn on_foot(&self) -> bool {
+    fn on_foot(&self) -> bool {
         crate::skin::seat(&self.live) == crate::skin::Seat::OnFoot
     }
 

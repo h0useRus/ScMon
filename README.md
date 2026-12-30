@@ -70,10 +70,11 @@ lights, landing gear, power, IFCS assists, quantum drive.
 - **SC Co-Pilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
   - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
     ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
-    arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
+    arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles), STATUS
     (the ship from above in its shield faces and hull), WEAPONS (preset, master mode, the weapons, decoys and
-    noise, the weapon settings as switches), SHIP (three views with the dimensions, role, size and crew) and PLAYER
-    (CrimeStat, wallet, location, contract, journal; on foot in place of STATUS).
+    noise, the weapon settings as switches), SHIP (three views with the dimensions, role, size and crew),
+    BIOMETRICS (health, pulse, air, radiation), PLAYER (CrimeStat, wallet, location, contract, journal) and SERVER
+    (the shard and the statistics of your visit). On foot there are only the last three.
   - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.

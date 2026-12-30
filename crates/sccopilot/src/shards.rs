@@ -205,18 +205,56 @@ const COLUMNS: [(&str, f32); 8] = [
 ];
 
 impl CoPilot {
-    pub fn shard_stats(&mut self, ui: &mut egui::Ui) {
+    /// Keeps the visits up to date while they are shown; returns what to say instead of them.
+    fn follow_shards(&mut self, ctx: &egui::Context) -> Option<String> {
         if self.live.connected {
-            self.shards.poll(&self.client, ui.ctx());
+            self.shards.poll(&self.client, ctx);
         }
-        let hint = if self.shards.too_old {
+        ctx.request_repaint_after(Duration::from_millis(500));
+        if self.shards.too_old {
             Some(self.tr("tel-shards-old"))
         } else {
             self.shards
                 .visits
                 .is_empty()
                 .then(|| self.tr("tel-shards-none"))
-        };
+        }
+    }
+
+    /// An MFD's SERVER page: the present visit (after it the last one) with its statistics, over
+    /// the last two minutes of the server's frame rate and the ping.
+    pub fn mfd_server(&mut self, ui: &mut egui::Ui, r: Rect, fs: f32) {
+        if let Some(hint) = self.follow_shards(ui.ctx()) {
+            say(ui.painter(), r, hint, fs);
+            return;
+        }
+        let r = r.shrink(fs * 0.4);
+        let cut = r.top() + r.height() * 0.6;
+        if let Some(v) = self.shards.visits.first() {
+            let top = Rect::from_min_max(r.min, pos2(r.right(), cut));
+            visit(ui.painter(), top, v, fs * 1.15);
+        }
+        let below = Rect::from_min_max(pos2(r.left(), cut + fs * 0.6), r.max);
+        let (left, right) = below.split_left_right_at_fraction(0.5);
+        let half = vec2(fs * 0.3, 0.0);
+        for (kind, at) in [
+            (
+                "chart.server-fps",
+                Rect::from_min_max(left.min, left.max - half),
+            ),
+            (
+                "chart.ping",
+                Rect::from_min_max(right.min + half, right.max),
+            ),
+        ] {
+            if let Some(i) = crate::canvas::CHARTS.iter().position(|c| c.0 == kind) {
+                self.one_chart(ui, at, i);
+            }
+        }
+    }
+
+    pub fn shard_stats(&mut self, ui: &mut egui::Ui) {
+        let hint = self.follow_shards(ui.ctx());
         cell_card(ui, "SHARD", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
@@ -230,12 +268,7 @@ impl CoPilot {
             };
             let fs = (r.width() / across).min(r.height() / down).clamp(8.0, 18.0);
             if let Some(hint) = hint {
-                let font = FontId::proportional(fs * 1.1);
-                let g = ui
-                    .painter()
-                    .layout(hint, font, col::muted(), r.width() * 0.8);
-                let at = r.center() - g.size() / 2.0;
-                ui.painter().galley(at, g, col::muted());
+                say(ui.painter(), r, hint, fs);
                 return;
             }
             let (left, right) = if wide {
@@ -266,8 +299,14 @@ impl CoPilot {
                 history(ui, right, s, fs);
             }
         });
-        ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
+}
+
+/// A sentence in the middle.
+fn say(p: &Painter, r: Rect, text: String, fs: f32) {
+    let font = FontId::proportional(fs * 1.1);
+    let g = p.layout(text, font, col::muted(), r.width() * 0.8);
+    p.galley(r.center() - g.size() / 2.0, g, col::muted());
 }
 
 /// One visit: the shard, how long, and its statistics.

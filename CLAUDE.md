@@ -95,7 +95,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
   never takes the keyboard from the game (`platform::passive`) and a finger does not move it.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
-  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS, SHIP, PLAYER) turned by the
+  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS, SHIP, BIOMETRICS, PLAYER, SERVER;
+  on foot or in EVA only the last three, `MfdPage::ON_FOOT`, and back in the seat the page of before) turned by the
   arrows of the bar under it or a right click.
   skin.rs (the switching is sc-ui's switcher.rs) picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
   or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
@@ -111,9 +112,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   messages.rs follows ScMon's `vehicle/messages` on a stream of its own (an older ScMon refuses it: 400, `too_old`, told to
   the user) for the flight display, and says them (sc-voice) only on another device than ScMon's computer, when ScMon says so
   (`speaking`; no setting of its own).
-  bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
-  playerview.rs the PLAYER page, in a seat too; on foot or in EVA it takes the STATUS page (bar reads PLAYER) and the
-  arrows pass over the page of its own (actions.rs `turned`): name, CrimeStat
+  bio.rs the BIOMETRICS page (on foot in place of NAVIGATION and WEAPONS, with the warnings).
+  playerview.rs the PLAYER page (on foot in place of STATUS and SHIP): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
   wallet, location | tracked contract (with the time left) side by side, the journal (character.rs `journal_list`), session strip
   (shard, FPS, ping, server FPS).
@@ -128,7 +128,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   actions; the fallback convergence has none and is only shown).
   telemetry.rs the TELEMETRY panel: session-info (what does not change: game, shard, mode, player, link, ScMon) over
   shard-stats (shards.rs, below) and live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
-  shards.rs the SHARD block: the present visit (or the one chosen) and Servers History, asked of ScMon while shown
+  shards.rs the SERVER page (`mfd_server`: the present visit, server FPS and ping charts) and the SHARD block: the present visit (or the one chosen) and Servers History, asked of ScMon while shown
   (GET, not the stream: an older ScMon would refuse the whole stream); ScCoPilot keeps nothing of it. Labels: FPS and
   SERVER FPS, always in capitals; gFPS / sFPS only where there is no room.
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck
