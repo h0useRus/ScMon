@@ -598,20 +598,16 @@ impl CoPilot {
     pub fn detached_windows(&mut self, ctx: &egui::Context) {
         let mut ops = Vec::new();
         let mut moved: Vec<(usize, [f32; 4])> = Vec::new();
-        for si in 0..self.settings.layout.screens.len() {
+        // Our windows are found by their titles: another one of a name gets a number.
+        let screens = 0..self.settings.layout.screens.len();
+        let names = numbered(screens.clone().map(|si| self.screen_name(si)));
+        for si in screens {
             let s = &self.settings.layout.screens[si];
             if !s.detached {
                 continue;
             }
             let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
-            // Our windows are found by their titles: another one of this name gets a number.
-            let name = self.screen_name(si);
-            let same = (0..si).filter(|i| self.screen_name(*i) == name).count();
-            let title = match same {
-                0 => format!("SC Co-Pilot · {name}"),
-                n => format!("SC Co-Pilot · {name} ({})", n + 1),
-            };
-            let s = &self.settings.layout.screens[si];
+            let title = format!("SC Co-Pilot · {}", names[si]);
             // A canvas may fill a small display.
             let least = if s.canvas.is_some() {
                 [100.0, 100.0]
@@ -848,6 +844,21 @@ fn block_size(id: &str) -> [f32; 2] {
         "live-charts" => [820.0, 460.0],
         _ => [380.0, 320.0],
     }
+}
+
+/// The names with a number after each one that was there before, so that no two are the same.
+fn numbered(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let mut own = name.clone();
+        let mut n = 1;
+        while out.contains(&own) {
+            n += 1;
+            own = format!("{name} ({n})");
+        }
+        out.push(own);
+    }
+    out
 }
 
 fn level(on_top: bool) -> egui::WindowLevel {

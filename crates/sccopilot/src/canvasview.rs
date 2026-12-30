@@ -452,7 +452,13 @@ impl CoPilot {
             .filter(|(s, id, _)| chosen.is_some_and(|c| c.0 == *s && c.1 == *id))
             .filter(|(s, id, _)| *s == sid && c.get(*id).is_some());
         self.editor.carried = ui.input(|i| {
-            let at = i.viewport().inner_rect?.min + i.pointer.latest_pos()?.to_vec2();
+            let at = i.pointer.latest_pos()?;
+            // Only Windows tells which window lies on top: elsewhere a canvas over this one may
+            // be hidden behind it.
+            if !cfg!(windows) && i.content_rect().contains(at) {
+                return None;
+            }
+            let at = i.viewport().inner_rect?.min + at.to_vec2();
             let px = (at.to_vec2() * i.pixels_per_point()).to_pos2();
             Some((px, i.pointer.any_released()))
         });
