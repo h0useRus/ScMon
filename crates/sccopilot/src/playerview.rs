@@ -230,8 +230,9 @@ fn crime_row(p: &Painter, x: f32, y: f32, d: &PlayerData, fs: f32) -> f32 {
     y + bh
 }
 
-/// The balance, centred at `x`; returns its bottom.
-fn wallet_row(p: &Painter, x: f32, y: f32, d: &PlayerData, fs: f32) -> f32 {
+/// The balance, centred at `x`; returns its bottom and how far it reaches from `x`, with the
+/// change beside it.
+fn wallet_row(p: &Painter, x: f32, y: f32, d: &PlayerData, fs: f32) -> (f32, f32) {
     let mut job = egui::text::LayoutJob::default();
     job.append(
         d.balance.as_deref().unwrap_or("—"),
@@ -246,17 +247,15 @@ fn wallet_row(p: &Painter, x: f32, y: f32, d: &PlayerData, fs: f32) -> f32 {
     let g = p.layout_job(job);
     let (right, top, h) = (x + g.size().x / 2.0, y, g.size().y);
     let bottom = centred(p, g, x, y);
+    let mut reach = right - x;
     // The change beside it while it counts, not moving the balance.
     if let Some((text, color)) = &d.balance_change {
-        p.text(
-            pos2(right + fs * 0.8, top + h / 2.0),
-            Align2::LEFT_CENTER,
-            text,
-            FontId::proportional(fs * 1.2),
-            *color,
-        );
+        let g = p.layout_no_wrap(text.clone(), FontId::proportional(fs * 1.2), *color);
+        let at = pos2(right + fs * 0.8, top + (h - g.size().y) / 2.0);
+        reach = at.x + g.size().x - x;
+        p.galley(at, g, *color);
     }
-    bottom
+    (bottom, reach)
 }
 
 /// The narrowest place large, the way there small above it; returns the bottom.
@@ -368,6 +367,17 @@ fn contract(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> f32 {
     y
 }
 
+/// The largest text size up to `fs` that `fits`, tried in small steps down to the smallest.
+fn largest(mut fs: f32, fits: impl Fn(f32) -> bool) -> f32 {
+    while fs > SMALLEST && !fits(fs) {
+        fs = (fs * 0.94).max(SMALLEST);
+    }
+    fs
+}
+
+/// The smallest text of a part on a canvas.
+const SMALLEST: f32 = 6.0;
+
 /// One part of the page alone in `r`, by its place in [crate::canvas::PLAYER]; returns the room
 /// for the journal, which the caller draws, and its text size.
 pub fn part(p: &Painter, r: Rect, d: &PlayerData, i: usize) -> Option<(Rect, f32)> {
@@ -375,8 +385,11 @@ pub fn part(p: &Painter, r: Rect, d: &PlayerData, i: usize) -> Option<(Rect, f32
     let p = &p.with_clip_rect(r.shrink(1.0).intersect(p.clip_rect()));
     let (c, w, h) = (r.center(), r.width(), r.height());
     // Parts of the page's text size, for a row `rows` high and `cols` wide.
-    let size = |rows: f32, cols: f32| (h / rows).min(w / cols).max(6.0);
-    let column = |title: &str, fs: f32| {
+    let size = |rows: f32, cols: f32| (h / rows).min(w / cols).max(SMALLEST);
+    // Lays out only: how long a text runs is known then.
+    let mut dry = p.clone();
+    dry.set_invisible();
+    let column = |p: &Painter, title: &str, fs: f32| {
         let inner = r.shrink(fs * 0.8);
         let top = caption(p, inner, inner.top(), title, fs) + fs * 0.4;
         Rect::from_min_max(pos2(inner.left(), top), inner.max)
@@ -394,16 +407,24 @@ pub fn part(p: &Painter, r: Rect, d: &PlayerData, i: usize) -> Option<(Rect, f32
             crime_row(p, c.x, c.y - fs * 1.5, d, fs);
         }
         2 => {
-            let fs = size(4.4, 24.0);
+            let fs = largest(size(4.4, 24.0), |fs| {
+                wallet_row(&dry, c.x, c.y, d, fs).1 <= w / 2.0 - fs * 0.4
+            });
             wallet_row(p, c.x, c.y - fs * 1.6, d, fs);
         }
         3 => {
-            let fs = size(10.0, 16.0).min(30.0);
-            location(p, column("location", fs), d, fs);
+            let fs = largest(size(10.0, 16.0).min(30.0), |fs| {
+                let inner = column(&dry, "location", fs);
+                location(&dry, inner, d, fs) <= inner.bottom()
+            });
+            location(p, column(p, "location", fs), d, fs);
         }
         4 => {
-            let fs = size(12.0, 18.0).min(30.0);
-            contract(p, column("contract", fs), d, fs);
+            let fs = largest(size(12.0, 18.0).min(30.0), |fs| {
+                let inner = column(&dry, "contract", fs);
+                contract(&dry, inner, d, fs) <= inner.bottom()
+            });
+            contract(p, column(p, "contract", fs), d, fs);
         }
         _ => {
             let fs = (w / 34.0).clamp(10.0, 20.0);
@@ -436,7 +457,7 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
 
     // CrimeStat, wallet.
     y = crime_row(p, x, y + fs * 0.5, d, fs) + fs * 0.8;
-    y = wallet_row(p, x, y, d, fs);
+    y = wallet_row(p, x, y, d, fs).0;
 
     // The session along the bottom: four cells.
     let cell_h = fs * 3.4;
@@ -535,6 +556,14 @@ mod tests {
         assert_eq!(cs_color(Some(0)), col::mode());
         assert_eq!(cs_color(Some(2)), col::warn());
         assert_eq!(cs_color(Some(5)), col::bad());
+    }
+
+    #[test]
+    fn largest_text_that_fits() {
+        assert_eq!(largest(20.0, |_| true), 20.0);
+        let fs = largest(20.0, |fs| fs <= 10.0);
+        assert!((9.4..=10.0).contains(&fs), "{fs}");
+        assert_eq!(largest(20.0, |_| false), SMALLEST);
     }
 
     #[test]
