@@ -120,7 +120,8 @@ try {
     foreach ($i in $Only) {
         $d = Start-Set $i $sets[$i]
         if (-not $sets[$i].shots) {
-            Save-Window $d "status" "scmon-settings.png" 742 600
+            Copy-Item "$bin\ScCoPilot.exe" $d -Force # Next to ScMon: its button is on.
+            Save-Window $d "status" "scmon-settings.png" 742 640
             Save-Window $d "messages" "scmon-messages.png" 800 960
         }
         $sw = [Diagnostics.Stopwatch]::StartNew(); $patched = $false
