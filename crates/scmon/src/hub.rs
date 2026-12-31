@@ -128,6 +128,8 @@ impl Snapshot {
 #[derive(Debug, Clone, Default)]
 pub struct LinkState {
     pub connected: bool,
+    /// When the last stream ended.
+    pub ended: Option<Instant>,
     pub last_frame: Option<Instant>,
     /// A protocol error: the status turns red.
     pub error: Option<String>,

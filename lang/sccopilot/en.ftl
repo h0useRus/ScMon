@@ -274,6 +274,7 @@ device-no-layouts = No layout for it yet
 device-sent = Sent: { $name } shows it now
 device-sent-later = Sent: { $name } shows it when it is next connected
 device-taken-back = { $name } shows its own layout again
+device-unreadable = The layout { $name } from another computer cannot be shown here: update SC Co-Pilot on both
 device-new-profile = New profile from another computer: { $name }
 device-new-now = New layout from the computer
 device-own-now = The app's own layout again

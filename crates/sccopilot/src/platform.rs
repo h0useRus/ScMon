@@ -471,7 +471,6 @@ pub fn hide_main(title: &str, hide: bool) {
         }
         if !hide {
             cloak(false);
-            front(title);
         }
     }
 }

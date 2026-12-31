@@ -274,6 +274,7 @@ device-no-layouts = Для него пока нет раскладок
 device-sent = Отправлено: { $name } уже показывает её
 device-sent-later = Отправлено: { $name } покажет её при следующем подключении
 device-taken-back = { $name } снова показывает свою раскладку
+device-unreadable = Раскладку { $name } с другого компьютера здесь не показать: обновите SC Co-Pilot на обоих
 device-new-profile = Новый профиль с другого компьютера: { $name }
 device-new-now = Новая раскладка с компьютера
 device-own-now = Снова своя раскладка приложения

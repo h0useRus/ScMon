@@ -426,12 +426,21 @@ impl CoPilot {
                 Ok(Ok((revision, layout))) => {
                     self.devices.got = None;
                     let name = layout.as_ref().map(|l| l.name.clone());
-                    if let Some(l) = received(revision, layout, self.settings.device_layout) {
+                    if revision != self.settings.device_layout {
                         self.settings.device_layout = revision;
-                        if crate::MOBILE {
-                            self.show_received(l);
-                        } else {
-                            self.keep_received(name, l);
+                        let read = layout.and_then(|l| readable(l, crate::MOBILE));
+                        match (crate::MOBILE, name, read) {
+                            // One that cannot be read (of a newer version) is as none.
+                            (true, _, l) => self.show_received(l.unwrap_or_default()),
+                            (false, Some(name), Some(l)) => self.keep_received(&name, l),
+                            (false, Some(name), None) => {
+                                settings::save(&self.settings);
+                                let args = [("name", name.into())];
+                                let text = self.i18n.trf("device-unreadable", &args);
+                                self.toast = Some((text, col::warn(), Instant::now()));
+                            }
+                            // Taken back: it keeps what it shows.
+                            (false, None, _) => settings::save(&self.settings),
                         }
                     }
                 }
@@ -487,14 +496,10 @@ impl CoPilot {
     }
 
     /// On a computer: a profile of its own from now on.
-    fn keep_received(&mut self, name: Option<String>, mut layout: Layout) {
-        // Taken back: it keeps what it shows.
-        let (Some(name), Some(dir)) = (name, profiles::folder()) else {
+    fn keep_received(&mut self, sent: &str, mut layout: Layout) {
+        let Some(dir) = profiles::folder() else {
             return;
         };
-        if layout.device.is_some() {
-            return;
-        }
         // Where the windows are on the other computer says nothing here.
         for s in &mut layout.screens {
             (s.window, s.display) = (None, None);
@@ -502,19 +507,21 @@ impl CoPilot {
         for f in &mut layout.floating {
             f.window = None;
         }
-        let name = profiles::clean(&name).unwrap_or_else(|| "Layout".into());
         // The next version of one that came before takes its place.
-        let name = if self.settings.received.contains(&name) {
-            name
-        } else {
+        let name = self.settings.received.get(sent).cloned();
+        let name = name.unwrap_or_else(|| {
+            let name = profiles::clean(sent).unwrap_or_else(|| "Layout".into());
             profiles::free(&dir, &name)
-        };
+        });
         settings::save(&self.settings);
         if let Err(e) = profiles::write(&dir, &name, &layout) {
             self.toast = Some((e.to_string(), col::bad(), Instant::now()));
             return;
         }
-        self.settings.received.insert(name.clone());
+        self.settings.received_renamed(&name, None);
+        self.settings
+            .received
+            .insert(sent.to_string(), name.clone());
         self.use_profile(&name);
         let args = [("name", name.into())];
         let text = self.i18n.trf("device-new-profile", &args);
@@ -584,16 +591,13 @@ fn device_of(d: &Dashboard) -> Device {
     }
 }
 
-/// The layout to show now, when it is another one than that of revision `have`.
-fn received(revision: u64, layout: Option<DashboardLayout>, have: u64) -> Option<Layout> {
-    if revision == have {
+/// The layout that was sent, if this app can read it and it is of its kind: one for a phone or
+/// tablet there (`mobile`), a computer's here.
+fn readable(sent: DashboardLayout, mobile: bool) -> Option<Layout> {
+    let mut l = serde_json::from_value::<Layout>(sent.layout).ok()?;
+    if l.device.is_some() != mobile {
         return None;
     }
-    // One that cannot be read (of a newer version) is as none.
-    let read = layout.and_then(|l| serde_json::from_value::<Layout>(l.layout).ok());
-    let mut l = read
-        .filter(|l| l.device.is_some() == crate::MOBILE || cfg!(test))
-        .unwrap_or_default();
     l.normalize();
     Some(l)
 }
@@ -615,16 +619,19 @@ mod tests {
                 layout: serde_json::to_value(&l).unwrap(),
                 ..Default::default()
             };
-            assert_eq!(received(5, Some(sent.clone()), 0), Some(l));
-            assert_eq!(received(5, Some(sent), 5), None, "it has it");
+            assert_eq!(readable(sent.clone(), true), Some(l));
+            assert_eq!(readable(sent, false), None, "not for a computer");
         }
-        // Its own again, also for what it cannot read.
-        assert_eq!(received(0, None, 5), Some(Layout::default()));
         let bad = DashboardLayout {
             layout: serde_json::json!({"screens": 3}),
             ..Default::default()
         };
-        assert_eq!(received(6, Some(bad), 5), Some(Layout::default()));
-        assert_eq!(received(0, None, 0), None);
+        assert_eq!(readable(bad, false), None);
+        let own = DashboardLayout {
+            layout: serde_json::to_value(Layout::default()).unwrap(),
+            ..Default::default()
+        };
+        assert!(readable(own.clone(), false).is_some());
+        assert_eq!(readable(own, true), None, "not for a phone");
     }
 }

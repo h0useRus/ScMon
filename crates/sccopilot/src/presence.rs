@@ -67,6 +67,18 @@ impl CoPilot {
             || silent > WAIT
     }
 
+    /// The main window was asked to close: whether it only goes away, and the app stays.
+    fn hides_instead(&mut self, silent: Duration) -> bool {
+        if self.presence.quit || !self.may_hide() {
+            return false;
+        }
+        self.presence.called = false;
+        self.editing = false;
+        self.show_settings = false;
+        // Something else still needs it (no answer from ScMon, no access): then it is the end.
+        !self.main_wanted(silent)
+    }
+
     /// Without a main window the one asked for can go again.
     pub fn may_hide(&self) -> bool {
         crate::platform::HIDES_MAIN && self.settings.without_main && self.own_windows()
@@ -83,13 +95,21 @@ impl CoPilot {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             crate::platform::front(crate::APP_NAME);
         }
-        if ctx.input(|i| i.viewport().close_requested()) && !self.presence.quit && self.may_hide() {
+        let silent = match self.live.connected {
+            true => {
+                self.presence.silent = None;
+                Duration::ZERO
+            }
+            false => now.duration_since(*self.presence.silent.get_or_insert(now)),
+        };
+        if ctx.input(|i| i.viewport().close_requested()) && self.hides_instead(silent) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.presence.called = false;
-            self.editing = false;
-            self.show_settings = false;
         }
-        if self.presence.with_game && !self.editing {
+        // Without access nothing is known of the telemetry: the player may be about to allow it.
+        let asking = self.live.denied.is_some() || self.auth.is_some();
+        if asking {
+            self.presence.lost = None;
+        } else if self.presence.with_game && !self.editing {
             let status = self.live.data::<SystemStatus>("system/status");
             let telemetry = status.filter(|_| self.live.connected);
             if self
@@ -103,16 +123,14 @@ impl CoPilot {
         if !crate::platform::HIDES_MAIN {
             return;
         }
-        let silent = match self.live.connected {
-            true => {
-                self.presence.silent = None;
-                Duration::ZERO
-            }
-            false => now.duration_since(*self.presence.silent.get_or_insert(now)),
-        };
         let hide = !self.main_wanted(silent);
         if hide || self.presence.hidden {
             crate::platform::hide_main(crate::APP_NAME, hide);
+            // In front only when the user asked for it: else it would take the keyboard from
+            // the game.
+            if !hide && (self.presence.called || self.editing) {
+                crate::platform::front(crate::APP_NAME);
+            }
         }
         self.presence.hidden = hide;
     }
@@ -158,5 +176,13 @@ mod tests {
         app.presence.called = false;
         app.editing = true;
         assert!(app.main_wanted(none));
+        // Closed: it goes, unless something else needs it, then the app ends.
+        if crate::platform::HIDES_MAIN {
+            assert!(app.hides_instead(none));
+            assert!(!app.editing);
+            assert!(!app.hides_instead(WAIT * 2));
+            app.presence.quit = true;
+            assert!(!app.hides_instead(none));
+        }
     }
 }

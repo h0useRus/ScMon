@@ -233,7 +233,7 @@ pub struct CoPilot {
     actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
     pub toast: Option<(String, Color32, Instant)>,
     /// The access request to ScMon in flight (the player approves it in ScMon's window).
-    auth: Option<Receiver<Result<scmon_client::Granted, scmon_client::Error>>>,
+    pub(crate) auth: Option<Receiver<Result<scmon_client::Granted, scmon_client::Error>>>,
     auth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Access was asked for by itself once this run (again only by the button).
     auth_asked: bool,
@@ -932,6 +932,7 @@ impl CoPilot {
             // The file has to be there to get another name.
             settings::save(&self.settings);
             if let Some(name) = profiles::rename(dir, &now, &self.profiles.2) {
+                self.settings.received_renamed(&now, Some(&name));
                 self.settings.profile = name;
                 settings::save(&self.settings);
             } else {
@@ -943,7 +944,9 @@ impl CoPilot {
         let new = format!("{}  {}", icon::COPY, self.tr("profile-copy"));
         if ui.button(new).clicked() {
             settings::save(&self.settings);
-            self.settings.profile = profiles::free(dir, &now);
+            let name = profiles::free(dir, &now);
+            self.settings.received_renamed(&name, None);
+            self.settings.profile = name;
             settings::save(&self.settings);
             self.profiles.1 = None;
         }
@@ -971,6 +974,7 @@ impl CoPilot {
         let now = self.settings.profile.clone();
         let (name, layout) = profiles::own(dir, &self.settings.own_profile, &now);
         if profiles::delete(dir, &now) {
+            self.settings.received_renamed(&now, None);
             self.change_profile(name, layout);
         }
     }
@@ -1160,7 +1164,9 @@ impl CoPilot {
                         .size(11.0),
                 );
                 self.place_ticks(ui, si, &mut ops);
-                if !builtin {
+                let layout = &self.settings.layout;
+                let last = layout.device.is_some() && layout.screens.len() == 1;
+                if !builtin && !last {
                     ui.separator();
                     if ui
                         .button(format!("{}  {}", icon::TRASH, self.tr("screen-delete")))
@@ -1510,6 +1516,7 @@ impl CoPilot {
             self.draft.profile = self.settings.profile.clone();
             self.draft.own_profile = self.settings.own_profile.clone();
             self.draft.device_layout = self.settings.device_layout;
+            self.draft.received = self.settings.received.clone();
             self.draft.journal_hidden = self.settings.journal_hidden.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);

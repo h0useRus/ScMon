@@ -508,6 +508,10 @@ impl Layout {
     }
 
     pub fn reset(&mut self) {
+        if let Some(device) = self.device.take() {
+            *self = Self::for_device(device);
+            return;
+        }
         let mut old = std::mem::take(self).screens;
         old.retain(|s| s.canvas.is_some());
         self.screens.append(&mut old);
@@ -632,7 +636,9 @@ impl Layout {
                 self.add_screen(name, columns);
             }
             Op::RemoveScreen(s) => {
-                if self.screens.get(s).is_some_and(|s| !s.is_builtin()) {
+                // A phone's layout has nothing else to show.
+                let last = self.device.is_some() && self.screens.len() == 1;
+                if !last && self.screens.get(s).is_some_and(|s| !s.is_builtin()) {
                     let gone = self.screens.remove(s);
                     self.hidden.extend(gone.blocks().cloned());
                 }
@@ -1145,6 +1151,21 @@ mod tests {
         assert!(l.hidden.contains(&"live-charts".to_string()));
         assert!(!l.apply(Op::RemoveScreen(0)));
         every_block_once(&l);
+    }
+
+    #[test]
+    fn a_phones_layout_stays_one() {
+        let phone = Device {
+            id: "a-phone".into(),
+            phone: true,
+            size: [900.0, 400.0],
+            ..Default::default()
+        };
+        let mut l = Layout::for_device(phone.clone());
+        assert!(l.apply(Op::RemoveScreen(1)));
+        assert!(!l.apply(Op::RemoveScreen(0)), "nothing would be shown");
+        l.reset();
+        assert_eq!(l, Layout::for_device(phone));
     }
 
     #[test]

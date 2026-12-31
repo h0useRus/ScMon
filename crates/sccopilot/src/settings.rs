@@ -75,9 +75,10 @@ pub struct Settings {
     /// On a phone or tablet: which layout sent to it is shown ([scmon_model::Dashboard::revision]).
     #[serde(skip_serializing_if = "is_zero")]
     pub device_layout: u64,
-    /// The profiles that another SC Co-Pilot sent to this computer.
-    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    pub received: std::collections::BTreeSet<String>,
+    /// The profiles that another SC Co-Pilot sent to this computer: the name there, and the one
+    /// here.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub received: std::collections::BTreeMap<String, String>,
     /// Only the screens in their own windows, no main window.
     pub without_main: bool,
     /// The screens and their blocks: the profile's file has them. Read from here only what
@@ -122,6 +123,20 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The profile `from` is called `to` now, or gone. What came as `to` before is not that one.
+    pub fn received_renamed(&mut self, from: &str, to: Option<&str>) {
+        self.received
+            .retain(|_, own| own == from || Some(own.as_str()) != to);
+        match to {
+            Some(to) => {
+                for own in self.received.values_mut().filter(|own| *own == from) {
+                    *own = to.to_string();
+                }
+            }
+            None => self.received.retain(|_, own| own != from),
+        }
+    }
+
     /// Whether a ScMon was chosen before (a phone starts with this computer's own address,
     /// where there never is one).
     pub fn connected_once(&self) -> bool {
@@ -278,6 +293,20 @@ mod tests {
             identity_key: "key".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_received_profile_is_followed_by_its_name_here() {
+        let mut s = Settings::default();
+        s.received.insert("Desk".into(), "Desk 2".into());
+        s.received_renamed("Desk 2", Some("Mine"));
+        assert_eq!(s.received["Desk"], "Mine");
+        // Another one gets that name: what is sent next is a new profile.
+        s.received_renamed("Other", Some("Mine"));
+        assert!(s.received.is_empty());
+        s.received.insert("Desk".into(), "Desk".into());
+        s.received_renamed("Desk", None);
+        assert!(s.received.is_empty());
     }
 
     #[test]
