@@ -82,7 +82,12 @@ lights, landing gear, power, IFCS assists, quantum drive.
   Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
   On a canvas, a screen for a display of any shape, you place single elements freely: MFDs, ship buttons, warning lamps,
   charts, the clock, the session, the biometrics and the player's data one by one, with guide lines that help to align them.
-  Tick for each screen where it is shown: on foot, in a ship, in a ground vehicle. On Windows it can keep the screen saver off.
+  Tick for each screen when it is shown: on foot, as pilot, gunner or crew of a ship, as driver, gunner or crew of a ground
+  vehicle. On Windows it can keep the screen saver off.
+
+  Keep several layouts as **profiles**, each in a file of its own, and send them to your phone, tablet or another computer,
+  designed on the PC in the size of that screen. SC Monitor tells every screen when to change. SC Co-Pilot can open by
+  itself with the game, without its main window, and close when the telemetry is gone.
 
 <p align="center">
   <img src="site/img/copilot-onfoot.png" width="860" alt="SC Co-Pilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">
