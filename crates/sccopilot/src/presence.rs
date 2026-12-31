@@ -8,7 +8,6 @@ use eframe::egui;
 use scmon_model::SystemStatus;
 
 use crate::app::CoPilot;
-use crate::layout::Screen;
 
 /// So long the telemetry may be away: the game changes servers, or loads.
 const LOST: Duration = Duration::from_secs(20);
@@ -21,6 +20,8 @@ const WAIT: Duration = Duration::from_secs(8);
 pub struct Presence {
     /// Started by ScMon as the telemetry came.
     pub with_game: bool,
+    /// And the player had chosen screens for that: only their windows.
+    chosen: bool,
     /// The user wants the main window now, though the setting is off for it.
     pub called: bool,
     /// The main window is hidden now.
@@ -55,16 +56,38 @@ impl CoPilot {
     /// Whether some screen or block has a window of its own, for wherever the player is.
     fn own_windows(&self) -> bool {
         let l = &self.settings.layout;
-        !l.floating.is_empty() || l.screens.iter().any(|s| s.detached && !s.places.none())
+        let only = self.chosen_only();
+        l.floating
+            .iter()
+            .any(|f| !only || self.floats_with_game(&f.id))
+            || l.screens
+                .iter()
+                .any(|s| s.detached && !s.places.none() && (!only || s.with_game))
+    }
+
+    /// Whether a block in a window of its own belongs to a screen chosen for the game.
+    pub fn floats_with_game(&self, block: &str) -> bool {
+        let l = &self.settings.layout;
+        l.find(block).is_some_and(|at| l.screens[at.0].with_game)
+    }
+
+    /// ScMon started the app with the game. What is chosen later counts from the next time on:
+    /// nothing goes away while the player sets it up.
+    pub fn start_with_game(&mut self) {
+        self.presence.with_game = true;
+        let screens = &self.settings.layout.screens;
+        self.presence.chosen = screens
+            .iter()
+            .any(|s| s.with_game && s.detached && !s.places.none());
     }
 
     /// Started with the game, and the player chose screens for that: without the main window, and
-    /// only their windows.
+    /// only their windows. Not in another profile without any; but still when the last of them
+    /// was closed (it is in the main window then).
     fn chosen_only(&self) -> bool {
-        let chosen = |s: &Screen| s.with_game && s.detached && !s.places.none();
         crate::platform::HIDES_MAIN
-            && self.presence.with_game
-            && self.settings.layout.screens.iter().any(chosen)
+            && self.presence.chosen
+            && self.settings.layout.screens.iter().any(|s| s.with_game)
     }
 
     /// Whether only the windows chosen for the game are shown now: until the player opens the
@@ -195,10 +218,13 @@ mod tests {
             app.settings.layout.apply(op);
         }
         app.settings.layout.screens[0].places = Default::default();
-        // Nothing chosen: all as ever.
-        app.presence.with_game = true;
+        // Nothing chosen: all as ever, also when one is chosen meanwhile.
+        app.start_with_game();
         assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
         app.settings.layout.apply(Op::WithGame(1, true));
+        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
+        // The next time.
+        app.start_with_game();
         assert!(!app.main_wanted(none) && app.only_with_game());
         assert_eq!(app.open_windows(), [false, true, false]);
         // The player opens the main window: all of it; and closes it again.
@@ -207,8 +233,18 @@ mod tests {
         assert_eq!(app.open_windows(), [true, false, true]);
         assert!(app.hides_instead(none));
         assert_eq!(app.open_windows(), [false, true, false]);
+        // A block of it in a window of its own comes too, one of another screen not.
+        let block = |s: usize| app.settings.layout.screens[s].blocks().next().cloned();
+        let (own, other) = (block(1).unwrap(), block(0).unwrap());
+        assert!(app.floats_with_game(&own) && !app.floats_with_game(&other));
+        // Closed: it is in the main window, the others stay away.
+        app.apply_ops(vec![Op::Detach(1, false)]);
+        assert!(app.main_wanted(none) && app.open_windows() == [false; 3]);
+        // Until the player opens one there.
+        app.apply_ops(vec![Op::Detach(1, true)]);
+        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
         // Started by hand.
-        app.presence.with_game = false;
+        app.presence = Presence::default();
         assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
     }
 

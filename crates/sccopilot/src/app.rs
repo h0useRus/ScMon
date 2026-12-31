@@ -2150,9 +2150,7 @@ impl eframe::App for CoPilot {
         self.follow_editing();
         if !offline {
             self.detached_windows(&ctx);
-            if !self.only_with_game() {
-                self.floating_windows(&ctx);
-            }
+            self.floating_windows(&ctx);
             let shown = std::mem::take(&mut self.windows_shown);
             self.borderless.retain(|t, _| shown.contains(t));
             self.passive.retain(|t, _| shown.contains(t));

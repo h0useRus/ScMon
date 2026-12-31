@@ -119,7 +119,9 @@ pub fn run() -> eframe::Result {
         },
         Box::new(move |cc| {
             let mut app = app::CoPilot::new(cc, settings);
-            app.presence.with_game = with_game;
+            if with_game {
+                app.start_with_game();
+            }
             Ok(Box::new(app))
         }),
     )
