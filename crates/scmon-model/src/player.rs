@@ -44,11 +44,28 @@ pub enum OperatorMode {
     Salvage,
 }
 
+/// How the player gets about: on foot (EVA too), in a ship, or in a ground vehicle (wheels,
+/// gravlev, boat).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Travel {
+    Foot,
+    Ship,
+    Ground,
+}
+
+impl Travel {
+    pub const ALL: [Travel; 3] = [Travel::Foot, Travel::Ship, Travel::Ground];
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Player {
     pub name: Option<String>,
     pub locomotion: Locomotion,
+    /// Null while the game does not say (menus, loading, a seat of no known vehicle).
+    pub travel: Option<Travel>,
     pub crew_role: CrewRole,
     pub seat: Option<String>,
     pub operator_mode: Option<OperatorMode>,

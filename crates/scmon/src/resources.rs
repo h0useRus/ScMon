@@ -121,7 +121,12 @@ impl View {
     // ---------------------------------------------------------------- player
 
     pub fn player(&self) -> Envelope<Player> {
-        self.sec(&self.snap.actor, map::player)
+        let kind = self.vehicle().data.map(|v| v.kind);
+        self.sec(&self.snap.actor, |a| {
+            let mut p = map::player(a)?;
+            p.travel = map::travel(&p, kind);
+            Some(p)
+        })
     }
     pub fn player_vitals(&self) -> Envelope<Vitals> {
         self.sec(&self.snap.actor, map::vitals)
