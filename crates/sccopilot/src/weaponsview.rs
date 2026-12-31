@@ -126,6 +126,124 @@ pub(crate) fn fit(
     p.layout_job(job)
 }
 
+/// The weapons with their state in `table`; as many as there is room for.
+fn weapons_list(p: &Painter, table: Rect, wp: &Weapons, fs: f32) {
+    let (pad, gap) = (fs * 0.6, fs * 0.45);
+    let rows = wp.weapons.len().max(1);
+    let rh = (table.height() / rows as f32).clamp(fs * 1.7, fs * 4.4);
+    let fit_rows = ((table.height() + gap * 0.5) / rh).floor().max(1.0) as usize;
+    let shown = if wp.weapons.len() > fit_rows {
+        fit_rows - 1
+    } else {
+        wp.weapons.len()
+    };
+    let rfs = (rh / 3.2).clamp(fs * 0.8, fs * 1.4);
+    if wp.weapons.is_empty() {
+        p.text(
+            table.center(),
+            Align2::CENTER_CENTER,
+            "NO WEAPONS",
+            FontId::proportional(fs),
+            col::muted(),
+        );
+    }
+    for (i, w) in wp.weapons.iter().take(shown).enumerate() {
+        let row = Rect::from_min_size(
+            pos2(table.left(), table.top() + i as f32 * rh),
+            vec2(table.width(), rh - gap * 0.6),
+        );
+        let (st, col) = state(w);
+        p.skin_fill(row, 2.0, col::panel_2());
+        p.skin_frame(row, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+        p.rect_filled(
+            Rect::from_min_size(row.min, vec2(fs * 0.35, row.height())),
+            1.0,
+            col,
+        );
+        let cy = row.center().y;
+        p.text(
+            pos2(row.left() + fs * 1.1, cy),
+            Align2::LEFT_CENTER,
+            (i + 1).to_string(),
+            FontId::proportional(rfs),
+            col::muted(),
+        );
+        let pill_w = rfs * 5.2;
+        let pill = Rect::from_center_size(
+            pos2(row.right() - pad - pill_w / 2.0, cy),
+            vec2(pill_w, (row.height() * 0.62).min(rfs * 1.9)),
+        );
+        p.skin_fill(pill, 3.0, col.gamma_multiply(0.22));
+        p.skin_frame(pill, 3.0, Stroke::new(1.0, col), StrokeKind::Inside);
+        p.text(
+            pill.center(),
+            Align2::CENTER_CENTER,
+            st,
+            FontId::proportional(rfs * 0.85),
+            col,
+        );
+        let mut right = pill.left() - pad;
+        if w.in_preset {
+            let b = Rect::from_center_size(pos2(right - rfs * 0.9, cy), vec2(rfs * 1.8, rfs * 1.4));
+            p.skin_frame(b, 2.0, Stroke::new(1.0, col::glow()), StrokeKind::Inside);
+            p.text(
+                b.center(),
+                Align2::CENTER_CENTER,
+                "P",
+                FontId::proportional(rfs * 0.8),
+                col::glow(),
+            );
+            right = b.left() - pad;
+        }
+        let nx = row.left() + fs * 2.6;
+        let color = if w.in_preset {
+            col::text()
+        } else {
+            col::muted()
+        };
+        let g = fit(p, &weapon_name(&w.name), rfs * 1.1, color, right - nx);
+        p.galley(pos2(nx, cy - g.size().y / 2.0), g, color);
+    }
+    if shown < wp.weapons.len() {
+        p.text(
+            pos2(table.center().x, table.top() + shown as f32 * rh + rh * 0.4),
+            Align2::CENTER_CENTER,
+            format!("+{} MORE", wp.weapons.len() - shown),
+            FontId::proportional(rfs),
+            col::muted(),
+        );
+    }
+}
+
+/// How many decoys (`k` 0) or noise charges (1) are left.
+fn counter(p: &Painter, b: Rect, cm: Option<&Countermeasures>, k: usize, fs: f32) {
+    let (label, n, color) = match k {
+        0 => ("DECOY", cm.and_then(|c| c.decoy), col::text()),
+        _ => ("NOISE", cm.and_then(|c| c.noise), col::warn()),
+    };
+    p.skin_fill(b, 2.0, col::panel_2());
+    p.skin_frame(b, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+    p.text(
+        pos2(b.center().x, b.top() + fs * 0.9),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(fs * 0.95),
+        col::muted(),
+    );
+    let (text, c) = match n {
+        Some(0) => ("0".to_string(), sc_ui::col::bad()),
+        Some(n) => (n.to_string(), color),
+        None => ("—".to_string(), col::muted()),
+    };
+    p.text(
+        pos2(b.center().x, b.center().y + fs * 0.5),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional((b.height() * 0.42).min(fs * 2.8)),
+        c,
+    );
+}
+
 impl CoPilot {
     pub(crate) fn mfd_weapons(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
         let p = ui.painter().clone().with_clip_rect(r);
@@ -140,7 +258,6 @@ impl CoPilot {
             return;
         };
         let cm = self.live.data::<Countermeasures>("vehicle/countermeasures");
-        let mode = self.live.data::<MasterMode>("vehicle/master-mode");
         let power = self.live.data::<Power>("vehicle/power");
         let writable = self.writable();
         let pad = fs * 0.6;
@@ -167,32 +284,7 @@ impl CoPilot {
         let by = head.top() + fs * 0.9;
         let pwr_r = Rect::from_min_size(pos2(head.right() - bw, by), vec2(bw, fs * 2.8));
         let mode_r = pwr_r.translate(vec2(-bw - pad, 0.0));
-        let kind = mode.map(|m| m.mode);
-        let (mode_text, mode_to) = match kind {
-            Some(MasterModeKind::Scm) => ("SCM", Some("nav")),
-            Some(MasterModeKind::Nav) => ("NAV", Some("scm")),
-            Some(MasterModeKind::Stealth) => ("STEALTH", None),
-            _ => ("—", None),
-        };
-        if self.switch(
-            ui,
-            &p,
-            mode_r,
-            ("mode", 0),
-            mode_text,
-            None,
-            col::mode(),
-            false,
-            writable && mode_to.is_some(),
-            fs * 1.4,
-        ) && let Some(to) = mode_to
-        {
-            todo.push(Do::Patch(
-                "MASTER MODE",
-                "vehicle/master-mode",
-                json!({ "mode": to }),
-            ));
-        }
+        self.mode_switch(ui, mode_r, false, fs * 1.4, todo);
         let on = power.map(|p| p.weapons);
         let (pwr_text, pwr_color) = match on {
             Some(true) => ("PWR ON", col::ok()),
@@ -232,7 +324,7 @@ impl CoPilot {
         let gap = fs * 0.45;
         let tw = (sets.width() - 3.0 * gap) / 4.0;
         let th = (sets.height() - gap) / 2.0;
-        for (i, (label, get, actions)) in SETTINGS.iter().enumerate() {
+        for i in 0..SETTINGS.len() {
             let t = Rect::from_min_size(
                 pos2(
                     sets.left() + (i % 4) as f32 * (tw + gap),
@@ -240,25 +332,8 @@ impl CoPilot {
                 ),
                 vec2(tw, th),
             );
-            let lit = get(&wp.settings);
-            let send = actions.map(|(on, off)| if lit { off } else { on });
-            let can = send.is_some_and(|a| self.can(a));
-            let sub = if lit { "ON" } else { "OFF" };
-            if self.switch(
-                ui,
-                &p,
-                t,
-                ("set", i),
-                label,
-                Some(sub),
-                col::ok(),
-                lit,
-                can,
-                (th * 0.2).clamp(fs * 0.85, fs * 1.4),
-            ) && let Some(a) = send
-            {
-                todo.push(Do::Post(label, format!("vehicle/actions/{a}"), json!({})));
-            }
+            let size = (th * 0.2).clamp(fs * 0.85, fs * 1.4);
+            self.setting_switch(ui, t, i, Some(&wp.settings), size, todo);
         }
 
         // Between: the weapons table and the countermeasures beside it.
@@ -268,123 +343,124 @@ impl CoPilot {
         );
         let cmw = (mid.width() * 0.24).max(fs * 6.0);
         let table = Rect::from_min_max(mid.min, pos2(mid.right() - cmw - gap, mid.bottom()));
-        let rows = wp.weapons.len().max(1);
-        let rh = (table.height() / rows as f32).clamp(fs * 1.7, fs * 4.4);
-        let fit_rows = ((table.height() + gap * 0.5) / rh).floor().max(1.0) as usize;
-        let shown = if wp.weapons.len() > fit_rows {
-            fit_rows - 1
-        } else {
-            wp.weapons.len()
-        };
-        let rfs = (rh / 3.2).clamp(fs * 0.8, fs * 1.4);
-        if wp.weapons.is_empty() {
-            p.text(
-                table.center(),
-                Align2::CENTER_CENTER,
-                "NO WEAPONS",
-                FontId::proportional(fs),
-                col::muted(),
-            );
-        }
-        for (i, w) in wp.weapons.iter().take(shown).enumerate() {
-            let row = Rect::from_min_size(
-                pos2(table.left(), table.top() + i as f32 * rh),
-                vec2(table.width(), rh - gap * 0.6),
-            );
-            let (st, col) = state(w);
-            p.skin_fill(row, 2.0, col::panel_2());
-            p.skin_frame(row, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
-            p.rect_filled(
-                Rect::from_min_size(row.min, vec2(fs * 0.35, row.height())),
-                1.0,
-                col,
-            );
-            let cy = row.center().y;
-            p.text(
-                pos2(row.left() + fs * 1.1, cy),
-                Align2::LEFT_CENTER,
-                (i + 1).to_string(),
-                FontId::proportional(rfs),
-                col::muted(),
-            );
-            let pill_w = rfs * 5.2;
-            let pill = Rect::from_center_size(
-                pos2(row.right() - pad - pill_w / 2.0, cy),
-                vec2(pill_w, (row.height() * 0.62).min(rfs * 1.9)),
-            );
-            p.skin_fill(pill, 3.0, col.gamma_multiply(0.22));
-            p.skin_frame(pill, 3.0, Stroke::new(1.0, col), StrokeKind::Inside);
-            p.text(
-                pill.center(),
-                Align2::CENTER_CENTER,
-                st,
-                FontId::proportional(rfs * 0.85),
-                col,
-            );
-            let mut right = pill.left() - pad;
-            if w.in_preset {
-                let b =
-                    Rect::from_center_size(pos2(right - rfs * 0.9, cy), vec2(rfs * 1.8, rfs * 1.4));
-                p.skin_frame(b, 2.0, Stroke::new(1.0, col::glow()), StrokeKind::Inside);
-                p.text(
-                    b.center(),
-                    Align2::CENTER_CENTER,
-                    "P",
-                    FontId::proportional(rfs * 0.8),
-                    col::glow(),
-                );
-                right = b.left() - pad;
-            }
-            let nx = row.left() + fs * 2.6;
-            let color = if w.in_preset {
-                col::text()
-            } else {
-                col::muted()
-            };
-            let g = fit(&p, &weapon_name(&w.name), rfs * 1.1, color, right - nx);
-            p.galley(pos2(nx, cy - g.size().y / 2.0), g, color);
-        }
-        if shown < wp.weapons.len() {
-            p.text(
-                pos2(table.center().x, table.top() + shown as f32 * rh + rh * 0.4),
-                Align2::CENTER_CENTER,
-                format!("+{} MORE", wp.weapons.len() - shown),
-                FontId::proportional(rfs),
-                col::muted(),
-            );
-        }
+        weapons_list(&p, table, &wp, fs);
         let cmx = mid.right() - cmw;
         let ch = ((mid.height() - gap) / 2.0).min(fs * 7.5);
-        for (k, (label, n, color)) in [
-            ("DECOY", cm.and_then(|c| c.decoy), col::text()),
-            ("NOISE", cm.and_then(|c| c.noise), col::warn()),
-        ]
-        .into_iter()
-        .enumerate()
+        for k in 0..2 {
+            let at = pos2(cmx, mid.top() + k as f32 * (ch + gap));
+            let b = Rect::from_min_size(at, vec2(cmw, ch));
+            counter(&p, b, cm.as_ref(), k, fs);
+        }
+    }
+
+    /// The master mode, to switch between SCM and NAV; `named` with what it is over it.
+    fn mode_switch(&self, ui: &mut egui::Ui, r: Rect, named: bool, size: f32, todo: &mut Vec<Do>) {
+        let mode = self.live.data::<MasterMode>("vehicle/master-mode");
+        let kind = mode.map(|m| m.mode);
+        let (mode_text, mode_to) = match kind {
+            Some(MasterModeKind::Scm) => ("SCM", Some("nav")),
+            Some(MasterModeKind::Nav) => ("NAV", Some("scm")),
+            Some(MasterModeKind::Stealth) => ("STEALTH", None),
+            _ => ("—", None),
+        };
+        let (label, sub) = match named {
+            true => ("MASTER MODE", Some(mode_text)),
+            false => (mode_text, None),
+        };
+        let lit = named && mode_text != "—";
+        let can = self.writable() && mode_to.is_some();
+        let p = ui.painter().clone();
+        let key = ("mode", 0);
+        if self.switch(ui, &p, r, key, label, sub, col::mode(), lit, can, size)
+            && let Some(to) = mode_to
         {
-            let b =
-                Rect::from_min_size(pos2(cmx, mid.top() + k as f32 * (ch + gap)), vec2(cmw, ch));
-            p.skin_fill(b, 2.0, col::panel_2());
-            p.skin_frame(b, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
-            p.text(
-                pos2(b.center().x, b.top() + fs * 0.9),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(fs * 0.95),
-                col::muted(),
-            );
-            let (text, c) = match n {
-                Some(0) => ("0".to_string(), sc_ui::col::bad()),
-                Some(n) => (n.to_string(), color),
-                None => ("—".to_string(), col::muted()),
-            };
-            p.text(
-                pos2(b.center().x, b.center().y + fs * 0.5),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional((ch * 0.42).min(fs * 2.8)),
-                c,
-            );
+            todo.push(Do::Patch(
+                "MASTER MODE",
+                "vehicle/master-mode",
+                json!({ "mode": to }),
+            ));
+        }
+    }
+
+    /// The switch of [SETTINGS] `i`; without `now` it is not known and does nothing.
+    fn setting_switch(
+        &self,
+        ui: &mut egui::Ui,
+        r: Rect,
+        i: usize,
+        now: Option<&WeaponSettings>,
+        size: f32,
+        todo: &mut Vec<Do>,
+    ) {
+        let (label, get, actions) = SETTINGS[i];
+        let on = now.map(get);
+        let lit = on == Some(true);
+        let send = actions
+            .filter(|_| on.is_some())
+            .map(|(on, off)| if lit { off } else { on });
+        let can = send.is_some_and(|a| self.can(a));
+        let sub = match on {
+            Some(true) => "ON",
+            Some(false) => "OFF",
+            None => "—",
+        };
+        let p = ui.painter().clone();
+        let key = ("set", i);
+        if self.switch(ui, &p, r, key, label, Some(sub), col::ok(), lit, can, size)
+            && let Some(a) = send
+        {
+            todo.push(Do::Post(label, format!("vehicle/actions/{a}"), json!({})));
+        }
+    }
+
+    /// One part of the page alone ([crate::canvas::WEAPONS]).
+    pub(crate) fn one_weapons(&self, ui: &mut egui::Ui, r: Rect, i: usize, todo: &mut Vec<Do>) {
+        let (w, h) = (r.width(), r.height());
+        // Two lines, the longest name of eleven letters.
+        let size = (h * 0.22).min(w * 0.12);
+        let p = ui.painter().clone();
+        let weapons = || self.live.data::<Weapons>("vehicle/weapons");
+        let rest = match i.checked_sub(SETTINGS.len()) {
+            None => {
+                let now = weapons().map(|w| w.settings);
+                return self.setting_switch(ui, r, i, now.as_ref(), size, todo);
+            }
+            Some(rest) => rest,
+        };
+        match rest {
+            0 => self.mode_switch(ui, r, true, size, todo),
+            1 | 2 => {
+                let cm = self.live.data::<Countermeasures>("vehicle/countermeasures");
+                counter(&p, r, cm.as_ref(), rest - 1, (h / 6.0).min(w / 5.0));
+            }
+            3 => {
+                p.skin_fill(r, 2.0, col::panel_2());
+                p.skin_frame(r, 2.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+                let fs = (h / 4.6).min(w / 11.0);
+                let (title, name) = match weapons() {
+                    Some(w) => (
+                        format!("PRESET {}", w.preset_index),
+                        w.preset_name.to_uppercase(),
+                    ),
+                    None => ("PRESET".into(), "—".into()),
+                };
+                let at = pos2(r.left() + fs * 0.8, r.center().y - fs * 1.7);
+                let font = FontId::proportional(fs);
+                p.text(at, Align2::LEFT_TOP, title, font, col::muted());
+                let g = fit(&p, &name, fs * 2.0, col::glow(), w - fs * 1.6);
+                p.galley(at + vec2(0.0, fs * 1.05), g, col::glow());
+            }
+            _ => {
+                let fs = (w / 28.0).min(h / 6.0).max(7.0);
+                match weapons() {
+                    Some(w) => weapons_list(&p, r, &w, fs),
+                    None => {
+                        let font = FontId::proportional(fs * 1.3);
+                        let middle = Align2::CENTER_CENTER;
+                        p.text(r.center(), middle, "NO WEAPONS DATA", font, col::muted());
+                    }
+                }
+            }
         }
     }
 
@@ -501,6 +577,10 @@ mod tests {
             gimbals_locked: true,
             ..Default::default()
         };
+        // The canvas names them as here, in this order.
+        for (s, (_, name)) in SETTINGS.iter().zip(crate::canvas::WEAPONS) {
+            assert_eq!(s.0, name);
+        }
         assert!(SETTINGS[0].1(&s));
         assert!(!SETTINGS[1].1(&s));
     }

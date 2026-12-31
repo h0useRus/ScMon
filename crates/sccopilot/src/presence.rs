@@ -54,7 +54,7 @@ impl CoPilot {
     /// Whether some screen or block has a window of its own, for wherever the player is.
     fn own_windows(&self) -> bool {
         let l = &self.settings.layout;
-        !l.floating.is_empty() || l.screens.iter().any(|s| s.detached)
+        !l.floating.is_empty() || l.screens.iter().any(|s| s.detached && !s.places.none())
     }
 
     /// Whether the main window is to be there.
@@ -171,6 +171,10 @@ mod tests {
         app.settings.layout.apply(Op::Detach(0, true));
         assert!(!app.main_wanted(none));
         assert!(app.main_wanted(WAIT * 2), "ScMon does not answer");
+        // Its last tick taken away: that window never opens.
+        app.settings.layout.screens[0].places = crate::layout::Places::nowhere();
+        assert!(app.main_wanted(none));
+        app.settings.layout.screens[0].places = Default::default();
         app.presence.called = true;
         assert!(app.main_wanted(none));
         app.presence.called = false;

@@ -348,6 +348,88 @@ pub fn lamp(
     );
 }
 
+/// The landing gear, our own drawing: a strut with a brace and a fork over a wheel. `side`:
+/// of the square it fills.
+fn gear_icon(p: &egui::Painter, middle: Pos2, side: f32, color: Color32) {
+    let at = |x: f32, y: f32| middle + vec2(x, y) * side;
+    let line = Stroke::new((side * 0.06).max(1.2), color);
+    let path = |points: Vec<Pos2>| {
+        p.add(egui::Shape::line(points, line));
+    };
+    let wheel = 0.21;
+    // The tyre, open where the fork comes down in front of it.
+    let tyre = (0..=28).map(|i| {
+        let a = (-62.0 + 304.0 * i as f32 / 28.0_f32).to_radians();
+        at(0.27 * a.cos(), wheel + 0.27 * a.sin())
+    });
+    path(tyre.collect());
+    p.circle_stroke(at(0.0, wheel), side * 0.07, line);
+    path(vec![
+        at(-0.05, wheel - 0.06),
+        at(-0.12, -0.14),
+        at(0.12, -0.14),
+        at(0.05, wheel - 0.06),
+    ]);
+    path(vec![at(0.0, -0.14), at(0.0, -0.46)]);
+    path(vec![at(-0.13, -0.48), at(0.13, -0.48)]);
+    path(vec![at(0.0, -0.40), at(-0.27, -0.16)]);
+}
+
+/// Docking, our own drawing: two ships with their panels, nose to nose, one calling the other.
+fn docking_icon(p: &egui::Painter, middle: Pos2, side: f32, color: Color32) {
+    let line = Stroke::new((side * 0.055).max(1.1), color);
+    for turn in [45.0_f32, 225.0] {
+        let turn = egui::emath::Rot2::from_angle(turn.to_radians());
+        // x towards the other one, from the middle between them.
+        let at = |x: f32, y: f32| middle + turn * vec2(x, y) * side;
+        let boxed = |x: [f32; 2], y: [f32; 2]| {
+            let corners = [(0, 0), (1, 0), (1, 1), (0, 1)];
+            let corners = corners.map(|(i, j)| at(x[i], y[j])).to_vec();
+            p.add(egui::Shape::closed_line(corners, line));
+        };
+        boxed([-0.50, -0.22], [-0.09, 0.09]);
+        for y in [-1.0, 1.0] {
+            p.line_segment([at(-0.36, 0.09 * y), at(-0.36, 0.18 * y)], line);
+            boxed([-0.44, -0.28], [0.18 * y, 0.34 * y]);
+        }
+        p.line_segment([at(-0.16, -0.06), at(-0.16, 0.06)], line);
+    }
+    let turn = egui::emath::Rot2::from_angle(45.0_f32.to_radians());
+    for r in [0.11, 0.21] {
+        let arc = (0..=8).map(|i| {
+            let a = (-42.0 + 84.0 * i as f32 / 8.0_f32).to_radians();
+            middle + turn * vec2(-0.14 + r * a.cos(), r * a.sin()) * side
+        });
+        p.add(egui::Shape::line(arc.collect(), line));
+    }
+}
+
+/// The picture of a ship's button by its caption; the warning lamps have none.
+fn button_icon(text: &str, sub: &str) -> Option<&'static str> {
+    use sc_ui::icon;
+    Some(match (text, sub) {
+        ("FLIGHT", _) => icon::AIRPLANE_TILT,
+        ("POWER", _) => icon::POWER,
+        ("ENGINES", _) => icon::ROCKET,
+        ("SHIELDS", _) => icon::SHIELD_CHECKERED,
+        ("WEAPONS", _) => icon::CROSSHAIR,
+        ("GEAR", _) => icon::TIRE,
+        ("LIGHTS", _) => icon::HEADLIGHTS,
+        ("QUANTUM", _) => icon::SHOOTING_STAR,
+        ("REQUEST", "LANDING") => icon::AIRPLANE_LANDING,
+        ("REQUEST", "DOCKING") => icon::PLUGS,
+        ("REQUEST", "LOADING") => icon::PACKAGE,
+        ("DOORS", "UNLOCKED") => icon::LOCK_OPEN,
+        ("DOORS", "LOCKED" | "LOCK / UNLOCK") => icon::LOCK,
+        ("DOORS", "OPEN") => icon::DOOR_OPEN,
+        ("DOORS", _) => icon::DOOR,
+        ("EMERGENCY" | "EMERGENCY EXIT", _) => icon::SIGN_OUT,
+        ("EJECT", _) => icon::PARACHUTE,
+        ("SELF" | "SELF DESTRUCT", _) => icon::BOMB,
+        _ => return None,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn annunciator(
     ui: &mut egui::Ui,
@@ -377,9 +459,54 @@ pub fn annunciator(
     };
     // A tablet's tall tiles have larger text.
     let k = (size.y / 64.0).clamp(1.0, 1.5);
+    let mut middle = rect.center();
+    if let Some(glyph) = button_icon(text, sub) {
+        let beside = size.y < 34.0 && size.x >= 110.0 && !sub.is_empty();
+        let width = |text: &str, size: f32| {
+            let font = FontId::proportional(size);
+            p.layout_no_wrap(text.to_owned(), font, tc).size().x
+        };
+        let (main, more) = (width(text, 12.5 * k), width(sub, 9.5 * k));
+        let wide = if beside {
+            main + 6.0 + more
+        } else {
+            main.max(more)
+        };
+        // Over the text where there is room for it, else before it, else none.
+        let over = size.y >= 58.0;
+        let side = match over {
+            true => (size.y * 0.36).min(size.x * 0.4),
+            false => (size.y * 0.5).clamp(14.0, 22.0),
+        };
+        let at = if over {
+            let lines = if sub.is_empty() { 13.0 } else { 26.0 } * k;
+            let top = middle.y - (side + 3.0 + lines) / 2.0;
+            middle.y = top + side + 3.0 + lines / 2.0;
+            Some(pos2(middle.x, top + side / 2.0))
+        } else if size.x >= 100.0 && wide + side + 6.0 + 12.0 <= size.x {
+            let left = middle.x - (side + 6.0 + wide) / 2.0;
+            middle.x = left + side + 6.0 + wide / 2.0;
+            Some(pos2(left + side / 2.0, middle.y))
+        } else {
+            None
+        };
+        if let Some(at) = at.filter(|_| text == "GEAR") {
+            gear_icon(p, at, side, tc);
+        } else if let Some(at) = at.filter(|_| sub == "DOCKING") {
+            docking_icon(p, at, side * 0.94, tc);
+        } else if let Some(at) = at {
+            p.text(
+                at,
+                Align2::CENTER_CENTER,
+                glyph,
+                FontId::proportional(side),
+                tc,
+            );
+        }
+    }
     if sub.is_empty() {
         p.text(
-            rect.center(),
+            middle,
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(12.5 * k),
@@ -390,24 +517,24 @@ pub fn annunciator(
         let main = p.layout_no_wrap(text.to_owned(), FontId::proportional(12.5), tc);
         let dim = tc.gamma_multiply(0.8);
         let more = p.layout_no_wrap(sub.to_owned(), FontId::proportional(10.0), dim);
-        let left = rect.center().x - (main.size().x + 6.0 + more.size().x) / 2.0;
+        let left = middle.x - (main.size().x + 6.0 + more.size().x) / 2.0;
         let (main_w, main_h, more_h) = (main.size().x, main.size().y, more.size().y);
-        p.galley(pos2(left, rect.center().y - main_h / 2.0), main, tc);
+        p.galley(pos2(left, middle.y - main_h / 2.0), main, tc);
         p.galley(
-            pos2(left + main_w + 6.0, rect.center().y - more_h / 2.0),
+            pos2(left + main_w + 6.0, middle.y - more_h / 2.0),
             more,
             dim,
         );
     } else {
         p.text(
-            rect.center() - vec2(0.0, 6.0 * k),
+            middle - vec2(0.0, 6.0 * k),
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(12.0 * k),
             tc,
         );
         p.text(
-            rect.center() + vec2(0.0, 8.0 * k),
+            middle + vec2(0.0, 8.0 * k),
             Align2::CENTER_CENTER,
             sub,
             FontId::proportional(9.5 * k),

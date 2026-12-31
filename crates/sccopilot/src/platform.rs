@@ -289,31 +289,6 @@ pub fn place(title: &str, at: [f32; 4]) {
 #[cfg(not(windows))]
 pub fn place(_title: &str, _at: [f32; 4]) {}
 
-/// Whether our window with this title is what lies at this place (pixels), with no other over it.
-#[cfg(windows)]
-pub fn lies_at(title: &str, x: f32, y: f32) -> bool {
-    use windows::Win32::Foundation::POINT;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GA_ROOT, GetAncestor, WindowFromPoint,
-    };
-    use windows::core::PCWSTR;
-    let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
-    let at = POINT {
-        x: x as i32,
-        y: y as i32,
-    };
-    // SAFETY: the title lives here; the window handles are only compared.
-    unsafe {
-        FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr()))
-            .is_ok_and(|own| GetAncestor(WindowFromPoint(at), GA_ROOT) == own)
-    }
-}
-
-#[cfg(not(windows))]
-pub fn lies_at(_title: &str, _x: f32, _y: f32) -> bool {
-    true
-}
-
 /// Someone wants the main window: a button of ours, or the app started once more.
 static CALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

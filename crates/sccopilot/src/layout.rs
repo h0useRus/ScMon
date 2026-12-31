@@ -100,6 +100,9 @@ impl From<SavedPlaces> for Places {
     }
 }
 
+/// The name of no place: a screen with only this one is shown nowhere.
+const NOWHERE: &str = "nowhere";
+
 impl Places {
     pub fn only(places: &[Travel]) -> Self {
         Self(places.to_vec())
@@ -124,26 +127,35 @@ impl Places {
         self.all() || self.0.contains(t)
     }
 
-    /// The names it has.
-    pub fn names(&self) -> &[Travel] {
-        &self.0
+    /// Shown nowhere: the last tick was taken away.
+    pub fn none(&self) -> bool {
+        !self.all() && self.names().next().is_none()
     }
 
-    /// With `t` on or off, where there are the `known`; the last one stays on.
+    /// The names it has.
+    pub fn names(&self) -> impl Iterator<Item = &Travel> {
+        self.0.iter().filter(|t| t.name() != NOWHERE)
+    }
+
+    /// With `t` on or off, where there are the `known`; without any it is shown nowhere.
     pub fn with(&self, t: &Travel, on: bool, known: &[Travel]) -> Self {
         let mut list = if self.all() {
             known.to_vec()
         } else {
             self.0.clone()
         };
-        list.retain(|x| x != t);
+        list.retain(|x| x != t && x.name() != NOWHERE);
         if on {
             list.push(t.clone());
         }
         if list.is_empty() {
-            return self.clone();
+            return Self::nowhere();
         }
         Self::of(list, known)
+    }
+
+    pub fn nowhere() -> Self {
+        Self(vec![Travel::new(NOWHERE)])
     }
 }
 
@@ -346,7 +358,8 @@ pub enum Op {
     /// A block's own window above all others.
     BlockOnTop(String, bool),
     /// A new canvas of the user's.
-    AddCanvas(String, Canvas),
+    /// The screen it is made beside: it goes to that one's display, for what is free there.
+    AddCanvas(String, Canvas, Option<usize>),
     /// A change on canvas `s`.
     Canvas(usize, Edit),
     /// Screen `s` in its own window that fills a display, above all others: its place in points
@@ -354,8 +367,9 @@ pub enum Op {
     Fill(usize, [f32; 4], [f32; 4]),
     /// Screen `s`'s window moved or resized by hand: it no longer fills a display.
     Free(usize),
-    /// Shows a screen only while the player is there.
-    Show(usize, Places),
+    /// Shows a screen at a place or not, of the places known; on a display that others fill too
+    /// the tick goes over from them.
+    Show(usize, Travel, bool, Vec<Travel>),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -365,6 +379,13 @@ impl Layout {
     /// Drops unknown blocks and duplicates, puts blocks missing everywhere (new in this version)
     /// where the default layout has them (or in the tray), gives every screen a column.
     pub fn normalize(&mut self) {
+        // Two of the same name cannot be told apart in the editor.
+        for i in 1..self.screens.len() {
+            let name = self.screens[i].name.clone();
+            if !name.is_empty() && self.screens[..i].iter().any(|s| s.name == name) {
+                self.screens[i].name = self.free_name(&name);
+            }
+        }
         if self.device.is_some() {
             return self.normalize_device();
         }
@@ -565,6 +586,85 @@ impl Layout {
             .collect()
     }
 
+    /// Which screens in windows of their own are open. A display that a window fills shows one of
+    /// its screens: the one `edited`, else one made for the place before one for everywhere.
+    pub fn windows(&self, travel: Option<&Travel>, edited: Option<usize>) -> Vec<bool> {
+        let rank = |si: usize| {
+            let s = &self.screens[si];
+            let there = s.detached && travel.is_none_or(|t| s.places.has(t));
+            match edited == Some(si) {
+                _ if !s.detached => None,
+                true => Some(0),
+                false if !there => None,
+                false => Some(if s.places.all() { 2 } else { 1 }),
+            }
+        };
+        let ranks: Vec<Option<u8>> = (0..self.screens.len()).map(rank).collect();
+        let first = |si: usize| {
+            let same = |o: &usize| self.same_display(si, *o) && ranks[*o].is_some();
+            let best = (0..ranks.len()).filter(same).min_by_key(|o| ranks[*o]);
+            best.is_none_or(|b| b == si)
+        };
+        (0..ranks.len())
+            .map(|si| ranks[si].is_some() && first(si))
+            .collect()
+    }
+
+    /// Whether both fill the same display (or are the same screen).
+    fn same_display(&self, a: usize, b: usize) -> bool {
+        let (x, y) = (&self.screens[a], &self.screens[b]);
+        a == b || x.detached && y.detached && x.display.is_some() && x.display == y.display
+    }
+
+    /// Whether screen `si` is to be seen at `travel`.
+    pub fn shown_at(&self, si: usize, travel: &Travel) -> bool {
+        match self.screens[si].detached {
+            true => self.windows(Some(travel), None)[si],
+            false => self.screens[si].places.has(travel),
+        }
+    }
+
+    /// The others on the display of screen `s` are not shown at `places` any more.
+    fn take_place(&mut self, s: usize, places: &[Travel], known: &[Travel]) {
+        for o in 0..self.screens.len() {
+            if o == s || !self.same_display(s, o) {
+                continue;
+            }
+            for t in places {
+                self.screens[o].places = self.screens[o].places.with(t, false, known);
+            }
+        }
+    }
+
+    /// Screen `s` was put somewhere by the player. Shown nowhere until then, it gets the events
+    /// that are free there, else all of them; on a display that it fills the others give way.
+    fn settle(&mut self, s: usize) {
+        if s >= self.screens.len() {
+            return;
+        }
+        let all = Travel::ALL;
+        if self.screens[s].places.none() {
+            let others = |o: &usize| *o != s && self.same_display(s, *o);
+            let others: Vec<usize> = (0..self.screens.len()).filter(others).collect();
+            let free = |t: &Travel| !others.iter().any(|o| self.screens[*o].places.has(t));
+            let free: Vec<Travel> = all.iter().filter(|t| free(t)).cloned().collect();
+            // None free is an empty list: everywhere.
+            self.screens[s].places = Places::of(free, &all);
+        }
+        let own = &self.screens[s].places;
+        let own: Vec<Travel> = all.iter().filter(|t| own.has(t)).cloned().collect();
+        self.take_place(s, &own, &all);
+    }
+
+    /// `name`, or with a number when a screen has it.
+    fn free_name(&self, name: &str) -> String {
+        let taken = |n: &String| self.screens.iter().any(|s| s.name == *n);
+        std::iter::once(name.to_string())
+            .chain((2..).map(|i| format!("{name} {i}")))
+            .find(|n| !taken(n))
+            .unwrap_or_default()
+    }
+
     /// The screen the main window turns to when the player comes to `travel`: the one last used
     /// there, else the first made for it. With none made for it: it stays (`now`) if it is one for
     /// everywhere, else the first of those, the default; `None`, the last one stays, without any.
@@ -652,6 +752,7 @@ impl Layout {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.detached = on;
                 }
+                self.settle(s);
             }
             Op::Float(id, on) => {
                 if !on {
@@ -669,16 +770,46 @@ impl Layout {
                     // With its title bar it does not fill it any more.
                     sc.display = sc.display.filter(|_| on);
                 }
+                self.settle(s);
             }
             Op::BlockOnTop(id, on) => {
                 if let Some(f) = self.floating.iter_mut().find(|f| f.id == id) {
                     f.on_top = Some(on);
                 }
             }
-            Op::AddCanvas(name, canvas) => {
-                self.add_screen(name, vec![col(1.0, Vec::new())]);
+            Op::AddCanvas(name, canvas, beside) => {
+                let mut new = Screen {
+                    name: self.free_name(&name),
+                    canvas: Some(canvas),
+                    ..Default::default()
+                };
+                let beside = beside.and_then(|s| self.screens.get(s));
+                if let Some(old) = beside.filter(|s| s.canvas.is_some()) {
+                    if old.detached && old.display.is_some() {
+                        new.detached = true;
+                        (new.on_top, new.window, new.display) =
+                            (old.on_top, old.window, old.display);
+                    }
+                    let there = |s: &&Screen| {
+                        // One in the main window may still have the display of before.
+                        s.canvas.is_some()
+                            && s.detached == new.detached
+                            && (!new.detached || s.display == new.display)
+                    };
+                    let there: Vec<&Screen> = self.screens.iter().filter(there).collect();
+                    let free = |t: &Travel| !there.iter().any(|s| s.places.has(t));
+                    let free: Vec<Travel> = Travel::ALL.into_iter().filter(free).collect();
+                    if !free.is_empty() {
+                        new.places = Places::of(free, &Travel::ALL);
+                    } else if new.detached {
+                        new.places = Places::nowhere();
+                    }
+                }
+                self.add_screen(String::new(), vec![col(1.0, Vec::new())]);
                 if let Some(s) = self.screens.last_mut() {
-                    s.canvas = Some(canvas);
+                    (new.id, new.columns) =
+                        (std::mem::take(&mut s.id), std::mem::take(&mut s.columns));
+                    *s = new;
                 }
             }
             Op::Canvas(s, edit) => {
@@ -686,15 +817,27 @@ impl Layout {
                     c.apply(edit);
                 }
             }
-            Op::Show(s, places) => {
-                if let Some(sc) = self.screens.get_mut(s) {
-                    sc.places = places;
+            Op::Show(s, travel, on, known) => {
+                if s < self.screens.len() {
+                    // From what is to be seen there, not from what another one hides.
+                    let named = self.screens[s].places.names().cloned();
+                    let mut list: Vec<Travel> = known.iter().cloned().chain(named).collect();
+                    list.retain(|t| self.shown_at(s, t));
+                    let now = match list.is_empty() {
+                        true => Places::nowhere(),
+                        false => Places::of(list, &known),
+                    };
+                    self.screens[s].places = now.with(&travel, on, &known);
+                    if on {
+                        self.take_place(s, &[travel], &known);
+                    }
                 }
             }
             Op::Free(s) => {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.display = None;
                 }
+                self.settle(s);
             }
             Op::Fill(s, at, pixels) => {
                 if let Some(sc) = self.screens.get_mut(s) {
@@ -703,6 +846,8 @@ impl Layout {
                     sc.window = Some(at);
                     sc.display = Some(pixels);
                 }
+                // What was shown there gives way to it.
+                self.settle(s);
             }
         }
         // A block that left every screen (its screen removed, swapped out to the tray) stops
@@ -934,8 +1079,7 @@ mod tests {
     #[test]
     fn screens_by_place() {
         let off = |l: &mut Layout, s: usize, t: Travel| {
-            let places = l.screens[s].places.with(&t, false, &Travel::ALL);
-            l.apply(Op::Show(s, places))
+            l.apply(Op::Show(s, t, false, Travel::ALL.to_vec()))
         };
         let mut l = Layout::default();
         // Nobody chose anything: all to be seen, nothing turns, nothing saved.
@@ -950,7 +1094,6 @@ mod tests {
             let last = *t == Travel::SHIP_PILOT;
             assert!(last || off(&mut l, 0, t.clone()));
         }
-        assert!(!off(&mut l, 0, Travel::SHIP_PILOT), "the last stays");
         l.apply(Op::AddScreen("Foot".into()));
         let foot = l.screens.len() - 1;
         for t in Travel::ALL.into_iter().skip(1) {
@@ -979,11 +1122,100 @@ mod tests {
     }
 
     #[test]
+    fn a_display_shows_one_canvas_at_a_time() {
+        let mut l = Layout::default();
+        let at = [0.0, 1440.0, 2608.0, 720.0];
+        let canvas = || Canvas::new([2608.0, 720.0]);
+        let all = Travel::ALL.to_vec();
+        let open = |l: &Layout, t: &Travel| l.windows(Some(t), None);
+        l.apply(Op::AddCanvas("Wide".into(), canvas(), None));
+        let a = l.screens.len() - 1;
+        l.apply(Op::Fill(a, at, at));
+        // A second one goes to the same display; all is taken there, so it waits for a tick.
+        l.apply(Op::AddCanvas("Wide".into(), canvas(), Some(a)));
+        let b = a + 1;
+        assert_eq!(l.screens[b].name, "Wide 2");
+        // As two were made before.
+        l.screens[b].name = "Wide".into();
+        l.normalize();
+        assert_eq!(l.screens[b].name, "Wide 2");
+        assert!(l.screens[b].detached && l.screens[b].display == Some(at));
+        assert!(
+            Travel::ALL
+                .iter()
+                .all(|t| l.shown_at(a, t) && !l.shown_at(b, t))
+        );
+        // The tick goes over from the other one.
+        l.apply(Op::Show(b, Travel::FOOT, true, all.clone()));
+        assert!(l.shown_at(b, &Travel::FOOT) && !l.shown_at(a, &Travel::FOOT));
+        assert!(l.shown_at(a, &Travel::SHIP_PILOT) && !l.shown_at(b, &Travel::SHIP_PILOT));
+        // The one that is edited is there wherever the player is, and the other is not.
+        assert!(l.windows(Some(&Travel::FOOT), Some(a))[a]);
+        assert!(!l.windows(Some(&Travel::FOOT), Some(a))[b]);
+        assert_eq!(l.windows(None, None)[a..], [true, false]);
+        // What is free there is for the next one.
+        l.apply(Op::Show(a, Travel::SHIP_CREW, false, all.clone()));
+        l.apply(Op::AddCanvas("Wide".into(), canvas(), Some(b)));
+        let c = b + 1;
+        let there: Vec<&Travel> = l.screens[c].places.names().collect();
+        assert_eq!(there, [&Travel::SHIP_CREW]);
+        // One for everywhere waits behind those made for a place, as saved by hand or before.
+        l.screens[a].places = Places::default();
+        assert!(open(&l, &Travel::FOOT)[b] && !open(&l, &Travel::FOOT)[a]);
+        assert!(open(&l, &Travel::VEHICLE_DRIVER)[a]);
+        // Put there: the others give way.
+        l.apply(Op::Fill(a, at, at));
+        assert!(Travel::ALL.iter().all(|t| l.shown_at(a, t)));
+        assert_eq!(l.screens[b].places, Places::nowhere());
+        assert_eq!(l.screens[b].places.names().count(), 0);
+        // Without any tick it is saved so, and gets one again.
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        l.apply(Op::Show(b, Travel::FOOT, true, all));
+        assert_eq!(l.screens[b].places, Places::only(&[Travel::FOOT]));
+    }
+
+    #[test]
+    fn a_canvas_put_somewhere_is_shown_there() {
+        let (one, two) = ([0.0, 0.0, 1920.0, 720.0], [0.0, 720.0, 1920.0, 720.0]);
+        let canvas = || Canvas::new([1920.0, 720.0]);
+        let shown = |l: &Layout, s: usize| Travel::ALL.iter().all(|t| l.shown_at(s, t));
+        let mut l = Layout::default();
+        l.apply(Op::AddCanvas("A".into(), canvas(), None));
+        let a = l.screens.len() - 1;
+        let b = a + 1;
+        // Beside one in an ordinary window: for everywhere, made for no place.
+        l.apply(Op::Detach(a, true));
+        l.apply(Op::AddCanvas("B".into(), canvas(), Some(a)));
+        assert!(l.screens[b].places.all() && !l.screens[b].detached);
+        assert_eq!(l.turn_to(&Travel::SHIP_PILOT, None, 0), Some(0));
+        l.screens.pop();
+        // A copy on a display where all is taken waits; on another display it is shown.
+        l.apply(Op::Fill(a, one, one));
+        l.apply(Op::AddCanvas("B".into(), canvas(), Some(a)));
+        assert!(l.screens[b].places.none());
+        let waiting = l.clone();
+        l.apply(Op::Fill(b, two, two));
+        assert!(shown(&l, a) && shown(&l, b));
+        for op in [Op::Free(b), Op::Detach(b, false), Op::ScreenOnTop(b, false)] {
+            let mut l = waiting.clone();
+            l.apply(op);
+            assert!(shown(&l, a) && shown(&l, b));
+        }
+        // Back in its window on the display that another one has filled meanwhile.
+        l.apply(Op::Detach(a, false));
+        l.apply(Op::Fill(b, one, one));
+        assert!(shown(&l, b));
+        l.apply(Op::Detach(a, true));
+        assert!(shown(&l, a) && l.screens[b].places.none());
+    }
+
+    #[test]
     fn places_are_names() {
         let read = |text: &str| toml::from_str::<Screen>(text).unwrap().places;
         // As saved before.
         let before = read("places = { foot = false, ship = true, ground = true }");
-        assert!(!before.has(&Travel::FOOT) && before.names().len() == Travel::ALL.len() - 1);
+        assert!(!before.has(&Travel::FOOT) && before.names().count() == Travel::ALL.len() - 1);
         assert!(read("places = { foot = true }").all());
         // One that this version does not know: kept, and shown there.
         let station = Travel::new("station");
@@ -1267,7 +1499,8 @@ mod tests {
     #[test]
     fn a_canvas_beside_the_other_screens() {
         let mut l = Layout::default();
-        assert!(l.apply(Op::AddCanvas("Wide".into(), Canvas::wide([2608.0, 720.0]))));
+        let wide = Canvas::wide([2608.0, 720.0]);
+        assert!(l.apply(Op::AddCanvas("Wide".into(), wide, None)));
         let s = l.screens.len() - 1;
         // The blocks of the other screens stay where they are.
         every_block_once(&l);

@@ -39,6 +39,11 @@ impl CoPilot {
         }
     }
 
+    /// The names of all, two of the same name with numbers.
+    pub fn screen_names(&self) -> Vec<String> {
+        numbered((0..self.settings.layout.screens.len()).map(|si| self.screen_name(si)))
+    }
+
     pub fn block_name(&self, id: &str) -> String {
         self.tr(layout::block_key(id))
     }
@@ -460,7 +465,8 @@ impl CoPilot {
         if let Some(d) = &self.settings.layout.device {
             if ui.button(text).clicked() {
                 let canvas = Canvas::new(d.size);
-                ops.push(Op::AddCanvas(self.tr("canvas-title"), canvas));
+                let beside = self.shown_screen();
+                ops.push(Op::AddCanvas(self.tr("canvas-title"), canvas, beside));
             }
             return;
         }
@@ -470,32 +476,34 @@ impl CoPilot {
                 .map(|m| [m.rect[2], m.rect[3]])
                 .max_by(|a, b| (a[0] / a[1]).total_cmp(&(b[0] / b[1])))
                 .unwrap_or([1920.0, 720.0]);
+            // Beside a canvas: as large, on the same display.
+            let beside = self.shown_screen();
+            let present = beside.and_then(|si| self.settings.layout.screens[si].canvas.as_ref());
+            let wide = present.map_or(wide, |c| c.size);
+            if let Some(c) = present
+                && ui.button(self.tr("canvas-copy-of")).clicked()
+            {
+                let name = beside.map(|si| self.screen_name(si)).unwrap_or_default();
+                ops.push(Op::AddCanvas(name, c.clone(), beside));
+                ui.close();
+            }
             if ui.button(self.tr("canvas-wide")).clicked() {
                 ops.push(Op::AddCanvas(
                     self.tr("canvas-wide-name"),
                     Canvas::wide(wide),
+                    beside,
                 ));
                 ui.close();
             }
             if ui.button(self.tr("canvas-empty")).clicked() {
-                ops.push(Op::AddCanvas(self.tr("canvas-title"), Canvas::new(wide)));
+                ops.push(Op::AddCanvas(
+                    self.tr("canvas-title"),
+                    Canvas::new(wide),
+                    beside,
+                ));
                 ui.close();
             }
         });
-    }
-
-    /// Where the screen shown is shown, in the editor.
-    fn place_row(&self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
-        let Some(si) = self.shown_screen() else {
-            return;
-        };
-        let args = [("screen", self.screen_name(si).into())];
-        ui.label(
-            RichText::new(self.i18n.trf("place-title-of", &args))
-                .color(col::muted())
-                .size(12.0),
-        );
-        self.place_ticks(ui, si, ops);
     }
 
     /// The editor's tray: hidden blocks to drag back, and the editor's buttons.
@@ -544,17 +552,11 @@ impl CoPilot {
                 .wrap(),
             );
             ui.add_space(4.0);
-            // As high as the groups of ticks, so that all of it is in one line. Beside a canvas
-            // there is room for the ticks and the buttons.
+            self.place_table(ui, ops);
+            ui.add_space(4.0);
             let row = vec2(ui.available_width(), 34.0);
             let line = egui::Layout::left_to_right(egui::Align::Center);
-            if !canvas {
-                ui.allocate_ui_with_layout(row, line, |ui| self.place_row(ui, ops));
-            }
             ui.allocate_ui_with_layout(row, line, |ui| {
-                if canvas {
-                    self.place_row(ui, ops);
-                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .button(format!("{}  {}", icon::CHECK, self.tr("layout-done")))
@@ -639,11 +641,14 @@ impl CoPilot {
         let main = self.tr("main-window");
         // Our windows are found by their titles: another one of a name gets a number.
         let screens = 0..self.settings.layout.screens.len();
-        let names = numbered(screens.clone().map(|si| self.screen_name(si)));
-        let seen = self.screens_seen();
+        let names = self.screen_names();
+        // In the editor the one that is edited, as the player will see it: it is changed in the
+        // main window.
+        let edited = self.shown_screen().filter(|_| self.editing);
+        let open = self.settings.layout.windows(self.travel.as_ref(), edited);
         for si in screens {
             let s = &self.settings.layout.screens[si];
-            if !s.detached || !seen[si] {
+            if !open[si] {
                 continue;
             }
             let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
@@ -684,7 +689,9 @@ impl CoPilot {
                     if drag_window(ui, on_top, ("drag-screen", si)) {
                         self.by_hand = Some((sid.clone(), None));
                     }
+                    let editing = std::mem::take(&mut self.editing);
                     self.screen_ui(ui, si, &mut ops);
+                    self.editing = editing;
                 });
                 let main_tip = self.presence.hidden.then_some(main.as_str());
                 let (pinned, resized) = pin(root, ("pin-screen", si), on_top, &pin_tip, main_tip);
@@ -762,7 +769,7 @@ impl CoPilot {
         }
         // A click or a tap on a pinned window leaves the keyboard to the game. Said again now and
         // then: a change of the window (its place, its level) takes that back.
-        let passive = on_top && !self.editing;
+        let passive = on_top;
         let told = self.passive.get(title);
         if told.is_none_or(|(p, at)| *p != passive || at.elapsed().as_millis() > 500) {
             crate::platform::passive(title, passive);

@@ -187,8 +187,40 @@ mod tests {
         go(&mut app, Some(Travel::SHIP_PILOT));
         assert_eq!(app.shown_screen(), Some(1));
         // A tick set: the screen made for it comes first again.
-        app.apply_ops(vec![Op::Show(1, Places::only(&[Travel::SHIP_PILOT]))]);
+        app.apply_ops(vec![Op::Show(1, Travel::FOOT, false, Travel::ALL.to_vec())]);
         assert!(app.tabs.is_empty());
+    }
+
+    #[test]
+    fn a_typed_name_stays_and_a_profile_has_its_own_screen() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx);
+        let mut app = CoPilot::new(&cc, Default::default());
+        let canvas = crate::canvas::Canvas::new([800.0, 600.0]);
+        app.apply_ops(vec![crate::layout::Op::AddCanvas(
+            "Wide".into(),
+            canvas,
+            None,
+        )]);
+        let si = app.settings.layout.screens.len() - 1;
+        let id = app.settings.layout.screens[si].id.clone();
+        app.editing = true;
+        app.follow_editing();
+        app.editor.name = Some((id, "Gunner".into()));
+        app.settle_name();
+        assert_eq!(app.settings.layout.screens[si].name, "Wide", "still typed");
+        // Closed without Enter.
+        app.editing = false;
+        app.settle_name();
+        assert_eq!(app.settings.layout.screens[si].name, "Gunner");
+
+        // Another profile while the editor is open: nothing of the screen of before.
+        app.editing = true;
+        app.follow_editing();
+        app.take_layout(crate::layout::Layout::default());
+        app.screen = 1;
+        app.follow_editing();
+        assert_eq!(app.shown_screen(), Some(1));
     }
 
     #[test]
