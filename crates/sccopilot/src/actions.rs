@@ -214,6 +214,30 @@ mod tests {
         app.settle_name();
         assert_eq!(app.settings.layout.screens[si].name, "Gunner");
 
+        // Where the player is is not known: the display keeps the one edited last.
+        let at = [0.0, 0.0, 800.0, 600.0];
+        let canvas = crate::canvas::Canvas::new([800.0, 600.0]);
+        app.apply_ops(vec![
+            crate::layout::Op::Fill(si, at, at),
+            crate::layout::Op::AddCanvas("Foot".into(), canvas, Some(si)),
+        ]);
+        app.follow_editing();
+        app.editing = true;
+        app.follow_editing();
+        app.screen = si + 1;
+        assert_eq!(app.open_windows()[si..], [false, true]);
+        app.editing = false;
+        app.follow_editing();
+        assert_eq!(app.open_windows()[si..], [false, true]);
+        let player = Player {
+            travel: Some(scmon_model::Travel::SHIP_PILOT),
+            ..Default::default()
+        };
+        let player = serde_json::json!({"data": player, "meta": scmon_model::Meta::default()});
+        app.live.values.insert("player".into(), player);
+        app.follow_travel();
+        assert_eq!(app.open_windows()[si..], [true, false]);
+
         // Another profile while the editor is open: nothing of the screen of before.
         app.editing = true;
         app.follow_editing();

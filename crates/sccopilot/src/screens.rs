@@ -2,6 +2,8 @@
 //! (drag blocks onto blocks, their edges, tabs or the tray; drag the gaps to resize) and the
 //! screens opened in their own windows.
 
+use std::collections::HashMap;
+
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
     pos2, vec2,
@@ -19,6 +21,47 @@ const GAP: f32 = 8.0;
 /// The block being dragged in the layout editor.
 #[derive(Clone)]
 pub struct Dragged(pub String);
+
+/// The windows of the screens. A screen that comes in place of another on the same display takes
+/// over its window: closing one and opening another flashes.
+#[derive(Default)]
+pub struct Windows {
+    /// The open screens: the number of its window, and the display it fills.
+    open: HashMap<String, (u64, Option<[f32; 4]>)>,
+    last: u64,
+}
+
+impl Windows {
+    fn update<'a>(&mut self, open: impl Iterator<Item = (&'a String, Option<[f32; 4]>)>) {
+        let mut old = std::mem::take(&mut self.open);
+        let mut new = Vec::new();
+        for (id, display) in open {
+            match old.remove(id) {
+                Some((n, _)) => {
+                    self.open.insert(id.clone(), (n, display));
+                }
+                None => new.push((id, display)),
+            }
+        }
+        // What is left in `old` is not open any more.
+        for (id, display) in new {
+            let there = old
+                .iter()
+                .find(|(_, o)| display.is_some() && o.1 == display);
+            let there = there.map(|(gone, _)| gone.clone());
+            let n = there.and_then(|gone| old.remove(&gone)).map(|o| o.0);
+            let n = n.unwrap_or_else(|| {
+                self.last += 1;
+                self.last
+            });
+            self.open.insert(id.clone(), (n, display));
+        }
+    }
+
+    fn of(&self, id: &str) -> u64 {
+        self.open.get(id).map_or(0, |o| o.0)
+    }
+}
 
 impl CoPilot {
     /// A screen's display name.
@@ -644,14 +687,16 @@ impl CoPilot {
         let names = self.screen_names();
         // In the editor the one that is edited, as the player will see it: it is changed in the
         // main window.
-        let edited = self.shown_screen().filter(|_| self.editing);
-        let open = self.settings.layout.windows(self.travel.as_ref(), edited);
+        let open = self.open_windows();
+        let all = self.settings.layout.screens.iter().zip(&open);
+        let open_now = all.filter(|(_, o)| **o).map(|(s, _)| (&s.id, s.display));
+        self.windows.update(open_now);
         for si in screens {
             let s = &self.settings.layout.screens[si];
             if !open[si] {
                 continue;
             }
-            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
+            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", self.windows.of(&s.id)));
             let title = format!("SC Co-Pilot · {}", names[si]);
             // A canvas may fill a small display.
             let least = if s.canvas.is_some() {
@@ -1125,6 +1170,27 @@ fn drop_look(ui: &egui::Ui, r: Rect, hot: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_window_for_a_display() {
+        let (a, b) = ("a".to_string(), "b".to_string());
+        let (one, two) = (Some([0.0; 4]), Some([1.0; 4]));
+        let mut w = Windows::default();
+        w.update([(&a, one)].into_iter());
+        let first = w.of("a");
+        // The other canvas comes: the same window.
+        w.update([(&b, one)].into_iter());
+        assert_eq!(w.of("b"), first);
+        // Dragged off the display it stays that one, and the first has a new one.
+        w.update([(&b, None)].into_iter());
+        w.update([(&a, one), (&b, None)].into_iter());
+        assert!(w.of("b") == first && w.of("a") != first);
+        // On another display, or on none: windows of their own.
+        let n = w.of("a");
+        w.update([(&b, two)].into_iter());
+        w.update([(&a, one), (&b, two)].into_iter());
+        assert!(![n, first].contains(&w.of("a")));
+    }
 
     #[test]
     fn zones() {
