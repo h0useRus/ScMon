@@ -405,7 +405,6 @@ impl Layout {
         if self.device.is_some() {
             return self.normalize_device();
         }
-        self.one_default();
         // The classic screens of earlier versions are gone (their blocks with them).
         self.screens.retain(|s| !RETIRED.contains(&s.id.as_str()));
         // Built-in screens new in this version, when none of their blocks is placed yet.
@@ -495,6 +494,7 @@ impl Layout {
             .into_iter()
             .filter(|f| self.find(&f.id).is_some() && once.insert(f.id.clone()))
             .collect();
+        self.one_default();
     }
 
     /// The default layout; the user's canvases stay, they hold none of its blocks.
@@ -594,12 +594,14 @@ impl Layout {
 
     /// Which screens are to be seen where the player is (`None`: not known, all). The main
     /// window is never left empty: with none of its screens for that place it has all of them.
+    /// The default screen of a display counts where its window is open.
     pub fn seen(&self, travel: Option<&Travel>) -> Vec<bool> {
         let fits = |s: &Screen| travel.is_none_or(|t| s.places.has(t));
         let any = self.screens.iter().any(|s| !s.detached && fits(s));
         self.screens
             .iter()
-            .map(|s| fits(s) || !s.detached && !any)
+            .zip(self.windows(travel, None))
+            .map(|(s, open)| fits(s) || open || !s.detached && !any)
             .collect()
     }
 
@@ -1321,6 +1323,8 @@ mod tests {
         // It leaves: another one takes over.
         l.apply(Op::Detach(2, false));
         assert!(l.screens[0].default && !l.screens[1].default && !l.screens[2].default);
+        // It has a tab where its window is open.
+        assert!(l.seen(Some(&Travel::SHIP_CREW))[0]);
         // As saved by an earlier version: without any.
         l.screens[0].default = false;
         l.normalize();

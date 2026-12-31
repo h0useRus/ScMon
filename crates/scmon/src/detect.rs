@@ -5,6 +5,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -290,6 +291,11 @@ pub async fn run(hub: Arc<Hub>) {
         // for it, no second reader. Only while its switch can be seen: one left on must not hide
         // the game from a player.
         let simulation = game.assume_running && hub.settings().general.developer;
+        let alive = !simulation
+            && sys
+                .processes_by_exact_name(EXE.as_ref())
+                .any(|p| game_exe(p).is_some());
+        hub.game_alive.store(alive, Ordering::Relaxed);
         let found = sys
             .processes_by_exact_name(EXE.as_ref())
             .filter(|_| !simulation)

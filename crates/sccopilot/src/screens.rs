@@ -31,6 +31,8 @@ pub struct Dragged(pub String);
 pub struct Windows {
     open: HashMap<String, Window>,
     last: u64,
+    /// Since the app began.
+    began: Option<Instant>,
 }
 
 struct Window {
@@ -45,6 +47,9 @@ struct Window {
     seen: Option<Instant>,
 }
 
+/// So long after its start the app's first windows are those that come with the game.
+const BEGINS: Duration = Duration::from_secs(15);
+
 impl Windows {
     /// `open`: the screens that are to be seen, with the display each fills. `with_game`: the
     /// game started the app, the first windows go on slowly.
@@ -52,8 +57,11 @@ impl Windows {
         &mut self,
         open: impl Iterator<Item = (&'a String, Option<[f32; 4]>)>,
         with_game: bool,
+        now: Instant,
     ) {
-        let slow = with_game && self.last == 0;
+        // Not the first one much later, opened by hand.
+        let began = *self.began.get_or_insert(now);
+        let slow = with_game && self.last == 0 && now.duration_since(began) < BEGINS;
         let mut old = std::mem::take(&mut self.open);
         let (stay, new): (Vec<_>, Vec<_>) = open.partition(|(id, _)| old.contains_key(*id));
         for (id, display) in stay {
@@ -469,7 +477,7 @@ impl CoPilot {
     }
 
     /// The place of a block that is in its own window: a click brings the window forward.
-    fn floating_place(&self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
+    fn floating_place(&mut self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
         let resp = ui
             .interact(r, Id::unique(("block-away", id)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -513,6 +521,8 @@ impl CoPilot {
         if resp.clicked() {
             ui.ctx()
                 .send_viewport_cmd_to(block_viewport(id), egui::ViewportCommand::Focus);
+            // One that did not come with the game comes now.
+            self.open_too(id.to_string());
         }
         resp.context_menu(|ui| {
             let text = format!("{}  {}", icon::ARROW_SQUARE_IN, self.tr("block-dock"));
@@ -661,7 +671,10 @@ impl CoPilot {
                 .wrap(),
             );
             ui.add_space(4.0);
-            self.place_table(ui, ops);
+            // Wider than a small window.
+            egui::ScrollArea::horizontal()
+                .id_salt("place-table-wide")
+                .show(ui, |ui| self.place_table(ui, ops));
             ui.add_space(4.0);
             let row = vec2(ui.available_width(), 34.0);
             let line = egui::Layout::left_to_right(egui::Align::Center);
@@ -757,7 +770,7 @@ impl CoPilot {
         let all = self.settings.layout.screens.iter().zip(&open);
         let open_now = all.filter(|(_, o)| **o).map(|(s, _)| (&s.id, s.display));
         let now = Instant::now();
-        self.windows.update(open_now, self.presence.with_game);
+        self.windows.update(open_now, self.presence.with_game, now);
         for si in screens {
             let s = &self.settings.layout.screens[si];
             let Some(vid) = self.windows.of(&s.id) else {
@@ -1259,7 +1272,7 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let mut w = Windows::default();
-        w.update([(&a, one)].into_iter(), true);
+        w.update([(&a, one)].into_iter(), true, at(0));
         // Drawn before it is seen, and only then it goes on.
         if crate::platform::HIDES_MAIN {
             assert!(!w.ready("a", at(0)) && !w.ready("a", at(200)));
@@ -1272,14 +1285,19 @@ mod tests {
         ));
         assert_eq!(w.phase("a", None, at(2000)), None);
         // Another in its place, and one more: at once.
-        w.update([(&b, one), (&c, None)].into_iter(), true);
+        w.update([(&b, one), (&c, None)].into_iter(), true, at(3000));
         assert_eq!(w.phase("b", None, at(3010)), None);
         assert_eq!(w.phase("c", None, at(3010)), None);
         let off = w.phase("b", Some(at(4000)), at(4100));
         assert!(matches!(off, Some(crt::Phase::Off(_))));
+        // The first one long after the start.
+        let mut w = Windows::default();
+        w.update([].into_iter(), true, at(0));
+        w.update([(&a, one)].into_iter(), true, at(60_000));
+        assert_eq!(w.phase("a", None, at(60_010)), None);
         // Started by hand.
         let mut w = Windows::default();
-        w.update([(&a, one)].into_iter(), false);
+        w.update([(&a, one)].into_iter(), false, at(0));
         assert_eq!(w.phase("a", None, at(10)), None);
     }
 
@@ -1289,7 +1307,7 @@ mod tests {
         let (one, two) = (Some([0.0; 4]), Some([1.0; 4]));
         let mut w = Windows::default();
         let update = |w: &mut Windows, open: &[(&String, Option<[f32; 4]>)]| {
-            w.update(open.iter().copied(), false);
+            w.update(open.iter().copied(), false, Instant::now());
         };
         update(&mut w, &[(&a, one)]);
         let first = w.of("a");

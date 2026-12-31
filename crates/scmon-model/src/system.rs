@@ -24,6 +24,7 @@ pub struct SystemStatus {
     pub status: LinkStatus,
     /// Why the status is what it is (always set for red).
     pub reason: Option<String>,
+    /// A game runs, of whatever channel.
     pub game_running: bool,
     pub telemetry_connected: bool,
     /// Telemetry frames per second over the last seconds.

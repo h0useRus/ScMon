@@ -76,7 +76,9 @@ pub async fn run(hub: Arc<Hub>) {
             .flatten()
             .map(|e| format!("forwarding: {e}"));
         let inputs = Inputs {
-            game_running: client.running || settings.game.assume_running,
+            // Taken for running only while its switch can be seen, as in detect.rs.
+            game_running: client.running
+                || settings.game.assume_running && settings.general.developer,
             connected: link.connected,
             last_frame_age: link.last_frame.map(|t| t.elapsed()),
             link_error: link.error.as_deref(),
@@ -88,7 +90,8 @@ pub async fn run(hub: Arc<Hub>) {
         let next = SystemStatus {
             status,
             reason,
-            game_running: inputs.game_running,
+            // One of another channel than the chosen one runs all the same.
+            game_running: inputs.game_running || hub.game_alive.load(Ordering::Relaxed),
             telemetry_connected: link.connected,
             frame_rate_hz: if flowing {
                 (rate * 100.0).round() / 100.0
@@ -104,6 +107,7 @@ pub async fn run(hub: Arc<Hub>) {
         hub.status.send_if_modified(|cur| {
             let changed = cur.status != next.status
                 || cur.reason != next.reason
+                || cur.game_running != next.game_running
                 || cur.frame_rate_hz != next.frame_rate_hz
                 || cur.units != next.units
                 || cur.uptime_s != next.uptime_s;
