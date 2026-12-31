@@ -1,6 +1,7 @@
 //! Debug builds only: with `SCCOPILOT_SHOTS=30|flight.png|mfds|navigation,status;...` the dashboard
 //! takes the pictures of the website (tools/promo/shots.ps1) and closes: seconds after the first
-//! telemetry, file, screen, the pages of the two MFDs.
+//! telemetry, file, screen (`edit`: in the layout editor, `settings`: the settings open; none: the one
+//! shown), the pages of the two MFDs.
 
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -23,6 +24,10 @@ pub struct Shots {
     left: Vec<Shot>,
     start: Option<Instant>,
     asked: Option<Receiver<Arc<egui::ColorImage>>>,
+    /// `SCCOPILOT_DRAG=x,y,x,y`: in the editor the pointer pressed and dragged from there to there,
+    /// and how far that is.
+    drag: Vec<f32>,
+    step: usize,
 }
 
 impl Shots {
@@ -54,7 +59,38 @@ impl Shots {
             left,
             start: None,
             asked: None,
+            drag: std::env::var("SCCOPILOT_DRAG")
+                .map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect())
+                .unwrap_or_default(),
+            step: 0,
         })
+    }
+
+    pub fn drag(&mut self) -> Vec<egui::Event> {
+        let (Some(shot), Ok([x, y, to_x, to_y])) =
+            (self.left.last(), <[f32; 4]>::try_from(self.drag.clone()))
+        else {
+            return Vec::new();
+        };
+        let shown = self
+            .start
+            .is_some_and(|s| s.elapsed() + SETTLE / 2 > shot.at);
+        if shot.screen != "edit" || !shown {
+            return Vec::new();
+        }
+        self.step += 1;
+        let k = (self.step as f32 / 20.0).min(1.0);
+        let pos = egui::pos2(x + (to_x - x) * k, y + (to_y - y) * k);
+        let mut events = vec![egui::Event::PointerMoved(pos)];
+        if self.step == 1 {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            });
+        }
+        events
     }
 
     pub fn step(&mut self, app: &mut CoPilot, ctx: &egui::Context) {
@@ -74,6 +110,12 @@ impl Shots {
         let screens = &app.settings.layout.screens;
         if let Some(i) = screens.iter().position(|s| s.id == shot.screen) {
             app.screen = i;
+        }
+        app.editing = shot.screen == "edit";
+        if shot.screen != "settings" {
+            app.show_settings = false;
+        } else if !app.show_settings {
+            app.open_settings();
         }
         for (mfd, page) in crate::actions::MFDS.iter().zip(&shot.pages) {
             app.mfd_pages.insert(mfd, *page);

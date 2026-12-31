@@ -17,6 +17,7 @@ mod film;
 #[cfg(any(test, feature = "globe"))]
 #[cfg_attr(not(feature = "globe"), allow(dead_code))]
 mod globe;
+mod guides;
 mod interaction;
 mod layout;
 mod messages;

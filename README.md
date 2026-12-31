@@ -81,7 +81,8 @@ lights, landing gear, power, IFCS assists, quantum drive.
 
   Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
   On a canvas, a screen for a display of any shape, you place single elements freely: MFDs, ship buttons, warning lamps,
-  charts, the clock, the session, the biometrics and the player's data one by one.
+  charts, the clock, the session, the biometrics and the player's data one by one, with guide lines that help to align them.
+  Tick for each screen where it is shown: on foot, in a ship, in a ground vehicle. On Windows it can keep the screen saver off.
 
 <p align="center">
   <img src="site/img/copilot-onfoot.png" width="860" alt="SC Co-Pilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">

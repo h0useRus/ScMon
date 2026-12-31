@@ -142,6 +142,46 @@ mod tests {
     }
 
     #[test]
+    fn the_dashboard_turns_with_the_player() {
+        use crate::layout::{Op, Places};
+        use scmon_model::Travel;
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx);
+        let mut app = CoPilot::new(&cc, Default::default());
+        let go = |app: &mut CoPilot, travel: Option<Travel>| {
+            let player = Player {
+                travel,
+                ..Default::default()
+            };
+            let player = serde_json::json!({"data": player, "meta": scmon_model::Meta::default()});
+            app.live.values.insert("player".into(), player);
+            app.follow_travel();
+        };
+        let l = &mut app.settings.layout;
+        // Screen 0 for the seat, a new one for walking.
+        l.screens[0].places.foot = false;
+        l.apply(Op::AddScreen(String::new()));
+        let foot = l.screens.len() - 1;
+        l.screens[foot].places = Places {
+            foot: true,
+            ship: false,
+            ground: false,
+        };
+        go(&mut app, Some(Travel::Ship));
+        assert_eq!(app.shown_screen(), Some(0));
+        go(&mut app, Some(Travel::Foot));
+        assert_eq!(app.shown_screen(), Some(foot));
+        // The menus change nothing, nor does the editor turn away from what is edited.
+        go(&mut app, None);
+        assert_eq!(app.shown_screen(), Some(foot));
+        app.editing = true;
+        go(&mut app, Some(Travel::Ship));
+        assert_eq!(app.shown_screen(), Some(foot));
+        app.editing = false;
+        assert_eq!(app.shown_screen(), Some(0));
+    }
+
+    #[test]
     fn the_seat_has_its_page_again() {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx);

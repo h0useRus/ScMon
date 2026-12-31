@@ -56,7 +56,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   threshold, Test). settings.rs takes over what the user had set
   in ScCoPilot before 0.4 as long as there is no `[messages]`;
   overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
-  panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
+  panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is to be seen (`platform::window_seen`: not covered, also without the focus) and put back on top
+  when it fell behind (`raise_overlays`, every tick); places
   are fractions of the free space in the game's window (scmon-model overlay.rs), app/overlay.rs its page with the layout
   editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey;
   Win+Alt+O, on Windows never with Ctrl, an action key in the game).
@@ -92,6 +93,9 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   viewports), widgets.rs painter widgets.
   canvas.rs a canvas, a screen of the user's with elements placed freely (`Screen.canvas`): MFDs (always square, each its
   own page), the blocks, single buttons, lamps, charts, the clock, the cards of session-info and the parts of the BIOMETRICS and PLAYER pages (bio.rs, playerview.rs `part`), each as often as wanted; snapping, the `wide` template;
+  `Screen.places` = where a screen is shown (on foot, ship, ground: ScMon's `Player.travel`); app.rs `follow_travel` turns to it.
+  guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the
+  property `Gobloon.KeepScreenOn`.
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
   never takes the keyboard from the game (`platform::passive`) and a finger does not move it.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
