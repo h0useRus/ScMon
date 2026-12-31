@@ -179,6 +179,20 @@ mod tests {
         assert_eq!(app.shown_screen(), Some(foot));
         app.editing = false;
         assert_eq!(app.shown_screen(), Some(0));
+
+        // Back to the screen that was shown, though no tab was clicked.
+        app.travel = None;
+        app.tabs.clear();
+        app.settings.page = app.settings.layout.screens[1].id.clone();
+        go(&mut app, Some(Travel::Ship));
+        assert_eq!(app.shown_screen(), Some(1));
+        go(&mut app, Some(Travel::Foot));
+        assert_eq!(app.shown_screen(), Some(foot));
+        go(&mut app, Some(Travel::Ship));
+        assert_eq!(app.shown_screen(), Some(1));
+        // A tick set: the screen made for it comes first again.
+        app.apply_ops(vec![Op::Show(1, Travel::Ground, false)]);
+        assert!(app.tabs.is_empty());
     }
 
     #[test]

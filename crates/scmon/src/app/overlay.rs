@@ -373,8 +373,7 @@ impl ScMonApp {
 
     /// Where to draw: the game's picture, all of its screen when it is borderless, while it is to
     /// be seen, also when a window beside it has the focus. While editing that too if the game
-    /// runs, else the screen with this window, as with
-    /// the simulated game.
+    /// runs, else the screen with this window, as with the simulated game.
     fn overlay_screen(&self, editing: bool, simulated: bool) -> Option<Seen> {
         let whole = |picture| Seen {
             picture,

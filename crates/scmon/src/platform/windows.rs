@@ -230,6 +230,10 @@ pub fn window_seen(pid: u32) -> Option<super::Seen> {
         });
     }
     let hwnd = largest_window(pid)?;
+    // On another virtual desktop.
+    if cloaked(hwnd) {
+        return None;
+    }
     let picture = inside_of(hwnd)?;
     let above = windows_above(hwnd);
     let free = !above.iter().any(|(_, r)| picture.covered_by(r));
@@ -271,11 +275,37 @@ pub fn raise_overlays(pid: u32) -> bool {
     raised
 }
 
-/// The windows to be seen over this one, with their programs: not ours, none a click goes
-/// through (other overlays).
+/// Hidden by Windows, though it counts as visible: on another virtual desktop, or a store app in
+/// the background.
+fn cloaked(hwnd: HWND) -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    let mut how = 0u32;
+    // SAFETY: a query into a u32 of the size given.
+    let _ = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut how).cast(), 4) };
+    how != 0
+}
+
+/// Whether it is one of the overlay's windows.
+fn is_overlay(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowThreadProcessId, InternalGetWindowText,
+    };
+    let (mut pid, mut title) = (0, [0u16; 32]);
+    // SAFETY: queries. Asked from the scan's thread too: this one never waits for the window's.
+    let n = unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != std::process::id() {
+            return false;
+        }
+        InternalGetWindowText(hwnd, &mut title).max(0) as usize
+    };
+    String::from_utf16_lossy(&title[..n]) == super::OVERLAY_TITLE
+}
+
+/// The windows to be seen over this one, with their programs: not the overlay's, none a click
+/// goes through (other overlays).
 fn windows_above(hwnd: HWND) -> Vec<(u32, super::Screen)> {
     use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows::Win32::UI::WindowsAndMessaging::{
         GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowRect,
         GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TRANSPARENT,
@@ -293,15 +323,12 @@ fn windows_above(hwnd: HWND) -> Vec<(u32, super::Screen)> {
             if !IsWindowVisible(at).as_bool() || IsIconic(at).as_bool() {
                 continue;
             }
-            // Store apps in the background and other desktops.
-            let mut cloaked = 0u32;
-            let _ = DwmGetWindowAttribute(at, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
             let style = GetWindowLongPtrW(at, GWL_EXSTYLE) as u32;
             let (mut pid, mut r) = (0, RECT::default());
             GetWindowThreadProcessId(at, Some(&mut pid));
-            if cloaked == 0
+            if !cloaked(at)
                 && style & WS_EX_TRANSPARENT.0 == 0
-                && pid != std::process::id()
+                && !is_overlay(at)
                 && GetWindowRect(at, &mut r).is_ok()
             {
                 let area = super::Screen {
@@ -399,25 +426,14 @@ pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
 /// The overlay's windows and where they are, whether or not they are on top now.
 fn own_overlays() -> Vec<(HWND, windows::Win32::Foundation::RECT)> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowRect, GetWindowThreadProcessId, InternalGetWindowText,
-        IsWindowVisible,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, IsWindowVisible};
     unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
         // SAFETY: `found` is the vector below, alive during EnumWindows and used by nothing
         // else meanwhile; the rest are queries.
         unsafe {
-            let (mut pid, mut r) = (0, RECT::default());
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            let named = || {
-                let mut title = [0u16; 32];
-                // Asked from the scan's thread too: this one never waits for the window's.
-                let n = InternalGetWindowText(hwnd, &mut title).max(0) as usize;
-                String::from_utf16_lossy(&title[..n]) == super::OVERLAY_TITLE
-            };
-            if pid == std::process::id()
-                && IsWindowVisible(hwnd).as_bool()
-                && named()
+            let mut r = RECT::default();
+            if IsWindowVisible(hwnd).as_bool()
+                && is_overlay(hwnd)
                 && GetWindowRect(hwnd, &mut r).is_ok()
             {
                 (*(found.0 as *mut Vec<(HWND, RECT)>)).push((hwnd, r));

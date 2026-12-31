@@ -200,7 +200,11 @@ pub struct CoPilot {
     /// How the player gets about, the last ScMon said; `None`: nothing yet, or an older ScMon.
     pub travel: Option<Travel>,
     /// The screen last chosen in each.
-    tabs: std::collections::HashMap<Travel, String>,
+    pub tabs: std::collections::HashMap<Travel, String>,
+    /// The tab whose menu is open: it stays while the ticks in it are set.
+    menu_tab: Option<String>,
+    /// The screens whose own windows are full screen, also when they open again.
+    pub full_windows: std::collections::HashSet<String>,
     /// What Windows was last told of keeping the screens on.
     screen_kept: Option<(bool, Instant)>,
     /// Those turned to on foot: back in the seat the MFD has its page of before.
@@ -344,6 +348,8 @@ impl CoPilot {
             left_seat: false,
             travel: None,
             tabs: Default::default(),
+            menu_tab: None,
+            full_windows: Default::default(),
             screen_kept: None,
             foot_pages: Default::default(),
             history: Default::default(),
@@ -735,6 +741,13 @@ impl CoPilot {
         let Some(travel) = travel.travel.filter(|t| self.travel != Some(*t)) else {
             return;
         };
+        // Back there later: the screen that is shown now, chosen by a click or not.
+        if let Some(before) = self.travel.filter(|_| !self.editing)
+            && let Some(si) = self.shown_screen()
+        {
+            let id = self.settings.layout.screens[si].id.clone();
+            self.tabs.insert(before, id);
+        }
         let first = self.travel.replace(travel).is_none();
         if self.editing {
             return;
@@ -821,10 +834,10 @@ impl CoPilot {
         let shown = self.shown_screen();
         let seen = self.screens_seen();
         for (si, seen) in seen.into_iter().enumerate() {
-            if !seen {
+            let s = &self.settings.layout.screens[si];
+            if !seen && self.menu_tab.as_ref() != Some(&s.id) {
                 continue;
             }
-            let s = &self.settings.layout.screens[si];
             let glyph = self.screen_glyph(si);
             let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
             let mut caption = self.screen_name(si);
@@ -855,7 +868,10 @@ impl CoPilot {
             if let Some(d) = resp.dnd_release_payload::<Dragged>() {
                 ops.push(Op::Move(d.0.clone(), Target::Screen(si)));
             }
-            resp.context_menu(|ui| {
+            // A click on a tick or in the name leaves it open.
+            let menu = egui::Popup::context_menu(&resp)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let menu = menu.show(|ui| {
                 let (glyph, key) = if detached {
                     (icon::ARROW_SQUARE_IN, "screen-dock")
                 } else {
@@ -905,6 +921,11 @@ impl CoPilot {
                     }
                 }
             });
+            if menu.is_some() {
+                self.menu_tab = Some(sid);
+            } else if self.menu_tab.as_ref() == Some(&sid) {
+                self.menu_tab = None;
+            }
         }
         // Renaming a built-in screen to its own name keeps it translated.
         for op in &mut ops {

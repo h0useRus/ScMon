@@ -55,6 +55,10 @@ impl CoPilot {
         let count = self.settings.layout.screens.len();
         for op in ops {
             let canvas = matches!(op, Op::AddCanvas(..));
+            // Chosen anew where each is shown: what was used where before no longer counts.
+            if matches!(op, Op::Show(..)) {
+                self.tabs.clear();
+            }
             changed |= self.settings.layout.apply(op);
             if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
                 self.forget_canvas(&id);
@@ -635,6 +639,9 @@ impl CoPilot {
                 Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w, h]),
                 None => b.with_inner_size([1100.0, 720.0]),
             };
+            if self.full_windows.contains(&s.id) {
+                b = b.with_fullscreen(true);
+            }
             let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             // The window that fills a display is put there, wherever Windows moves it meanwhile.
@@ -674,7 +681,13 @@ impl CoPilot {
                     )
                 });
                 let rect = outer.zip(inner);
+                if fullscreen {
+                    self.full_windows.insert(sid.clone());
+                } else {
+                    self.full_windows.remove(&sid);
+                }
                 if close {
+                    self.full_windows.remove(&sid);
                     ops.push(Op::Detach(si, false));
                 }
                 if f11 {

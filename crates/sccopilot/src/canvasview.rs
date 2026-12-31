@@ -686,7 +686,10 @@ impl CoPilot {
         child.set_clip_rect(to_global.inverse() * tile.intersect(ui.clip_rect()));
         let key = (kind == MFD).then(|| mfd_key("list", 0));
         // It is only a picture: nothing in it does anything.
+        // Nor does a list in it take the wheel from the one it lies in.
+        let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
         self.element(&mut child, r, kind, key, shared, &mut Vec::new());
+        ui.input_mut(|i| i.smooth_scroll_delta = wheel);
         // Over what the element itself takes.
         let resp = child
             .interact(
