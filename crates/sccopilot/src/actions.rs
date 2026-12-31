@@ -187,7 +187,7 @@ mod tests {
         go(&mut app, Some(Travel::SHIP_PILOT));
         assert_eq!(app.shown_screen(), Some(1));
         // A tick set: the screen made for it comes first again.
-        app.apply_ops(vec![Op::Show(1, Places::only(&[Travel::SHIP_PILOT]))]);
+        app.apply_ops(vec![Op::Show(1, Travel::FOOT, false, Travel::ALL.to_vec())]);
         assert!(app.tabs.is_empty());
     }
 

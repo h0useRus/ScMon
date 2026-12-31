@@ -111,6 +111,23 @@ pub const PLAYER: [(&str, &str); 6] = [
     ("player.contract", "CONTRACT"),
     ("player.journal", "JOURNAL"),
 ];
+/// The parts of the WEAPONS page one by one: its settings in the order of
+/// [crate::weaponsview::SETTINGS], then the rest in the order of `one_weapons`.
+pub const WEAPONS: [(&str, &str); 13] = [
+    ("weapons.gimbal-lock", "GIMBAL LOCK"),
+    ("weapons.stagger", "STAGGER"),
+    ("weapons.lag-pips", "LAG PIPS"),
+    ("weapons.single-pips", "SINGLE PIPS"),
+    ("weapons.fade-pips", "FADE PIPS"),
+    ("weapons.precision-lines", "PREC LINES"),
+    ("weapons.magnified-ui", "MAG UI"),
+    ("weapons.convergence", "CONVERGE"),
+    ("weapons.mode", "MASTER MODE"),
+    ("weapons.decoy", "DECOY"),
+    ("weapons.noise", "NOISE"),
+    ("weapons.preset", "PRESET"),
+    ("weapons.list", "WEAPONS LIST"),
+];
 
 /// Kinds that send one of the player's actions: `tap.<the game's action>`.
 pub const TAP: &str = "tap.";
@@ -155,6 +172,13 @@ pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
         Some(_) => return Some(([240.0, 120.0], [420.0, 300.0])),
         None => {}
     }
+    match WEAPONS.iter().position(|(id, _)| *id == kind) {
+        Some(0..=8) => return Some(([70.0, 40.0], [160.0, 80.0])),
+        Some(9 | 10) => return Some(([60.0, 50.0], [110.0, 100.0])),
+        Some(11) => return Some(([120.0, 44.0], [260.0, 80.0])),
+        Some(_) => return Some(([200.0, 90.0], [420.0, 240.0])),
+        None => {}
+    }
     let action = kind.strip_prefix(TAP)?;
     crate::interaction::item(action).map(|_| ([60.0, 50.0], [110.0, 100.0]))
 }
@@ -164,7 +188,8 @@ pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
 pub struct Element {
     /// Its number on this canvas.
     pub id: u32,
-    /// [MFD], a block's id, one of [SHIP], [LAMPS], [CHARTS], [INFO], [BIO] or [PLAYER], or [TAP] with an action.
+    /// [MFD], a block's id, one of [SHIP], [LAMPS], [CHARTS], [INFO], [BIO], [PLAYER]
+    /// or [WEAPONS], or [TAP] with an action.
     pub kind: String,
     /// The page an MFD starts on ([page_id]).
     #[serde(skip_serializing_if = "String::is_empty")]

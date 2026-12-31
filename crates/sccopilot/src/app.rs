@@ -182,6 +182,8 @@ pub struct CoPilot {
     pub screen: usize,
     /// The layout editor is on.
     pub editing: bool,
+    /// The editor is open; the main window's screen of before.
+    edited: Option<Option<String>>,
     /// The screen whose window is held by hand (dragged or resized), and where it was then.
     pub by_hand: Option<(String, Option<[f32; 4]>)>,
     /// The canvas editor ([crate::canvasview]).
@@ -335,6 +337,7 @@ impl CoPilot {
         Self {
             screen,
             editing: cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_EDIT").is_some(),
+            edited: None,
             by_hand: None,
             editor: Default::default(),
             bare: false,
@@ -696,7 +699,8 @@ impl CoPilot {
                         .clicked()
                     && let Some(si) = self.shown_screen()
                 {
-                    self.apply_ops(vec![Op::Detach(si, true)]);
+                    let detached = self.settings.layout.screens[si].detached;
+                    self.apply_ops(vec![Op::Detach(si, !detached)]);
                 }
                 let edit_glyph = if self.editing {
                     icon::CHECK
@@ -740,15 +744,47 @@ impl CoPilot {
         self.settings.layout.seen(travel)
     }
 
-    /// The screen the main window shows: the chosen one, or the first not in its own window.
+    /// The screen the main window shows: the chosen one, or the first not in its own window; in
+    /// the editor the one that is edited, also one in a window of its own.
     pub fn shown_screen(&self) -> Option<usize> {
         let screens = &self.settings.layout.screens;
         let seen = self.screens_seen();
-        let here = |si: usize| seen[si] && !screens[si].detached;
+        let here = |si: usize| seen[si] && (self.editing || !screens[si].detached);
         if self.screen < screens.len() && here(self.screen) {
             return Some(self.screen);
         }
         (0..screens.len()).find(|si| here(*si))
+    }
+
+    /// The editor opens with the screen last edited or chosen, else with the canvas that is to
+    /// be seen now; closed, the main window has its screen of before again.
+    fn follow_editing(&mut self) {
+        if crate::MOBILE || self.editing == self.edited.is_some() {
+            return;
+        }
+        let screens = &self.settings.layout.screens;
+        let find = |id: &String| screens.iter().position(|s| s.id == *id);
+        if !self.editing {
+            let before = self.edited.take().flatten();
+            self.editor.canvas = screens.get(self.screen).map(|s| s.id.clone());
+            if let Some(si) = before.as_ref().and_then(find) {
+                self.turn(si);
+            }
+            return;
+        }
+        let docked = |si: &usize| !screens[*si].detached;
+        let now = Some(self.screen).filter(|si| *si < screens.len() && docked(si));
+        let now = now.or_else(|| (0..screens.len()).find(docked));
+        let canvas = |si: &usize| screens[*si].canvas.is_some();
+        let open = self.settings.layout.windows(self.travel.as_ref(), None);
+        let last = self.editor.canvas.as_ref().and_then(find);
+        let to = last
+            .or(now.filter(canvas))
+            .or_else(|| (0..screens.len()).find(|si| open[*si] && canvas(si)));
+        self.edited = Some(now.map(|si| screens[si].id.clone()));
+        if let Some(si) = to {
+            self.screen = si;
+        }
     }
 
     fn turn(&mut self, si: usize) {
@@ -756,7 +792,6 @@ impl CoPilot {
             return;
         };
         self.settings.page = s.id.clone();
-        self.editor.canvas = Some(s.id.clone());
         self.screen = si;
     }
 
@@ -993,62 +1028,219 @@ impl CoPilot {
         self.screen_kept = Some((on, Instant::now()));
     }
 
-    /// The ticks that say where screen `si` is shown.
-    pub(crate) fn place_ticks(&self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
-        let places = &self.settings.layout.screens[si].places;
+    /// The places there are for the screens, in groups: `ship_pilot` is the pilot of the ship.
+    fn place_groups(&self) -> (Vec<Travel>, Vec<(String, Vec<Travel>)>) {
         let known = self.devices.places();
+        let mut all = known.clone();
         // Those of the profile that ScMon does not name (now) too.
-        let more = places.names().iter().filter(|t| !known.contains(t));
-        // `ship_pilot`: the pilot in the group of the ship.
-        let mut groups: Vec<(&str, Vec<(&str, &Travel)>)> = Vec::new();
-        for t in known.iter().chain(more) {
-            let (group, name) = match t.name().split_once('_') {
-                Some((group, name)) if group != "on" => (group, name),
-                _ => ("", t.name()),
-            };
-            match groups.iter_mut().find(|g| g.0 == group) {
-                Some(g) => g.1.push((name, t)),
-                None => groups.push((group, vec![(name, t)])),
+        for t in self
+            .settings
+            .layout
+            .screens
+            .iter()
+            .flat_map(|s| s.places.names())
+        {
+            if !all.contains(t) {
+                all.push(t.clone());
             }
         }
-        let mut tick = |ui: &mut egui::Ui, name: &str, t: &Travel| {
-            let mut on = places.has(t);
-            if sc_ui::tick(ui, &mut on, &self.place_name(name), col::text())
-                .on_hover_text(self.tr("place-hint"))
-                .changed()
-            {
-                ops.push(Op::Show(si, places.with(t, on, &known)));
+        let mut groups: Vec<(String, Vec<Travel>)> = Vec::new();
+        for t in all {
+            let group = match t.name().split_once('_') {
+                Some((group, _)) if group != "on" => group.to_string(),
+                _ => String::new(),
+            };
+            match groups.iter_mut().find(|g| g.0 == group) {
+                Some(g) => g.1.push(t),
+                None => groups.push((group, vec![t])),
             }
+        }
+        (known, groups)
+    }
+
+    fn group_caption(&self, group: &str) -> String {
+        let glyph = match group {
+            "ship" => icon::AIRPLANE_TILT,
+            "vehicle" => icon::JEEP,
+            _ => icon::SQUARES_FOUR,
         };
-        for (group, ticks) in groups {
-            if group.is_empty() {
-                for (name, t) in ticks {
-                    tick(ui, name, t);
+        format!("{glyph}  {}", self.place_name(group))
+    }
+
+    /// In its group: `ship_pilot` is just the pilot.
+    fn short_place(&self, group: &str, t: &Travel) -> String {
+        let name = t.name();
+        let name = match group {
+            "" => name,
+            _ => name.split_once('_').map_or(name, |n| n.1),
+        };
+        self.place_name(name)
+    }
+
+    /// The ticks that say where screen `si` is shown, in the menu of its tab.
+    fn place_ticks(&self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
+        let (known, groups) = self.place_groups();
+        for (group, places) in groups {
+            let mut ticks = |ui: &mut egui::Ui| {
+                for t in &places {
+                    let mut on = self.settings.layout.shown_at(si, t);
+                    if sc_ui::tick(ui, &mut on, &self.short_place(&group, t), col::text())
+                        .on_hover_text(self.tr("place-hint"))
+                        .changed()
+                    {
+                        ops.push(Op::Show(si, t.clone(), on, known.clone()));
+                    }
                 }
+            };
+            if group.is_empty() {
+                ticks(ui);
                 continue;
             }
-            let glyph = match group {
-                "ship" => icon::AIRPLANE_TILT,
-                "vehicle" => icon::JEEP,
-                _ => icon::SQUARES_FOUR,
-            };
-            let caption = format!("{glyph}  {}", self.place_name(group));
-            let caption = RichText::new(caption).color(col::accent()).size(12.0);
-            let row = ui.layout().is_horizontal();
+            let caption = RichText::new(self.group_caption(&group));
             sc_ui::boxed(ui, 4, egui::Margin::symmetric(8, 3), |ui| {
-                // Under each other in a menu, in one line below the canvas.
-                if !row {
-                    ui.label(caption.clone());
-                }
-                ui.horizontal(|ui| {
-                    if row {
-                        ui.label(caption);
-                    }
-                    for (name, t) in ticks {
-                        tick(ui, name, t);
-                    }
-                });
+                ui.label(caption.color(col::accent()).size(12.0));
+                ui.horizontal(ticks);
             });
+        }
+    }
+
+    /// In the editor: every screen with where it is and when it is shown. A click on one edits
+    /// it.
+    pub(crate) fn place_table(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+        const NAME: f32 = 170.0;
+        const WHERE: f32 = 170.0;
+        const CELL: f32 = 72.0;
+        const ROW: f32 = 23.0;
+        const GAP: f32 = 10.0;
+        let (known, groups) = self.place_groups();
+        let count: usize = groups.iter().map(|g| g.1.len()).sum();
+        let width = NAME + WHERE + CELL * count as f32 + GAP * groups.len() as f32;
+        let names = self.screen_names();
+        let (edited, travel) = (self.shown_screen(), self.travel.clone());
+        // Where each column begins.
+        let mut columns: Vec<(f32, String, Travel)> = Vec::new();
+        let (head, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
+        let p = ui.painter().clone();
+        let text = |at: egui::Pos2, align: Align2, text: String, size: f32, color: Color32| {
+            p.text(at, align, text, FontId::proportional(size), color);
+        };
+        let left = |y: f32| pos2(head.left() + 8.0, y);
+        text(
+            left(head.bottom() - 9.0),
+            Align2::LEFT_CENTER,
+            self.tr("place-table"),
+            12.0,
+            col::muted(),
+        );
+        let mut x = head.left() + NAME + WHERE;
+        for (group, places) in &groups {
+            x += GAP;
+            let wide = CELL * places.len() as f32;
+            if !group.is_empty() {
+                let at = pos2(x + wide / 2.0, head.top() + 8.0);
+                let caption = self.group_caption(group);
+                text(at, Align2::CENTER_CENTER, caption, 12.0, col::accent());
+            }
+            for t in places {
+                let name = self.short_place(group, t);
+                let now = travel.as_ref() == Some(t);
+                let color = if now { col::glow() } else { col::muted() };
+                let at = pos2(x + CELL / 2.0, head.bottom() - 9.0);
+                text(at, Align2::CENTER_CENTER, name.clone(), 12.0, color);
+                columns.push((x, name, t.clone()));
+                x += CELL;
+            }
+        }
+        let rows = names.len() as f32 * (ROW + 2.0);
+        let mut chosen = None;
+        egui::ScrollArea::vertical()
+            .id_salt("place-table")
+            .max_height(6.5 * (ROW + 2.0))
+            .auto_shrink([true, true])
+            .show(ui, |ui| {
+                let (all, _) = ui.allocate_exact_size(vec2(width, rows), Sense::hover());
+                let p = ui.painter().clone();
+                // Where the player is now.
+                if let Some((x, ..)) = columns.iter().find(|c| travel.as_ref() == Some(&c.2)) {
+                    let now = egui::Rect::from_min_size(pos2(*x, all.top()), vec2(CELL, rows));
+                    p.rect_filled(now, 3.0, col::glow().gamma_multiply(0.08));
+                }
+                for (si, name) in names.iter().enumerate() {
+                    let y = all.top() + si as f32 * (ROW + 2.0);
+                    let row = egui::Rect::from_min_size(pos2(all.left(), y), vec2(width, ROW));
+                    let id = &self.settings.layout.screens[si].id;
+                    let title = row.with_max_x(row.left() + NAME + WHERE);
+                    let r =
+                        ui.interact(title, ui.scope_id().with(("place-row", id)), Sense::click());
+                    let r = r.on_hover_text(self.tr("place-edit"));
+                    if r.clicked() {
+                        chosen = Some(si);
+                    }
+                    let own = edited == Some(si);
+                    if own || r.hovered() {
+                        let k = if own { 0.16 } else { 0.07 };
+                        p.rect_filled(row, 3.0, col::accent().gamma_multiply(k));
+                    }
+                    let color = if own { col::text() } else { col::muted() };
+                    let glyph = if own {
+                        icon::PENCIL_SIMPLE
+                    } else {
+                        self.screen_glyph(si)
+                    };
+                    let line = |text: &str, x: f32, w: f32, color: Color32| {
+                        let g = crate::playerview::line(&p, text, 12.5, color, w);
+                        p.galley(pos2(x, row.center().y - g.size().y / 2.0), g, color);
+                    };
+                    line(
+                        &format!("{glyph}  {name}"),
+                        row.left() + 8.0,
+                        NAME - 14.0,
+                        color,
+                    );
+                    line(
+                        &self.screen_where(si),
+                        row.left() + NAME,
+                        WHERE - 8.0,
+                        col::muted(),
+                    );
+                    for (x, place, t) in &columns {
+                        let cell = egui::Rect::from_min_size(pos2(*x, y), vec2(CELL, ROW));
+                        let mut on = self.settings.layout.shown_at(si, t);
+                        let tick = egui::Rect::from_center_size(
+                            cell.center() + vec2(3.0, 0.0),
+                            vec2(20.0, 18.0),
+                        );
+                        let mut at = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(("place", id, t.name()))
+                                .max_rect(tick),
+                        );
+                        let color = if own { col::text() } else { col::muted() };
+                        if sc_ui::tick(&mut at, &mut on, "", color)
+                            .on_hover_text(format!("{name}: {place}\n\n{}", self.tr("place-hint")))
+                            .changed()
+                        {
+                            ops.push(Op::Show(si, t.clone(), on, known.clone()));
+                        }
+                    }
+                }
+            });
+        if let Some(si) = chosen {
+            self.select_screen(si);
+        }
+    }
+
+    /// Where a screen is: in the main window, in one of its own, on a display.
+    fn screen_where(&self, si: usize) -> String {
+        let s = &self.settings.layout.screens[si];
+        match (s.detached, s.display) {
+            _ if self.settings.layout.device.is_some() => String::new(),
+            (false, _) => self.tr("place-main"),
+            (true, None) => self.tr("place-window"),
+            (true, Some([_, _, w, h])) => {
+                let size = format!("{w:.0} × {h:.0}");
+                self.i18n.trf("place-display", &[("size", size.into())])
+            }
         }
     }
 
@@ -1085,6 +1277,7 @@ impl CoPilot {
         let mut ops = Vec::new();
         let shown = self.shown_screen();
         let seen = self.screens_seen();
+        let names = self.screen_names();
         for (si, seen) in seen.into_iter().enumerate() {
             let s = &self.settings.layout.screens[si];
             if !seen && self.menu_tab.as_ref() != Some(&s.id) {
@@ -1092,14 +1285,14 @@ impl CoPilot {
             }
             let glyph = self.screen_glyph(si);
             let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
-            let mut caption = self.screen_name(si);
+            let mut caption = names[si].clone();
             if detached {
                 caption = format!("{caption}  {}", icon::ARROW_SQUARE_OUT);
             }
             let resp = self.tab(ui, shown == Some(si), glyph, &caption);
             let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &sid));
             if resp.clicked() {
-                if detached {
+                if detached && !self.editing {
                     ui.ctx()
                         .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
                 } else {
@@ -1113,7 +1306,7 @@ impl CoPilot {
                     Stroke::new(2.0, col::glow()),
                     StrokeKind::Outside,
                 );
-                if !detached {
+                if !detached || self.editing {
                     self.select_screen(si);
                 }
             }
@@ -1782,6 +1975,7 @@ impl eframe::App for CoPilot {
         self.ships.update(ctx, self.live.connected);
         self.follow_seat();
         self.follow_travel();
+        self.follow_editing();
         self.keep_screen();
         self.keep_presence(ctx);
         self.leave_device_layout();
