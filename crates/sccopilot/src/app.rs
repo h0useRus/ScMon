@@ -809,7 +809,8 @@ impl CoPilot {
             let left = self.left.as_ref();
             left.and_then(|id| layout.screens.iter().position(|s| s.id == *id))
         };
-        layout.windows(self.travel.as_ref(), first)
+        let chosen = self.only_with_game();
+        layout.windows_of(self.travel.as_ref(), first, |s| s.with_game || !chosen)
     }
 
     fn turn(&mut self, si: usize) {
@@ -1145,11 +1146,15 @@ impl CoPilot {
         const NAME: f32 = 170.0;
         const WHERE: f32 = 170.0;
         const CELL: f32 = 72.0;
+        const GAME: f32 = 100.0;
         const ROW: f32 = 23.0;
         const GAP: f32 = 10.0;
         let (known, groups) = self.place_groups();
         let count: usize = groups.iter().map(|g| g.1.len()).sum();
-        let width = NAME + WHERE + CELL * count as f32 + GAP * groups.len() as f32;
+        // A phone's layout has no windows.
+        let with_game = crate::platform::HIDES_MAIN && self.settings.layout.device.is_none();
+        let places = NAME + WHERE + CELL * count as f32 + GAP * groups.len() as f32;
+        let width = places + if with_game { GAME } else { 0.0 };
         let names = self.screen_names();
         let (edited, travel) = (self.shown_screen(), self.travel.clone());
         // Where each column begins.
@@ -1185,6 +1190,11 @@ impl CoPilot {
                 columns.push((x, name, t.clone()));
                 x += CELL;
             }
+        }
+        if with_game {
+            let at = pos2(head.left() + places + GAME / 2.0, head.bottom() - 9.0);
+            let caption = self.tr("with-game");
+            text(at, Align2::CENTER_CENTER, caption, 12.0, col::muted());
         }
         let rows = names.len() as f32 * (ROW + 2.0);
         let mut chosen = None;
@@ -1256,6 +1266,30 @@ impl CoPilot {
                             .changed()
                         {
                             ops.push(Op::Show(si, t.clone(), on, known.clone()));
+                        }
+                    }
+                    let s = &self.settings.layout.screens[si];
+                    // The main window is not one of them.
+                    if with_game && s.detached {
+                        let mut on = s.with_game;
+                        let cell = egui::Rect::from_min_size(
+                            pos2(all.left() + places, y),
+                            vec2(GAME, ROW),
+                        );
+                        let mut at = ui.new_child(
+                            egui::UiBuilder::new().id_salt(("with-game", id)).max_rect(
+                                egui::Rect::from_center_size(
+                                    cell.center() - vec2(0.0, 3.0),
+                                    vec2(36.0, 20.0),
+                                ),
+                            ),
+                        );
+                        if at
+                            .add(sc_ui::switch(&mut on, ""))
+                            .on_hover_text(self.tr("with-game-hint"))
+                            .changed()
+                        {
+                            ops.push(Op::WithGame(si, on));
                         }
                     }
                 }
@@ -2116,7 +2150,9 @@ impl eframe::App for CoPilot {
         self.follow_editing();
         if !offline {
             self.detached_windows(&ctx);
-            self.floating_windows(&ctx);
+            if !self.only_with_game() {
+                self.floating_windows(&ctx);
+            }
             let shown = std::mem::take(&mut self.windows_shown);
             self.borderless.retain(|t, _| shown.contains(t));
             self.passive.retain(|t, _| shown.contains(t));

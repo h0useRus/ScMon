@@ -8,6 +8,7 @@ use eframe::egui;
 use scmon_model::SystemStatus;
 
 use crate::app::CoPilot;
+use crate::layout::Screen;
 
 /// So long the telemetry may be away: the game changes servers, or loads.
 const LOST: Duration = Duration::from_secs(20);
@@ -57,9 +58,24 @@ impl CoPilot {
         !l.floating.is_empty() || l.screens.iter().any(|s| s.detached && !s.places.none())
     }
 
+    /// Started with the game, and the player chose screens for that: without the main window, and
+    /// only their windows.
+    fn chosen_only(&self) -> bool {
+        let chosen = |s: &Screen| s.with_game && s.detached && !s.places.none();
+        crate::platform::HIDES_MAIN
+            && self.presence.with_game
+            && self.settings.layout.screens.iter().any(chosen)
+    }
+
+    /// Whether only the windows chosen for the game are shown now: until the player opens the
+    /// main window.
+    pub fn only_with_game(&self) -> bool {
+        self.chosen_only() && !self.presence.called && !self.editing
+    }
+
     /// Whether the main window is to be there.
     fn main_wanted(&self, silent: Duration) -> bool {
-        !self.settings.without_main
+        !(self.settings.without_main || self.chosen_only())
             || self.presence.called
             || self.editing
             || self.refused
@@ -81,7 +97,8 @@ impl CoPilot {
 
     /// Without a main window the one asked for can go again.
     pub fn may_hide(&self) -> bool {
-        crate::platform::HIDES_MAIN && self.settings.without_main && self.own_windows()
+        let without = self.settings.without_main || self.chosen_only();
+        crate::platform::HIDES_MAIN && without && self.own_windows()
     }
 
     /// Once a frame, also while nothing is drawn.
@@ -157,6 +174,42 @@ mod tests {
         assert!(!p.gone(None, at(51)));
         assert!(!p.gone(None, at(100)));
         assert!(p.gone(None, at(111)));
+    }
+
+    #[test]
+    fn with_the_game_only_the_chosen_windows() {
+        if !crate::platform::HIDES_MAIN {
+            return;
+        }
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx);
+        let mut app = CoPilot::new(&cc, Default::default());
+        let none = Duration::ZERO;
+        let at = [0.0, 0.0, 800.0, 600.0];
+        // Two on one display, the third in a window of its own.
+        for op in [
+            Op::Fill(0, at, at),
+            Op::Fill(1, at, at),
+            Op::Detach(2, true),
+        ] {
+            app.settings.layout.apply(op);
+        }
+        app.settings.layout.screens[0].places = Default::default();
+        // Nothing chosen: all as ever.
+        app.presence.with_game = true;
+        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
+        app.settings.layout.apply(Op::WithGame(1, true));
+        assert!(!app.main_wanted(none) && app.only_with_game());
+        assert_eq!(app.open_windows(), [false, true, false]);
+        // The player opens the main window: all of it; and closes it again.
+        app.presence.called = true;
+        assert!(app.main_wanted(none));
+        assert_eq!(app.open_windows(), [true, false, true]);
+        assert!(app.hides_instead(none));
+        assert_eq!(app.open_windows(), [false, true, false]);
+        // Started by hand.
+        app.presence.with_game = false;
+        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
     }
 
     #[test]

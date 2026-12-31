@@ -88,7 +88,8 @@ lights, landing gear, power, IFCS assists, quantum drive.
 
   Keep several layouts as **profiles**, each in a file of its own, and send them to your phone, tablet or another computer,
   designed on the PC in the size of that screen. SC Monitor tells every screen when to change. SC Co-Pilot can open by
-  itself with the game, without its main window, and close when the telemetry is gone.
+  itself with the game, without its main window or with only the screens you chose for that, and close when the
+  telemetry is gone.
 
 <p align="center">
   <img src="site/img/copilot-onfoot.png" width="860" alt="SC Co-Pilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">
