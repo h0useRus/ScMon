@@ -106,6 +106,8 @@ osc-address = OSC-адрес
 osc-add = Добавить значение
 osc-received = Принято
 
+general-copilot = Открывать Co-Pilot вместе с игрой
+general-copilot-hint = Открывается, когда появляется телеметрия игры, и закрывается сам, когда она пропадает
 general-autostart = Запускать при входе в систему (в трее)
 general-language = Язык
 general-units = Единицы

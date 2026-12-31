@@ -235,6 +235,8 @@ pub enum LogLevel {
 #[serde(default)]
 pub struct GeneralSettings {
     pub autostart: bool,
+    /// Start SC Co-Pilot when the game's telemetry comes; it closes when that is gone.
+    pub copilot_with_game: bool,
     pub log_level: LogLevel,
     /// UI language code (`ru`, `en`); empty: the system's.
     pub language: String,
@@ -270,6 +272,7 @@ impl Default for GeneralSettings {
     fn default() -> Self {
         Self {
             autostart: false,
+            copilot_with_game: false,
             log_level: LogLevel::Important,
             language: String::new(),
             units: crate::Units::Metric,

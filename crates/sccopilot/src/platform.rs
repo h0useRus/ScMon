@@ -21,14 +21,13 @@ pub fn claim_instance() -> bool {
     }
 }
 
-/// Linux: an abstract Unix socket named after the user, held while the app runs (nothing is
-/// left behind after a crash).
+/// Linux: an abstract Unix socket named after the user says that the app runs.
 #[cfg(target_os = "linux")]
-pub fn claim_instance() -> bool {
+static HELD: std::sync::OnceLock<std::os::unix::net::UnixListener> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn instance_address() -> Option<std::os::unix::net::SocketAddr> {
     use std::os::linux::net::SocketAddrExt;
-    use std::os::unix::net::{SocketAddr, UnixListener};
-    use std::sync::OnceLock;
-    static HELD: OnceLock<UnixListener> = OnceLock::new();
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
     let base = if cfg!(debug_assertions) {
@@ -36,11 +35,19 @@ pub fn claim_instance() -> bool {
     } else {
         "ScCoPilot"
     };
-    let Ok(addr) = SocketAddr::from_abstract_name(format!("{base}.{uid}").as_bytes()) else {
+    std::os::unix::net::SocketAddr::from_abstract_name(format!("{base}.{uid}").as_bytes()).ok()
+}
+
+/// Held while the app runs (nothing is left behind after a crash).
+#[cfg(target_os = "linux")]
+pub fn claim_instance() -> bool {
+    let Some(addr) = instance_address() else {
         return true;
     };
-    match UnixListener::bind_addr(&addr) {
+    match std::os::unix::net::UnixListener::bind_addr(&addr) {
         Ok(l) => {
+            // Calls of other copies are looked for once a frame.
+            let _ = l.set_nonblocking(true);
             let _ = HELD.set(l);
             true
         }
@@ -157,6 +164,16 @@ pub fn phone() -> bool {
 #[cfg(target_os = "android")]
 pub fn device() -> Option<String> {
     Some(crate::android::device().unwrap_or_else(|| "Android".into()))
+}
+
+/// This computer's name.
+pub fn computer() -> Option<String> {
+    let name = if cfg!(windows) {
+        std::env::var("COMPUTERNAME").ok()
+    } else {
+        std::fs::read_to_string("/etc/hostname").ok()
+    };
+    name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -296,6 +313,197 @@ pub fn lies_at(title: &str, x: f32, y: f32) -> bool {
 pub fn lies_at(_title: &str, _x: f32, _y: f32) -> bool {
     true
 }
+
+/// Someone wants the main window: a button of ours, or the app started once more.
+static CALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks this copy for its main window.
+pub fn ask_main() {
+    CALLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The event by which a second copy calls the first.
+#[cfg(windows)]
+fn main_event() -> windows::core::HSTRING {
+    windows::core::HSTRING::from(if cfg!(debug_assertions) {
+        "Local\\ScCoPilot.debug.main"
+    } else {
+        "Local\\ScCoPilot.main"
+    })
+}
+
+/// Asks the copy that runs already for its main window.
+#[cfg(windows)]
+pub fn call_main() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: plain calls; the handle is closed here.
+    unsafe {
+        // This copy was just started by the user: it may give the front away.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &main_event()) {
+            let _ = SetEvent(e);
+            let _ = CloseHandle(e);
+        }
+    }
+}
+
+/// Whether the main window was asked for since the last time.
+#[cfg(windows)]
+pub fn main_called() -> bool {
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    static EVENT: OnceLock<Option<isize>> = OnceLock::new();
+    // SAFETY: an event of ours (it resets itself), kept as long as the process.
+    let event = EVENT.get_or_init(|| unsafe {
+        let e = CreateEventW(None, false, false, &main_event()).ok()?;
+        Some(e.0 as isize)
+    });
+    let told =
+        event.is_some_and(|e| unsafe { WaitForSingleObject(HANDLE(e as _), 0) } == WAIT_OBJECT_0);
+    CALLED.swap(false, std::sync::atomic::Ordering::Relaxed) || told
+}
+
+/// Asks the copy that runs already for its main window: a connection is the call.
+#[cfg(target_os = "linux")]
+pub fn call_main() {
+    if let Some(addr) = instance_address() {
+        let _ = std::os::unix::net::UnixStream::connect_addr(&addr);
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn main_called() -> bool {
+    let told = HELD.get().is_some_and(|l| l.accept().is_ok());
+    CALLED.swap(false, std::sync::atomic::Ordering::Relaxed) || told
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+pub fn call_main() {}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn main_called() -> bool {
+    CALLED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether [hide_main] does something here.
+pub const HIDES_MAIN: bool = cfg!(windows);
+
+/// This thread's window with this title.
+#[cfg(windows)]
+fn own_window(title: &str) -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW};
+    use windows::core::BOOL;
+    struct Search<'a> {
+        title: &'a str,
+        found: Option<HWND>,
+    }
+    unsafe extern "system" fn look(hwnd: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: `search` is the `Search` below, alive during the call and used by nothing else
+        // meanwhile; the window is this thread's.
+        unsafe {
+            let search = &mut *(search.0 as *mut Search);
+            let mut text = [0u16; 64];
+            let n = GetWindowTextW(hwnd, &mut text).max(0) as usize;
+            if String::from_utf16_lossy(&text[..n]) == search.title {
+                search.found = Some(hwnd);
+            }
+            search.found.is_none().into()
+        }
+    }
+    let mut search = Search { title, found: None };
+    // SAFETY: the callback only runs during this call.
+    let _ = unsafe {
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(look),
+            LPARAM(&raw mut search as isize),
+        )
+    };
+    search.found
+}
+
+/// Takes the main window off the screen and the taskbar, or brings it back. It is cloaked, not
+/// hidden: a window that Windows calls hidden is drawn only ten times a second, and with it the
+/// windows of the screens. Said each frame, as winit sets the styles again now and then.
+#[cfg(windows)]
+pub fn hide_main(title: &str, hide: bool) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, IsWindowVisible, SW_HIDE, SW_SHOWNA, SetWindowLongPtrW,
+        ShowWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+    let Some(hwnd) = own_window(title) else {
+        return;
+    };
+    let cloak = |on: bool| {
+        let on = windows::core::BOOL::from(on);
+        // SAFETY: a BOOL of the size given, for a window of ours.
+        let _ = unsafe { DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, (&raw const on).cast(), 4) };
+    };
+    // SAFETY: a window of ours; only its styles change.
+    unsafe {
+        let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        // Neither in the taskbar nor among the windows of Alt+Tab.
+        let out = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).0 as isize;
+        let new = if hide {
+            (old | out) & !(WS_EX_APPWINDOW.0 as isize)
+        } else {
+            (old & !out) | WS_EX_APPWINDOW.0 as isize
+        };
+        if hide {
+            cloak(true);
+        }
+        if new != old {
+            // The taskbar looks at the styles only as a window is shown.
+            let shown = IsWindowVisible(hwnd).as_bool();
+            if shown {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
+            if shown {
+                let _ = ShowWindow(hwnd, SW_SHOWNA);
+            }
+        }
+        if !hide {
+            cloak(false);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn hide_main(_title: &str, _hide: bool) {}
+
+/// Our window with this title in front of the others.
+#[cfg(windows)]
+pub fn front(title: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    if let Some(hwnd) = own_window(title) {
+        // SAFETY: a window of ours; Windows may refuse.
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+    }
+}
+
+#[cfg(not(windows))]
+pub fn front(_title: &str) {}
+
+/// Shows a folder in the system's file manager.
+#[cfg(not(target_os = "android"))]
+pub fn open_folder(dir: &std::path::Path) {
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(program).arg(dir).spawn();
+}
+
+#[cfg(target_os = "android")]
+pub fn open_folder(_dir: &std::path::Path) {}
 
 /// Whether [keep_screen_on] does something here (Android keeps the screen on by itself).
 pub const KEEPS_SCREEN_ON: bool = cfg!(windows);

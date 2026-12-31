@@ -9,6 +9,8 @@ use crate::map;
 
 /// One consistent copy of what the resources are built from.
 pub struct View {
+    /// Where the dashboards were told the player is.
+    place: Option<Travel>,
     pub snap: Snapshot,
     pub writable: bool,
     pub status: SystemStatus,
@@ -33,6 +35,7 @@ impl View {
         let name = id.and_then(|id| hub.shards.name(id));
         Self {
             snap,
+            place: hub.place(),
             shard: (logged, name),
             writable: hub.writable(),
             status: hub.status.borrow().clone(),
@@ -121,12 +124,16 @@ impl View {
     // ---------------------------------------------------------------- player
 
     pub fn player(&self) -> Envelope<Player> {
-        let kind = self.vehicle().data.map(|v| v.kind);
         self.sec(&self.snap.actor, |a| {
             let mut p = map::player(a)?;
-            p.travel = map::travel(&p, kind);
+            p.travel = self.place_now().and(self.place.clone());
             Some(p)
         })
+    }
+    /// Where the player is in this very frame ([`Hub::place`]: once it stays so).
+    pub fn place_now(&self) -> Option<Travel> {
+        let player = map::player(&self.snap.actor.as_ref()?.value)?;
+        map::travel(&player, self.vehicle().data.map(|v| v.kind))
     }
     pub fn player_vitals(&self) -> Envelope<Vitals> {
         self.sec(&self.snap.actor, map::vitals)

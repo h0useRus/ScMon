@@ -290,6 +290,7 @@ async fn stream(
     };
     let mut frames = response.into_inner();
     *link.client.lock().await = Some(client.clone());
+    crate::tray::copilot_with_game(hub, hub.link().ended);
     hub.update_link(|l| {
         l.connected = true;
         l.error = None;
@@ -364,7 +365,10 @@ async fn stream(
         }
     }
     *link.client.lock().await = None;
-    hub.update_link(|l| l.connected = false);
+    hub.update_link(|l| {
+        l.connected = false;
+        l.ended = Some(Instant::now());
+    });
     if got {
         hub.emit(EventKind::TelemetryLost, EventSource::Derived, None);
     }

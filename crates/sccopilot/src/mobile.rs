@@ -78,9 +78,19 @@ fn part(ui: &mut egui::Ui, id: &str, r: Rect) -> egui::Ui {
 impl CoPilot {
     /// The chosen screen.
     pub fn mobile_screen(&mut self, ui: &mut egui::Ui) {
-        let Some(si) = self.shown_screen() else {
+        let (Some(si), veil) = self.faded_screen() else {
             return;
         };
+        let all = ui.available_rect_before_wrap();
+        let mut page = ui.new_child(UiBuilder::new().id_salt("mobile-page").max_rect(all));
+        self.mobile_page(&mut page, si);
+        crate::fade::draw(ui, veil);
+    }
+
+    fn mobile_page(&mut self, ui: &mut egui::Ui, si: usize) {
+        if self.settings.layout.screens[si].canvas.is_some() {
+            return self.mobile_canvas(ui, si);
+        }
         if self.settings.layout.screens[si].id == "mfds" {
             return self.mobile_mfds(ui);
         }
@@ -107,6 +117,44 @@ impl CoPilot {
         });
         self.bare = false;
         self.apply(todo);
+    }
+
+    /// A screen of a layout made on the computer, with the button for the controls over it.
+    fn mobile_canvas(&mut self, ui: &mut egui::Ui, si: usize) {
+        let all = ui.available_rect_before_wrap();
+        self.canvas_ui(ui, si, &mut Vec::new());
+        let [w, h] = crate::canvas::HANDLE;
+        let at = Rect::from_min_size(pos2(all.center().x - w / 2.0, all.top()), vec2(w, h));
+        let foreground = |id: &str| egui::Area::new(egui::Id::unique(("mobile", id)));
+        let tapped = foreground("handle")
+            .fixed_pos(at.min)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                let (r, resp) = ui.allocate_exact_size(at.size(), Sense::click());
+                crate::canvasview::handle(ui.painter(), r);
+                resp.clicked()
+            });
+        if tapped.inner {
+            self.devices.controls = !self.devices.controls;
+            return;
+        }
+        if !self.devices.controls {
+            return;
+        }
+        let shown = foreground("controls")
+            .fixed_pos(pos2(at.center().x - MIDDLE / 2.0 - 10.0, at.bottom() + GAP))
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                sc_ui::boxed(ui, 4, egui::Margin::same(EDGE), |ui| {
+                    ui.set_width(MIDDLE);
+                    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+                    self.controls(ui);
+                });
+            });
+        // A tap beside it closes it, as the settings opened from it do.
+        if shown.response.clicked_elsewhere() || self.show_settings {
+            self.devices.controls = false;
+        }
     }
 
     /// What is left of the column under the controls: the lamps (six rows) and the actions (four).
@@ -146,10 +194,12 @@ impl CoPilot {
     /// The top bar's controls of the desktop, in three short rows.
     fn controls(&mut self, ui: &mut egui::Ui) {
         let w = ui.available_width();
-        let screens = self.settings.layout.screens.len().max(1);
-        let each = (w - GAP * (screens as f32 - 1.0)) / screens as f32;
+        let seen = self.screens_seen();
+        let screens: Vec<usize> = (0..seen.len()).filter(|si| seen[*si]).collect();
+        let count = screens.len().max(1) as f32;
+        let each = (w - GAP * (count - 1.0)) / count;
         ui.horizontal(|ui| {
-            for si in 0..screens {
+            for si in screens {
                 let on = self.shown_screen() == Some(si);
                 let glyph = self.screen_glyph(si);
                 if self.icon_tab(ui, on, glyph, each).clicked() {

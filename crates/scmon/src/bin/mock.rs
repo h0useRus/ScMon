@@ -3,7 +3,7 @@
 //! ```text
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
-//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--fuel RATIO] [--fault] [--g-max G]
+//!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--fuel RATIO] [--fault] [--g-max G] [--role pilot|gunner|crew]
 //!            [--shards SECONDS]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
@@ -155,6 +155,8 @@ struct Mock {
     fuel: Option<Level>,
     /// `--fault`: lamps of broken systems.
     fault: bool,
+    /// `--role`: the player's in the seat.
+    role: pb::ActorCrewRole,
     /// `--loading`: seconds of the loading screen at the start.
     loading: f32,
     /// The vehicle the player sits in (`--vehicle`, a spaceship by default).
@@ -476,11 +478,7 @@ impl Mock {
                 } else {
                     pb::ActorLocomotionState::OnFoot
                 } as i32,
-                crew_role: if seated {
-                    pb::ActorCrewRole::Pilot as i32
-                } else {
-                    0
-                },
+                crew_role: if seated { self.role as i32 } else { 0 },
                 seat_name: if seated {
                     "Pilot".into()
                 } else {
@@ -1534,6 +1532,11 @@ async fn main() {
         shields: arg(&args, "--shields").and_then(|v| Level::parse(&v)),
         fuel: arg(&args, "--fuel").and_then(|v| Level::parse(&v)),
         fault: args.iter().any(|a| a == "--fault"),
+        role: match arg(&args, "--role").as_deref() {
+            Some("gunner") => pb::ActorCrewRole::Gunner,
+            Some("crew") => pb::ActorCrewRole::Crew,
+            _ => pb::ActorCrewRole::Pilot,
+        },
         loading: arg(&args, "--loading")
             .and_then(|n| n.parse().ok())
             .unwrap_or(0.0),

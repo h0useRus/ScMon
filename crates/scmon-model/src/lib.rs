@@ -9,6 +9,7 @@
 pub mod access;
 pub mod actions;
 pub mod config;
+pub mod dashboards;
 pub mod dates;
 pub mod discovery;
 pub mod envelope;
@@ -27,6 +28,7 @@ pub mod weapons;
 pub use access::*;
 pub use actions::*;
 pub use config::*;
+pub use dashboards::*;
 pub use dates::*;
 pub use discovery::*;
 pub use envelope::*;

@@ -881,6 +881,12 @@ impl ScMonApp {
         self.section(ui, icon::POWER, "general-startup");
         let label = self.tr("general-autostart");
         ui.add(sc_ui::switch(&mut self.draft.general.autostart, label));
+        if crate::tray::copilot_exe().is_some() {
+            let label = self.tr("general-copilot");
+            let on = &mut self.draft.general.copilot_with_game;
+            ui.add(sc_ui::switch(on, label))
+                .on_hover_text(self.i18n.tr("general-copilot-hint"));
+        }
         let label = self.tr("update-on-start");
         ui.add(sc_ui::switch(&mut self.draft.general.check_updates, label));
         self.section(ui, icon::TRANSLATE, "general-appearance");

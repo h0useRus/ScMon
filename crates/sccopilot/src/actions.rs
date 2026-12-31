@@ -159,23 +159,19 @@ mod tests {
         };
         let l = &mut app.settings.layout;
         // Screen 0 for the seat, a new one for walking.
-        l.screens[0].places.foot = false;
+        l.screens[0].places = Places::only(&Travel::AT_CONTROLS);
         l.apply(Op::AddScreen(String::new()));
         let foot = l.screens.len() - 1;
-        l.screens[foot].places = Places {
-            foot: true,
-            ship: false,
-            ground: false,
-        };
-        go(&mut app, Some(Travel::Ship));
+        l.screens[foot].places = Places::only(&[Travel::FOOT]);
+        go(&mut app, Some(Travel::SHIP_PILOT));
         assert_eq!(app.shown_screen(), Some(0));
-        go(&mut app, Some(Travel::Foot));
+        go(&mut app, Some(Travel::FOOT));
         assert_eq!(app.shown_screen(), Some(foot));
         // The menus change nothing, nor does the editor turn away from what is edited.
         go(&mut app, None);
         assert_eq!(app.shown_screen(), Some(foot));
         app.editing = true;
-        go(&mut app, Some(Travel::Ship));
+        go(&mut app, Some(Travel::SHIP_PILOT));
         assert_eq!(app.shown_screen(), Some(foot));
         app.editing = false;
         assert_eq!(app.shown_screen(), Some(0));
@@ -184,14 +180,14 @@ mod tests {
         app.travel = None;
         app.tabs.clear();
         app.settings.page = app.settings.layout.screens[1].id.clone();
-        go(&mut app, Some(Travel::Ship));
+        go(&mut app, Some(Travel::SHIP_PILOT));
         assert_eq!(app.shown_screen(), Some(1));
-        go(&mut app, Some(Travel::Foot));
+        go(&mut app, Some(Travel::FOOT));
         assert_eq!(app.shown_screen(), Some(foot));
-        go(&mut app, Some(Travel::Ship));
+        go(&mut app, Some(Travel::SHIP_PILOT));
         assert_eq!(app.shown_screen(), Some(1));
         // A tick set: the screen made for it comes first again.
-        app.apply_ops(vec![Op::Show(1, Travel::Ground, false)]);
+        app.apply_ops(vec![Op::Show(1, Places::only(&[Travel::SHIP_PILOT]))]);
         assert!(app.tabs.is_empty());
     }
 

@@ -38,7 +38,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   for whatever shows a value (sccopilot units.rs `current()`); ScMon always stores and sends
   metric values, thresholds and settings too.
 - crates/scmon         the gateway. hub.rs shared state; game.rs gRPC link + actions; detect.rs process/channel/Game.log;
-  map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
+  map.rs proto -> model (the only file that knows proto field names; `travel`: where the player is by seat, crew role and
+  vehicle); resources.rs `View::get(name)` = every resource;
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
   access.rs access tokens (JWT HS256, key = PBKDF2 of the game passphrase + install salt: the passphrase never
@@ -76,6 +77,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   ships.rs what is known of a vehicle's model (role, size, crew, dimensions) and its three views (assets/ships, by
   assets/vehicles/prep.py: a dimension the model's shape contradicts is left out), served at `/vehicle/model` and
   `/vehicle/model/images/{id}/{view}` (no `RESOURCES` entries);
+  dashboards.rs the dashboards that said hello and the layouts sent to them (`/dashboards`, api/dashboards.rs; no
+  `RESOURCES` entry), any program's: ScMon never looks into a layout. Kept in `dashboards.json` next to the settings. What
+  the player does (`Travel`, scmon-model player.rs: `on_foot`, `ship_pilot` ...; an open name, clients only compare it) goes
+  out as an event of that name once it holds 0.3 s (hub.rs `Place`);
+  tray.rs `copilot_with_game` opens ScCoPilot (`--with-game`) with the telemetry (`[general] copilot_with_game`);
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
   app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the About page
   with the updates, as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
@@ -83,7 +89,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
   never settings.toml; AppImage replaced; `--wait-pid`);
   bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS --maker DRAK,ORIG`,
-  `--sink PORT` prints forwarded data).
+  `--role pilot|gunner|crew`, `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`, `denied` on 401/403) for ScCoPilot;
   oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
 - crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, INTERACTION, TELEMETRY; only blocks with
@@ -93,7 +99,14 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   viewports), widgets.rs painter widgets.
   canvas.rs a canvas, a screen of the user's with elements placed freely (`Screen.canvas`): MFDs (always square, each its
   own page), the blocks, single buttons, lamps, charts, the clock, the cards of session-info and the parts of the BIOMETRICS and PLAYER pages (bio.rs, playerview.rs `part`), each as often as wanted; snapping, the `wide` template;
-  `Screen.places` = where a screen is shown (on foot, ship, ground: ScMon's `Player.travel`); app.rs `follow_travel` turns to it.
+  `Screen.places` = when a screen is shown (names of ScMon's `Player.travel`; none = always); app.rs `follow_travel` turns to it,
+  fade.rs fades from one to the other.
+  profiles.rs the profiles: each a whole `Layout` in a file of the folder `profiles` next to the settings, which no longer hold it.
+  devices.rs layouts for other screens: the dialog "Other screens", a layout in a phone's or tablet's size (`Layout.device`:
+  only canvases, `Canvas::device`, open here only while edited), sending it by ScMon; each ScCoPilot says hello and takes
+  what was sent to it, a computer as a new profile.
+  presence.rs without the main window (Windows: cloaked, since eframe draws a hidden root only ten times a second) and closing
+  when the telemetry is gone. In tests `settings::save` writes nothing.
   guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the
   property `Gobloon.KeepScreenOn`.
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
