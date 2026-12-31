@@ -181,6 +181,9 @@ pub struct Screen {
     /// screens then ([crate::presence]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub with_game: bool,
+    /// The first one on the display it fills, and wherever no other one there is ticked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
     /// Shown only while the player is there.
     #[serde(skip_serializing_if = "Places::all")]
     pub places: Places,
@@ -209,6 +212,11 @@ impl Screen {
             "interaction" => Some("page-interaction"),
             _ => None,
         }
+    }
+
+    /// Whether its window can ever be seen: ticked somewhere, or its display's default.
+    pub fn can_show(&self) -> bool {
+        !self.places.none() || self.default && self.display.is_some()
     }
 
     pub fn is_builtin(&self) -> bool {
@@ -373,6 +381,8 @@ pub enum Op {
     Free(usize),
     /// The screen's window is one of those shown when the app starts with the game, or not.
     WithGame(usize, bool),
+    /// The screen is the default one of the display it fills, instead of another.
+    Default(usize),
     /// Shows a screen at a place or not, of the places known; on a display that others fill too
     /// the tick goes over from them.
     Show(usize, Travel, bool, Vec<Travel>),
@@ -395,6 +405,7 @@ impl Layout {
         if self.device.is_some() {
             return self.normalize_device();
         }
+        self.one_default();
         // The classic screens of earlier versions are gone (their blocks with them).
         self.screens.retain(|s| !RETIRED.contains(&s.id.as_str()));
         // Built-in screens new in this version, when none of their blocks is placed yet.
@@ -605,14 +616,28 @@ impl Layout {
         edited: Option<usize>,
         counts: impl Fn(&Screen) -> bool,
     ) -> Vec<bool> {
+        self.pick(travel, edited, counts, true)
+    }
+
+    /// `default`: whether the default one of a display steps in: before anything is known of the
+    /// player, and where none is ticked.
+    fn pick(
+        &self,
+        travel: Option<&Travel>,
+        edited: Option<usize>,
+        counts: impl Fn(&Screen) -> bool,
+        default: bool,
+    ) -> Vec<bool> {
         let rank = |si: usize| {
             let s = &self.screens[si];
-            let there = s.detached && travel.is_none_or(|t| s.places.has(t));
+            let there = travel.is_none_or(|t| s.places.has(t));
+            let default = default && s.default && s.display.is_some();
             match edited == Some(si) {
                 _ if !s.detached || !counts(s) => None,
                 true => Some(0),
-                false if !there => None,
-                false => Some(if s.places.all() { 2 } else { 1 }),
+                false if default && travel.is_none() => Some(1),
+                false if there => Some(if s.places.all() { 3 } else { 2 }),
+                false => default.then_some(4),
             }
         };
         let ranks: Vec<Option<u8>> = (0..self.screens.len()).map(rank).collect();
@@ -626,16 +651,33 @@ impl Layout {
             .collect()
     }
 
+    /// Every display that windows fill has one default screen, always: the first that is marked,
+    /// else one for everywhere, else the first.
+    fn one_default(&mut self) {
+        let default = |s: usize| {
+            let on = || (0..self.screens.len()).filter(|o| self.same_display(s, *o));
+            let one = on()
+                .find(|o| self.screens[*o].default)
+                .or_else(|| on().find(|o| self.screens[*o].places.all()))
+                .or_else(|| on().next());
+            self.screens[s].detached && self.screens[s].display.is_some() && one == Some(s)
+        };
+        let chosen: Vec<bool> = (0..self.screens.len()).map(default).collect();
+        for (s, on) in self.screens.iter_mut().zip(chosen) {
+            s.default = on;
+        }
+    }
+
     /// Whether both fill the same display (or are the same screen).
     fn same_display(&self, a: usize, b: usize) -> bool {
         let (x, y) = (&self.screens[a], &self.screens[b]);
         a == b || x.detached && y.detached && x.display.is_some() && x.display == y.display
     }
 
-    /// Whether screen `si` is to be seen at `travel`.
+    /// Whether screen `si` is to be seen at `travel` by its ticks.
     pub fn shown_at(&self, si: usize, travel: &Travel) -> bool {
         match self.screens[si].detached {
-            true => self.windows(Some(travel), None)[si],
+            true => self.pick(Some(travel), None, |_| true, false)[si],
             false => self.screens[si].places.has(travel),
         }
     }
@@ -855,6 +897,13 @@ impl Layout {
                     sc.with_game = on;
                 }
             }
+            Op::Default(s) => {
+                for o in 0..self.screens.len() {
+                    if self.same_display(s, o) {
+                        self.screens[o].default = o == s;
+                    }
+                }
+            }
             Op::Free(s) => {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.display = None;
@@ -868,10 +917,15 @@ impl Layout {
                     sc.window = Some(at);
                     sc.display = Some(pixels);
                 }
-                // What was shown there gives way to it.
+                // What was shown there gives way to it, but the default one stays that.
+                let other = |o: usize| o != s && self.same_display(o, s) && self.screens[o].default;
+                if (0..self.screens.len()).any(other) {
+                    self.screens[s].default = false;
+                }
                 self.settle(s);
             }
         }
+        self.one_default();
         // A block that left every screen (its screen removed, swapped out to the tray) stops
         // floating.
         let placed: Vec<bool> = self
@@ -1230,6 +1284,47 @@ mod tests {
         assert!(shown(&l, b));
         l.apply(Op::Detach(a, true));
         assert!(shown(&l, a) && l.screens[b].places.none());
+    }
+
+    #[test]
+    fn a_display_has_one_default_screen() {
+        let (one, two) = ([0.0, 0.0, 1920.0, 720.0], [0.0, 720.0, 1920.0, 720.0]);
+        let mut l = Layout::default();
+        for s in 0..3 {
+            l.apply(Op::Fill(s, one, one));
+        }
+        let (foot, ship) = (Travel::FOOT, Travel::SHIP_PILOT);
+        l.screens[0].places = Places::only(std::slice::from_ref(&foot));
+        l.screens[1].places = Places::only(std::slice::from_ref(&ship));
+        l.screens[2].places = Places::nowhere();
+        let at = |l: &Layout, t: Option<&Travel>| l.windows(t, None);
+        assert_eq!(at(&l, None), [true, false, false]);
+        assert!(l.screens[0].default, "there is always one");
+        l.apply(Op::Default(1));
+        assert!(!l.screens[0].default && l.screens[1].default);
+        // The first one, and where no other is ticked; the ticks go before it.
+        assert_eq!(at(&l, None), [false, true, false]);
+        assert_eq!(at(&l, Some(&foot)), [true, false, false]);
+        assert_eq!(at(&l, Some(&Travel::SHIP_CREW)), [false, true, false]);
+        assert!(!l.shown_at(1, &Travel::SHIP_CREW), "no tick of its own");
+        // One that is ticked nowhere.
+        l.apply(Op::Default(2));
+        assert_eq!(at(&l, None), [false, false, true]);
+        assert_eq!(at(&l, Some(&ship)), [false, true, false]);
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        // Another display has its own; one that comes from there gives way.
+        l.apply(Op::Fill(0, two, two));
+        assert!(l.screens[0].default && l.screens[2].default);
+        l.apply(Op::Fill(0, one, one));
+        assert!(!l.screens[0].default && l.screens[2].default);
+        // It leaves: another one takes over.
+        l.apply(Op::Detach(2, false));
+        assert!(l.screens[0].default && !l.screens[1].default && !l.screens[2].default);
+        // As saved by an earlier version: without any.
+        l.screens[0].default = false;
+        l.normalize();
+        assert!(l.screens[0].default);
     }
 
     #[test]

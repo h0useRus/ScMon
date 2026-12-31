@@ -1,16 +1,18 @@
 //! When the main window is there, and when the app goes by itself: without a main window only the
 //! screens in windows of their own are shown, until something needs it or the user calls it;
-//! started by ScMon with the game, the app closes once the telemetry is gone.
+//! started by ScMon with the game, the app closes once the player has left the game.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use scmon_model::SystemStatus;
 
 use crate::app::CoPilot;
+use crate::layout::Screen;
 
-/// So long the telemetry may be away: the game changes servers, or loads.
-const LOST: Duration = Duration::from_secs(20);
+/// So long a ScMon that has just answered may say that no game runs: it looks for it first.
+const LOOKS: Duration = Duration::from_secs(5);
 /// So long ScMon itself may be: it restarts after an update.
 const NO_SCMON: Duration = Duration::from_secs(60);
 /// So long nothing is shown at the start while there is no answer from ScMon.
@@ -22,33 +24,44 @@ pub struct Presence {
     pub with_game: bool,
     /// And the player had chosen screens for that: only their windows.
     chosen: bool,
+    /// Besides them, the screens and blocks whose windows the player opened since.
+    pub extra: HashSet<String>,
     /// The user wants the main window now, though the setting is off for it.
     pub called: bool,
     /// The main window is hidden now.
     pub hidden: bool,
     /// The user quits: closing the main window is no hiding.
     pub quit: bool,
-    /// Without telemetry since then, and whether ScMon says so.
+    /// The screens go out since then; after that the app closes.
+    pub ends: Option<Instant>,
+    /// Without a game since then, and whether ScMon says so.
     lost: Option<(Instant, bool)>,
+    /// This ScMon has seen the game.
+    seen: bool,
     /// Without an answer from ScMon since then.
     silent: Option<Instant>,
 }
 
 impl Presence {
-    /// Whether the telemetry is gone for good. `telemetry`: what ScMon says, `None` without one.
-    fn gone(&mut self, telemetry: Option<bool>, now: Instant) -> bool {
-        if telemetry == Some(true) {
+    /// Whether the player has left the game. `running`: what ScMon says, `None` without one. The
+    /// telemetry alone may be away: the game loads, or is in its menu.
+    fn gone(&mut self, running: Option<bool>, now: Instant) -> bool {
+        self.seen = running.is_some() && (self.seen || running == Some(true));
+        if running == Some(true) {
             self.lost = None;
             return false;
         }
-        let told = telemetry.is_some();
+        let told = running.is_some();
+        if told && self.seen {
+            return true;
+        }
         // The time without ScMon does not count for the game's.
         let (since, _) = *self.lost.get_or_insert((now, told));
         if self.lost.is_some_and(|(_, t)| t != told) {
             self.lost = Some((now, told));
             return false;
         }
-        now.duration_since(since) >= if told { LOST } else { NO_SCMON }
+        now.duration_since(since) >= if told { LOOKS } else { NO_SCMON }
     }
 }
 
@@ -56,48 +69,67 @@ impl CoPilot {
     /// Whether some screen or block has a window of its own, for wherever the player is.
     fn own_windows(&self) -> bool {
         let l = &self.settings.layout;
-        let only = self.chosen_only();
-        l.floating
-            .iter()
-            .any(|f| !only || self.floats_with_game(&f.id))
-            || l.screens
-                .iter()
-                .any(|s| s.detached && !s.places.none() && (!only || s.with_game))
+        let screen = |s: &Screen| s.detached && s.can_show() && self.screen_comes(s);
+        l.floating.iter().any(|f| self.block_comes(&f.id)) || l.screens.iter().any(screen)
     }
 
-    /// Whether a block in a window of its own belongs to a screen chosen for the game.
-    pub fn floats_with_game(&self, block: &str) -> bool {
+    /// Whether a screen's window may be there: with the game only those chosen for it, and what
+    /// the player opened since. The main window changes nothing of that, there or not.
+    pub fn screen_comes(&self, s: &Screen) -> bool {
+        !self.chosen_only() || s.with_game || self.presence.extra.contains(&s.id)
+    }
+
+    /// The same of a block in a window of its own: it comes with its screen.
+    pub fn block_comes(&self, block: &str) -> bool {
         let l = &self.settings.layout;
-        l.find(block).is_some_and(|at| l.screens[at.0].with_game)
+        let screen = l.find(block).map(|at| &l.screens[at.0]);
+        !self.chosen_only()
+            || self.presence.extra.contains(block)
+            || screen.is_some_and(|s| s.with_game)
     }
 
-    /// ScMon started the app with the game. What is chosen later counts from the next time on:
-    /// nothing goes away while the player sets it up.
+    /// The player opens a screen's or a block's window from the main one: it is to be seen,
+    /// whatever was chosen for the game, and the main window stays.
+    pub fn open_too(&mut self, id: String) {
+        if self.chosen_only() {
+            self.presence.extra.insert(id);
+            self.presence.called = true;
+        }
+    }
+
+    /// Whether some screen chosen for the game can be there.
+    fn some_chosen(&self) -> bool {
+        let chosen = |s: &Screen| s.with_game && s.detached && s.can_show();
+        self.settings.layout.screens.iter().any(chosen)
+    }
+
+    /// ScMon started the app with the game. What is chosen later counts from the next time on, or
+    /// once the main window is closed: nothing goes away while the player sets it up.
     pub fn start_with_game(&mut self) {
         self.presence.with_game = true;
-        let screens = &self.settings.layout.screens;
-        self.presence.chosen = screens
-            .iter()
-            .any(|s| s.with_game && s.detached && !s.places.none());
+        self.presence.chosen = self.some_chosen();
     }
 
-    /// Started with the game, and the player chose screens for that: without the main window, and
-    /// only their windows. Not in another profile without any; but still when the last of them
-    /// was closed (it is in the main window then).
+    /// Only the windows of the screens chosen for the game, and no main window. Not in another
+    /// profile without any; but still when the last of them was closed (it is in the main window
+    /// then).
     fn chosen_only(&self) -> bool {
         crate::platform::HIDES_MAIN
             && self.presence.chosen
             && self.settings.layout.screens.iter().any(|s| s.with_game)
     }
 
-    /// Whether only the windows chosen for the game are shown now: until the player opens the
-    /// main window.
-    pub fn only_with_game(&self) -> bool {
-        self.chosen_only() && !self.presence.called && !self.editing
+    /// The game runs, as ScMon says.
+    fn game_runs(&self) -> bool {
+        let status = self.live.data::<SystemStatus>("system/status");
+        self.live.connected && status.is_some_and(|s| s.game_running)
     }
 
     /// Whether the main window is to be there.
     fn main_wanted(&self, silent: Duration) -> bool {
+        if self.presence.ends.is_some() {
+            return false;
+        }
         !(self.settings.without_main || self.chosen_only())
             || self.presence.called
             || self.editing
@@ -111,6 +143,11 @@ impl CoPilot {
         if self.presence.quit || !self.may_hide() {
             return false;
         }
+        // Started by hand, or chosen since: while the game runs the chosen screens stay, and go
+        // with the game.
+        if !self.settings.without_main && !self.chosen_only() {
+            self.start_with_game();
+        }
         self.presence.called = false;
         self.editing = false;
         self.show_settings = false;
@@ -120,7 +157,9 @@ impl CoPilot {
 
     /// Without a main window the one asked for can go again.
     pub fn may_hide(&self) -> bool {
-        let without = self.settings.without_main || self.chosen_only();
+        let without = self.settings.without_main
+            || self.chosen_only()
+            || self.game_runs() && self.some_chosen();
         crate::platform::HIDES_MAIN && without && self.own_windows()
     }
 
@@ -145,19 +184,25 @@ impl CoPilot {
         if ctx.input(|i| i.viewport().close_requested()) && self.hides_instead(silent) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
+        if self
+            .presence
+            .ends
+            .is_some_and(|t| now.duration_since(t) > crate::crt::OFF)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if self.presence.ends.is_some() {
+            ctx.request_repaint();
+        }
         // Without access nothing is known of the telemetry: the player may be about to allow it.
         let asking = self.live.denied.is_some() || self.auth.is_some();
         if asking {
             self.presence.lost = None;
-        } else if self.presence.with_game && !self.editing {
+        } else if self.presence.with_game && !self.editing && !self.presence.ends.is_some() {
             let status = self.live.data::<SystemStatus>("system/status");
-            let telemetry = status.filter(|_| self.live.connected);
-            if self
-                .presence
-                .gone(telemetry.map(|s| s.telemetry_connected), now)
-            {
+            let status = status.filter(|_| self.live.connected);
+            if self.presence.gone(status.map(|s| s.game_running), now) {
                 self.presence.quit = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.presence.ends = Some(now);
             }
         }
         if !crate::platform::HIDES_MAIN {
@@ -182,21 +227,25 @@ mod tests {
     use crate::layout::Op;
 
     #[test]
-    fn it_goes_once_the_telemetry_is_gone() {
+    fn it_goes_once_the_game_is_left() {
         let mut p = Presence::default();
         let start = Instant::now();
         let at = |s| start + Duration::from_secs(s);
+        // At once.
         assert!(!p.gone(Some(true), at(0)));
-        assert!(!p.gone(Some(false), at(1)));
-        assert!(!p.gone(Some(false), at(15)));
-        // Back in time: counted anew.
-        assert!(!p.gone(Some(true), at(18)));
-        assert!(!p.gone(Some(false), at(30)));
-        assert!(p.gone(Some(false), at(50)));
-        // ScMon restarts: longer.
-        assert!(!p.gone(None, at(51)));
-        assert!(!p.gone(None, at(100)));
-        assert!(p.gone(None, at(111)));
+        assert!(!p.gone(Some(true), at(500)));
+        assert!(p.gone(Some(false), at(501)));
+        // ScMon restarts: longer, and it looks for the game first.
+        assert!(!p.gone(Some(true), at(600)));
+        assert!(!p.gone(None, at(601)));
+        assert!(!p.gone(None, at(650)));
+        assert!(!p.gone(Some(false), at(651)));
+        assert!(!p.gone(Some(true), at(652)));
+        assert!(!p.gone(None, at(700)));
+        assert!(p.gone(None, at(761)));
+        let mut p = Presence::default();
+        assert!(!p.gone(Some(false), at(0)) && !p.gone(Some(false), at(4)));
+        assert!(p.gone(Some(false), at(6)));
     }
 
     #[test]
@@ -225,27 +274,49 @@ mod tests {
         assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
         // The next time.
         app.start_with_game();
-        assert!(!app.main_wanted(none) && app.only_with_game());
+        assert!(!app.main_wanted(none));
         assert_eq!(app.open_windows(), [false, true, false]);
-        // The player opens the main window: all of it; and closes it again.
+        // The player opens the main window and closes it again: they stay as they are.
         app.presence.called = true;
         assert!(app.main_wanted(none));
-        assert_eq!(app.open_windows(), [true, false, true]);
-        assert!(app.hides_instead(none));
         assert_eq!(app.open_windows(), [false, true, false]);
+        assert!(app.hides_instead(none));
+        assert!(!app.main_wanted(none));
+        assert_eq!(app.open_windows(), [false, true, false]);
+        // One more opened from it stays too.
+        app.open_too(app.settings.layout.screens[2].id.clone());
+        assert!(app.main_wanted(none) && app.hides_instead(none));
+        assert_eq!(app.open_windows(), [false, true, true]);
+        app.presence.extra.clear();
         // A block of it in a window of its own comes too, one of another screen not.
         let block = |s: usize| app.settings.layout.screens[s].blocks().next().cloned();
         let (own, other) = (block(1).unwrap(), block(0).unwrap());
-        assert!(app.floats_with_game(&own) && !app.floats_with_game(&other));
+        assert!(app.block_comes(&own) && !app.block_comes(&other));
         // Closed: it is in the main window, the others stay away.
         app.apply_ops(vec![Op::Detach(1, false)]);
         assert!(app.main_wanted(none) && app.open_windows() == [false; 3]);
         // Until the player opens one there.
         app.apply_ops(vec![Op::Detach(1, true)]);
-        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
-        // Started by hand.
+        assert!(app.main_wanted(none), "it was there");
+        assert_eq!(app.open_windows(), [false, true, false]);
+        // Started by hand: the main window closes the app, but not while the game runs.
         app.presence = Presence::default();
         assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
+        assert!(!app.hides_instead(none));
+        let status = SystemStatus {
+            game_running: true,
+            ..Default::default()
+        };
+        let status = serde_json::json!({"data": status, "meta": scmon_model::Meta::default()});
+        app.live.connected = true;
+        app.live.values.insert("system/status".into(), status);
+        assert!(app.hides_instead(none) && app.presence.with_game);
+        assert!(!app.main_wanted(none));
+        assert_eq!(app.open_windows(), [false, true, false]);
+        // It ends: without the main window.
+        app.presence.called = true;
+        app.presence.ends = Some(Instant::now());
+        assert!(!app.main_wanted(none));
     }
 
     #[test]

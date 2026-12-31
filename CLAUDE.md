@@ -109,8 +109,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   only canvases, `Canvas::device`, open here only while edited), sending it by ScMon; each ScCoPilot says hello and takes
   what was sent to it, a computer as a new profile.
   presence.rs without the main window (Windows: cloaked, since eframe draws a hidden root only ten times a second) and closing
-  when the telemetry is gone; `Screen.with_game` = with `--with-game` only the windows of such screens, until the main
-  window is called. In tests `settings::save` writes nothing.
+  at once when ScMon says that the game is left (`game_running`, never the telemetry alone); `Screen.with_game` = with
+  `--with-game`, or once the main window is closed while the game runs, only the windows of such screens and those opened
+  since (`extra`): the main window, there or not, changes nothing of them. crt.rs the windows of screens go on with the
+  game and off with it like an old television (`ends`), nowhere else: from one to the other they fade. `Screen.default` = the first one of its
+  display, and where none is ticked; every display always has one (`one_default`). In tests `settings::save` writes nothing.
   guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the
   property `Gobloon.KeepScreenOn`.
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window

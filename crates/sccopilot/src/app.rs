@@ -809,8 +809,12 @@ impl CoPilot {
             let left = self.left.as_ref();
             left.and_then(|id| layout.screens.iter().position(|s| s.id == *id))
         };
-        let chosen = self.only_with_game();
-        layout.windows_of(self.travel.as_ref(), first, |s| s.with_game || !chosen)
+        let edited = first
+            .filter(|_| self.editing)
+            .map(|si| &layout.screens[si].id);
+        layout.windows_of(self.travel.as_ref(), first, |s| {
+            self.screen_comes(s) || edited == Some(&s.id)
+        })
     }
 
     fn turn(&mut self, si: usize) {
@@ -911,6 +915,7 @@ impl CoPilot {
         self.rename = None;
         self.menu_tab = None;
         self.by_hand = None;
+        self.presence.extra.clear();
         self.full_windows.clear();
         self.tabs.clear();
         self.fade.renew();
@@ -1147,6 +1152,7 @@ impl CoPilot {
         const WHERE: f32 = 170.0;
         const CELL: f32 = 72.0;
         const GAME: f32 = 100.0;
+        const FIRST: f32 = 104.0;
         const ROW: f32 = 23.0;
         const GAP: f32 = 10.0;
         let (known, groups) = self.place_groups();
@@ -1154,7 +1160,10 @@ impl CoPilot {
         // A phone's layout has no windows.
         let with_game = crate::platform::HIDES_MAIN && self.settings.layout.device.is_none();
         let places = NAME + WHERE + CELL * count as f32 + GAP * groups.len() as f32;
-        let width = places + if with_game { GAME } else { 0.0 };
+        // Which one of a display is the first: with windows only.
+        let first = !crate::MOBILE && self.settings.layout.device.is_none();
+        let game_at = places + if first { FIRST } else { 0.0 };
+        let width = game_at + if with_game { GAME } else { 0.0 };
         let names = self.screen_names();
         let (edited, travel) = (self.shown_screen(), self.travel.clone());
         // Where each column begins.
@@ -1191,8 +1200,13 @@ impl CoPilot {
                 x += CELL;
             }
         }
+        if first {
+            let at = pos2(head.left() + places + FIRST / 2.0, head.bottom() - 9.0);
+            let caption = self.tr("place-default");
+            text(at, Align2::CENTER_CENTER, caption, 12.0, col::muted());
+        }
         if with_game {
-            let at = pos2(head.left() + places + GAME / 2.0, head.bottom() - 9.0);
+            let at = pos2(head.left() + game_at + GAME / 2.0, head.bottom() - 9.0);
             let caption = self.tr("with-game");
             text(at, Align2::CENTER_CENTER, caption, 12.0, col::muted());
         }
@@ -1269,11 +1283,31 @@ impl CoPilot {
                         }
                     }
                     let s = &self.settings.layout.screens[si];
+                    if first && s.detached && s.display.is_some() {
+                        let mut on = s.default;
+                        let tick = egui::Rect::from_center_size(
+                            pos2(all.left() + places + FIRST / 2.0 + 3.0, y + ROW / 2.0),
+                            vec2(20.0, 18.0),
+                        );
+                        let mut at = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(("default", id))
+                                .max_rect(tick),
+                        );
+                        let color = if own { col::text() } else { col::muted() };
+                        if sc_ui::tick(&mut at, &mut on, "", color)
+                            .on_hover_text(self.tr("place-default-hint"))
+                            .changed()
+                            && on
+                        {
+                            ops.push(Op::Default(si));
+                        }
+                    }
                     // The main window is not one of them.
                     if with_game && s.detached {
                         let mut on = s.with_game;
                         let cell = egui::Rect::from_min_size(
-                            pos2(all.left() + places, y),
+                            pos2(all.left() + game_at, y),
                             vec2(GAME, ROW),
                         );
                         let mut at = ui.new_child(
@@ -1365,6 +1399,8 @@ impl CoPilot {
                         ui.ctx()
                             .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
                     }
+                    // One that did not come with the game comes now.
+                    self.open_too(sid.clone());
                 } else {
                     self.select_screen(si);
                 }
