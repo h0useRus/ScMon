@@ -197,6 +197,16 @@ pub struct CoPilot {
     pub mfd_pages: std::collections::HashMap<&'static str, MfdPage>,
     /// On foot or in EVA ([CoPilot::follow_seat]).
     pub left_seat: bool,
+    /// How the player gets about, the last ScMon said; `None`: nothing yet, or an older ScMon.
+    pub travel: Option<Travel>,
+    /// The screen last chosen in each.
+    pub tabs: std::collections::HashMap<Travel, String>,
+    /// The tab whose menu is open: it stays while the ticks in it are set.
+    menu_tab: Option<String>,
+    /// The screens whose own windows are full screen, also when they open again.
+    pub full_windows: std::collections::HashSet<String>,
+    /// What Windows was last told of keeping the screens on.
+    screen_kept: Option<(bool, Instant)>,
     /// Those turned to on foot: back in the seat the MFD has its page of before.
     pub foot_pages: std::collections::HashMap<&'static str, MfdPage>,
     /// The last two minutes of the changing values (TELEMETRY), and the one shown large.
@@ -232,7 +242,7 @@ pub struct CoPilot {
     refused: bool,
     /// The search for ScMon on the local network (phones and tablets).
     pub finder: crate::connect::Finder,
-    show_settings: bool,
+    pub show_settings: bool,
     draft: Settings,
     fullscreen: bool,
     skin: crate::skin::Switcher,
@@ -336,6 +346,11 @@ impl CoPilot {
             messages,
             mfd_pages: Default::default(),
             left_seat: false,
+            travel: None,
+            tabs: Default::default(),
+            menu_tab: None,
+            full_windows: Default::default(),
+            screen_kept: None,
             foot_pages: Default::default(),
             history: Default::default(),
             chart: 0,
@@ -410,6 +425,7 @@ impl CoPilot {
     /// said of the player.
     fn drop_requests(&mut self) {
         self.left_seat = false;
+        self.travel = None;
         self.foot_pages.clear();
         self.auth_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -699,16 +715,96 @@ impl CoPilot {
         });
     }
 
+    /// Which screens are to be seen: those for where the player is, all of them in the editor.
+    pub fn screens_seen(&self) -> Vec<bool> {
+        let travel = self.travel.filter(|_| !self.editing);
+        self.settings.layout.seen(travel)
+    }
+
     /// The screen the main window shows: the chosen one, or the first not in its own window.
     pub fn shown_screen(&self) -> Option<usize> {
         let screens = &self.settings.layout.screens;
-        if screens.get(self.screen).is_some_and(|s| !s.detached) {
+        let seen = self.screens_seen();
+        let here = |si: usize| seen[si] && !screens[si].detached;
+        if self.screen < screens.len() && here(self.screen) {
             return Some(self.screen);
         }
-        screens.iter().position(|s| !s.detached)
+        (0..screens.len()).find(|si| here(*si))
+    }
+
+    /// Got in or out: the main window turns to a screen for it.
+    pub(crate) fn follow_travel(&mut self) {
+        let player = self.live.get::<Player>("player");
+        let Some(travel) = player.data.filter(|_| !player.meta.stale) else {
+            return;
+        };
+        let Some(travel) = travel.travel.filter(|t| self.travel != Some(*t)) else {
+            return;
+        };
+        // Back there later: the screen that is shown now, chosen by a click or not.
+        if let Some(before) = self.travel.filter(|_| !self.editing)
+            && let Some(si) = self.shown_screen()
+        {
+            let id = self.settings.layout.screens[si].id.clone();
+            self.tabs.insert(before, id);
+        }
+        let first = self.travel.replace(travel).is_none();
+        if self.editing {
+            return;
+        }
+        // At the start the screen of the last time counts as chosen.
+        let last = if first {
+            Some(self.settings.page.clone())
+        } else {
+            self.tabs.get(&travel).cloned()
+        };
+        let layout = &self.settings.layout;
+        if let Some(si) = layout.turn_to(travel, last.as_deref(), self.screen)
+            && let Some(s) = layout.screens.get(si)
+        {
+            self.settings.page = s.id.clone();
+            self.editor.canvas = Some(s.id.clone());
+            self.screen = si;
+        }
+    }
+
+    /// Tells the system once a second whether the screens stay on.
+    fn keep_screen(&mut self) {
+        let on = self.settings.keep_screen_on;
+        let told = self.screen_kept;
+        if told.is_some_and(|(o, at)| o == on && (!on || at.elapsed().as_secs() < 1)) {
+            return;
+        }
+        // Nothing to take back at the start.
+        if on || told.is_some() {
+            crate::platform::keep_screen_on(on, told.map(|t| t.0) != Some(on));
+        }
+        self.screen_kept = Some((on, Instant::now()));
+    }
+
+    /// The ticks that say where screen `si` is shown.
+    pub(crate) fn place_ticks(&self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
+        let places = self.settings.layout.screens[si].places;
+        for (t, key) in [
+            (Travel::Foot, "place-foot"),
+            (Travel::Ship, "place-ship"),
+            (Travel::Ground, "place-ground"),
+        ] {
+            let mut on = places.has(t);
+            if sc_ui::tick(ui, &mut on, &self.tr(key), col::text())
+                .on_hover_text(self.tr("place-hint"))
+                .changed()
+            {
+                ops.push(Op::Show(si, t, on));
+            }
+        }
     }
 
     pub(crate) fn select_screen(&mut self, si: usize) {
+        if let Some(t) = self.travel.filter(|_| !self.editing) {
+            self.tabs
+                .insert(t, self.settings.layout.screens[si].id.clone());
+        }
         if self.screen != si {
             self.screen = si;
             self.settings.page = self.settings.layout.screens[si].id.clone();
@@ -736,8 +832,12 @@ impl CoPilot {
     fn screen_tabs(&mut self, ui: &mut egui::Ui) {
         let mut ops = Vec::new();
         let shown = self.shown_screen();
-        for si in 0..self.settings.layout.screens.len() {
+        let seen = self.screens_seen();
+        for (si, seen) in seen.into_iter().enumerate() {
             let s = &self.settings.layout.screens[si];
+            if !seen && self.menu_tab.as_ref() != Some(&s.id) {
+                continue;
+            }
             let glyph = self.screen_glyph(si);
             let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
             let mut caption = self.screen_name(si);
@@ -768,7 +868,10 @@ impl CoPilot {
             if let Some(d) = resp.dnd_release_payload::<Dragged>() {
                 ops.push(Op::Move(d.0.clone(), Target::Screen(si)));
             }
-            resp.context_menu(|ui| {
+            // A click on a tick or in the name leaves it open.
+            let menu = egui::Popup::context_menu(&resp)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            let menu = menu.show(|ui| {
                 let (glyph, key) = if detached {
                     (icon::ARROW_SQUARE_IN, "screen-dock")
                 } else {
@@ -800,6 +903,13 @@ impl CoPilot {
                     // Taken again from the (new) name the next time the menu opens.
                     self.rename = None;
                 }
+                ui.separator();
+                ui.label(
+                    RichText::new(self.tr("place-title"))
+                        .color(col::muted())
+                        .size(11.0),
+                );
+                self.place_ticks(ui, si, &mut ops);
                 if !builtin {
                     ui.separator();
                     if ui
@@ -811,6 +921,11 @@ impl CoPilot {
                     }
                 }
             });
+            if menu.is_some() {
+                self.menu_tab = Some(sid);
+            } else if self.menu_tab.as_ref() == Some(&sid) {
+                self.menu_tab = None;
+            }
         }
         // Renaming a built-in screen to its own name keeps it translated.
         for op in &mut ops {
@@ -1081,6 +1196,11 @@ impl CoPilot {
                         if !crate::MOBILE {
                             let label = self.i18n.tr("set-on-top");
                             ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
+                        }
+                        if crate::platform::KEEPS_SCREEN_ON {
+                            let label = self.i18n.tr("set-keep-screen");
+                            ui.add(sc_ui::switch(&mut self.draft.keep_screen_on, label))
+                                .on_hover_text(self.i18n.tr("set-keep-screen-hint"));
                         }
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -1362,6 +1482,14 @@ impl CoPilot {
 }
 
 impl eframe::App for CoPilot {
+    /// A drag for the pictures of the editor (shots.rs).
+    #[cfg(debug_assertions)]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if let Some(s) = &mut self.shots {
+            raw.events.extend(s.drag());
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.poll_access(ctx);
@@ -1385,6 +1513,8 @@ impl eframe::App for CoPilot {
         }
         self.ships.update(ctx, self.live.connected);
         self.follow_seat();
+        self.follow_travel();
+        self.keep_screen();
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)

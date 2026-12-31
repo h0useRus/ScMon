@@ -1,7 +1,7 @@
 //! Draws a canvas ([crate::canvas]) and its editor: the elements are drawn at their real size
 //! and the whole scaled to the window, so the editor shows what the display will. In the editor
 //! an element is dragged to its place, sized by its corner, and new ones come from the list at
-//! the side (dragged out, or a click puts them where there is room).
+//! the side, each drawn there small (dragged out, or a click puts them where there is room).
 
 use egui::{
     CursorIcon, FontId, Id, LayerId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
@@ -13,6 +13,7 @@ use crate::app::{CoPilot, MfdPage};
 use crate::canvas::{
     self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, INFO, LAMPS, MFD, PLAYER, SHIP, TAP,
 };
+use crate::guides::{Guide, Hold};
 use crate::interaction::{CHARACTER, EMOTES};
 use crate::layout::Op;
 
@@ -27,6 +28,8 @@ pub struct Editor {
     chosen: Option<(String, u32)>,
     /// The element being dragged or sized: where it was and where it is now.
     held: Option<(String, u32, Rect, Rect)>,
+    /// What it lines up with.
+    guides: Vec<Guide>,
     /// The canvas last clicked in, or whose tab was: the one the tools are for.
     pub canvas: Option<String>,
     /// The canvas's size while it is dragged: applied when let go, as a smaller canvas moves and
@@ -38,6 +41,23 @@ pub struct Editor {
     /// The pointer on the desktop in pixels while a new element is dragged out of the list, and
     /// whether it was let go: a canvas in another window does not get to see it.
     carried: Option<(Pos2, bool)>,
+}
+
+/// What several elements show, asked once a frame.
+#[derive(Default)]
+struct Shared {
+    tiles: Option<Vec<crate::ship::Tile>>,
+    lamps: Option<Vec<crate::ship::Tile>>,
+    cards: Option<[crate::telemetry::Card; 6]>,
+    body: Option<crate::bio::BioData>,
+}
+
+/// How a drag lands, by the keys held.
+fn hold(ui: &egui::Ui) -> Hold {
+    ui.input(|i| Hold {
+        snap: !i.modifiers.alt,
+        free: i.modifiers.command,
+    })
 }
 
 fn rect(r: [f32; 4]) -> Rect {
@@ -129,7 +149,7 @@ impl CoPilot {
         if idle && self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
             self.editor.held = None;
         }
-        let (mut tiles, mut lamps, mut cards, mut body) = (None, None, None, None);
+        let mut shared = Shared::default();
         for e in &canvas.elements {
             let r = match &self.editor.held {
                 Some((s, id, _, now)) if *s == sid && *id == e.id => *now,
@@ -142,48 +162,69 @@ impl CoPilot {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
             at.set_clip_rect(r.expand(2.0).intersect(child.clip_rect()));
-            if e.kind == MFD {
+            let key = (e.kind == MFD).then(|| {
                 let key = mfd_key(&sid, e.id);
                 self.mfd_pages.entry(key).or_insert_with(|| e.page());
-                self.bare = true;
-                self.mfd(&mut at, &mut todo, key);
-                self.bare = false;
-            } else if let Some(i) = SHIP.iter().position(|(id, _)| *id == e.kind) {
-                let tiles = tiles.get_or_insert_with(|| self.ship_tiles(child.ctx()));
-                if let Some(t) = tiles.get(i) {
-                    self.ship_button(&mut at, r.size(), t, &mut todo);
-                }
-            } else if let Some(i) = LAMPS.iter().position(|(id, _)| *id == e.kind) {
-                let lamps = lamps.get_or_insert_with(|| self.lamp_tiles());
-                self.ship_button(&mut at, r.size(), &lamps[i], &mut todo);
-            } else if let Some(i) = CHARTS.iter().position(|(id, _)| *id == e.kind) {
-                self.one_chart(&at, r, i);
-            } else if let Some(i) = BIO.iter().position(|(id, _)| *id == e.kind) {
-                let body = body.get_or_insert_with(|| self.bio_data());
-                self.one_bio(&mut at, r, body, i);
-            } else if let Some(i) = PLAYER.iter().position(|(id, _)| *id == e.kind) {
-                self.one_player(&mut at, r, i, &mut todo);
-            } else if e.kind == CLOCK {
-                crate::telemetry::clock_card(at.painter(), r);
-            } else if let Some((_, name)) = INFO.iter().find(|(id, _)| *id == e.kind) {
-                let cards = cards.get_or_insert_with(|| self.session_cards());
-                if let Some(c) = cards.iter().find(|c| c.label == *name) {
-                    c.fitted(at.painter(), r);
-                }
-            } else if let Some(item) = e.kind.strip_prefix(TAP).and_then(crate::interaction::item) {
-                self.icon_tile(&mut at, r, item, &mut todo);
-            } else {
-                self.block(&e.kind, &mut at, &mut todo);
-            }
+                key
+            });
+            self.element(&mut at, r, &e.kind, key, &mut shared, &mut todo);
             if self.editing {
                 self.element_editor(&mut child, si, &sid, &canvas, e, r, scale, ops);
             }
         }
         if self.editing {
+            if self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
+                draw_guides(child.painter(), &self.editor.guides, scale);
+            }
             self.canvas_drop(&mut child, si, &canvas, to_global, scale, ops);
             self.canvas_keys(&child, si, &sid, &canvas, ops);
         }
         self.apply(todo);
+    }
+
+    /// Draws one element in `r`; `mfd`: the name of an MFD's page.
+    fn element(
+        &mut self,
+        at: &mut egui::Ui,
+        r: Rect,
+        kind: &str,
+        mfd: Option<&'static str>,
+        shared: &mut Shared,
+        todo: &mut Vec<crate::ship::Do>,
+    ) {
+        if let Some(key) = mfd {
+            self.bare = true;
+            self.mfd(at, todo, key);
+            self.bare = false;
+        } else if let Some(i) = SHIP.iter().position(|(id, _)| *id == kind) {
+            let tiles = shared
+                .tiles
+                .get_or_insert_with(|| self.ship_tiles(at.ctx()));
+            if let Some(t) = tiles.get(i) {
+                self.ship_button(at, r.size(), t, todo);
+            }
+        } else if let Some(i) = LAMPS.iter().position(|(id, _)| *id == kind) {
+            let lamps = shared.lamps.get_or_insert_with(|| self.lamp_tiles());
+            self.ship_button(at, r.size(), &lamps[i], todo);
+        } else if let Some(i) = CHARTS.iter().position(|(id, _)| *id == kind) {
+            self.one_chart(at, r, i);
+        } else if let Some(i) = BIO.iter().position(|(id, _)| *id == kind) {
+            let body = shared.body.get_or_insert_with(|| self.bio_data());
+            self.one_bio(at, r, body, i);
+        } else if let Some(i) = PLAYER.iter().position(|(id, _)| *id == kind) {
+            self.one_player(at, r, i, todo);
+        } else if kind == CLOCK {
+            crate::telemetry::clock_card(at.painter(), r);
+        } else if let Some((_, name)) = INFO.iter().find(|(id, _)| *id == kind) {
+            let cards = shared.cards.get_or_insert_with(|| self.session_cards());
+            if let Some(c) = cards.iter().find(|c| c.label == *name) {
+                c.fitted(at.painter(), r);
+            }
+        } else if let Some(item) = kind.strip_prefix(TAP).and_then(crate::interaction::item) {
+            self.icon_tile(at, r, item, todo);
+        } else {
+            self.block(kind, at, todo);
+        }
     }
 
     /// Behind the elements in the editor: the canvas with its grid; a click there chooses none.
@@ -251,15 +292,21 @@ impl CoPilot {
                 && let Some((_, _, start, now)) = &mut self.editor.held
                 && let Some(d) = resp.total_drag_delta()
             {
+                let hold = hold(ui);
                 *now = rect(if d == Vec2::ZERO {
                     // Pressing alone changes nothing.
                     place(*start)
                 } else if sizing {
                     let to = Rect::from_min_size(start.min, (start.size() + d).max(Vec2::ZERO));
-                    c.sized(&e.kind, e.id, place(to))
+                    c.sized(&e.kind, e.id, place(to), hold)
                 } else {
-                    c.moved(&e.kind, Some(e.id), place(start.translate(d)))
+                    c.moved(&e.kind, Some(e.id), place(start.translate(d)), hold)
                 });
+                self.editor.guides = if d == Vec2::ZERO || !hold.snap {
+                    Vec::new()
+                } else {
+                    c.guides(Some(e.id), place(*now), sizing)
+                };
             }
             if resp.drag_stopped()
                 && let Some((_, id, _, now)) = self.editor.held.take()
@@ -353,6 +400,7 @@ impl CoPilot {
         };
         let r = rect(c.dropped(&fresh.0, [at.x, at.y]));
         let p = ui.painter();
+        draw_guides(p, &c.guides(None, place(r), false), scale);
         p.rect_filled(r, 0.0, col::glow().gamma_multiply(0.2));
         p.rect_stroke(
             r,
@@ -388,7 +436,8 @@ impl CoPilot {
         self.editor.chosen = Some((s.id.clone(), next));
     }
 
-    /// The chosen element by the keyboard: the arrows move it, Delete removes it.
+    /// The chosen element by the keyboard: the arrows move it by a step, with Alt by a point, with
+    /// Ctrl they size it by a point, with Shift they scale it; Delete removes it.
     fn canvas_keys(&mut self, ui: &egui::Ui, si: usize, sid: &str, c: &Canvas, ops: &mut Vec<Op>) {
         let Some(e) = self
             .editor
@@ -403,7 +452,8 @@ impl CoPilot {
             return;
         }
         let pressed = |k| ui.input(|i| i.key_pressed(k));
-        let step = if ui.input(|i| i.modifiers.shift) {
+        let keys = ui.input(|i| i.modifiers);
+        let step = if keys.alt || keys.command {
             1.0
         } else {
             canvas::GAP
@@ -415,7 +465,24 @@ impl CoPilot {
             (egui::Key::ArrowUp, 0.0, -step),
             (egui::Key::ArrowDown, 0.0, step),
         ] {
-            if pressed(key) {
+            if !pressed(key) {
+                continue;
+            }
+            if keys.command {
+                // An MFD's height follows its width.
+                let square = e.kind == MFD;
+                r[2] += if square { dx + dy } else { dx };
+                r[3] += if square { 0.0 } else { dy };
+                // At the edge of the canvas it does not start to move.
+                r[2] = r[2].min(c.size[0] - r[0]);
+                r[3] = r[3].min(c.size[1] - r[1]);
+                if square {
+                    r = c.scaled(MFD, e.rect, r[2] / e.rect[2]);
+                }
+            } else if keys.shift {
+                // Up and to the right larger.
+                r = c.scaled(&e.kind, r, 1.0 + (dx - dy) / r[2].max(1.0));
+            } else {
                 r[0] += dx;
                 r[1] += dy;
             }
@@ -500,62 +567,148 @@ impl CoPilot {
                         self.canvas_size(ui, si, &c, ops);
                     }
                 }
+                // The one in the main window has them under it.
+                if self.shown_screen() != Some(si) {
+                    heading(ui, &self.tr("place-title"));
+                    ui.horizontal(|ui| self.place_ticks(ui, si, ops));
+                }
                 heading(ui, &self.tr("canvas-elements"));
                 ui.label(
                     RichText::new(self.tr("canvas-elements-hint"))
                         .color(col::muted())
                         .size(11.0),
                 );
+                let mut shared = Shared::default();
                 let blocks: Vec<&str> = std::iter::once(MFD).chain(canvas::blocks()).collect();
-                self.chips(ui, si, None, blocks.into_iter().map(String::from), ops);
+                let blocks = blocks.into_iter().map(String::from);
+                self.chips(ui, si, None, 2, blocks, &mut shared, ops);
                 let ship = SHIP.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-ship"), ship, ops);
+                self.chips(ui, si, Some("canvas-ship"), 3, ship, &mut shared, ops);
                 let lamps = LAMPS.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-lamps"), lamps, ops);
+                self.chips(ui, si, Some("canvas-lamps"), 3, lamps, &mut shared, ops);
                 let charts = CHARTS.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-charts"), charts, ops);
+                self.chips(ui, si, Some("canvas-charts"), 3, charts, &mut shared, ops);
                 let info = INFO.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-info"), info, ops);
+                self.chips(ui, si, Some("canvas-info"), 3, info, &mut shared, ops);
                 let bio = BIO.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-bio"), bio, ops);
+                self.chips(ui, si, Some("canvas-bio"), 3, bio, &mut shared, ops);
                 let player = PLAYER.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-player"), player, ops);
+                self.chips(ui, si, Some("canvas-player"), 3, player, &mut shared, ops);
                 let tap = |(_, action, _): &(&str, &'static str, &str)| format!("{TAP}{action}");
                 let own = CHARACTER.iter().map(tap);
-                self.chips(ui, si, Some("block-character-actions"), own, ops);
+                self.chips(
+                    ui,
+                    si,
+                    Some("block-character-actions"),
+                    3,
+                    own,
+                    &mut shared,
+                    ops,
+                );
                 let emotes = EMOTES.iter().flat_map(|(_, l)| l.iter().map(tap));
-                self.chips(ui, si, Some("block-emotes"), emotes, ops);
+                self.chips(ui, si, Some("block-emotes"), 3, emotes, &mut shared, ops);
             });
     }
 
-    /// Elements to add, as small buttons.
+    /// Elements to add, each drawn small with its name under it.
+    #[allow(clippy::too_many_arguments)]
     fn chips(
         &mut self,
         ui: &mut egui::Ui,
         si: usize,
         title: Option<&str>,
+        columns: usize,
         kinds: impl Iterator<Item = String>,
+        shared: &mut Shared,
         ops: &mut Vec<Op>,
     ) {
         if let Some(t) = title {
             ui.add_space(6.0);
             ui.label(RichText::new(self.tr(t)).color(col::muted()).size(12.0));
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            for kind in kinds {
-                let text = RichText::new(self.element_name(&kind))
-                    .size(12.0)
-                    .color(col::text());
-                let r = ui.add(egui::Button::new(text).sense(Sense::click_and_drag()));
+        const SPACE: f32 = 6.0;
+        const NAME: f32 = 16.0;
+        // The scroll bar lies over the right edge.
+        let all = ui.available_width() - 8.0;
+        let width = ((all - SPACE * (columns - 1) as f32) / columns as f32).floor();
+        let size = vec2(width, (width * 0.58).round() + NAME);
+        let kinds: Vec<String> = kinds.collect();
+        for row in kinds.chunks(columns) {
+            let (line, _) = ui.allocate_exact_size(vec2(all, size.y), Sense::hover());
+            if !ui.is_rect_visible(line) {
+                continue;
+            }
+            for (i, kind) in row.iter().enumerate() {
+                let x = line.left() + i as f32 * (size.x + SPACE);
+                let tile = Rect::from_min_size(pos2(x, line.top()), size);
+                let r = self.chip(ui, tile, NAME, kind, shared);
                 if r.drag_started() {
                     r.dnd_set_drag_payload(Fresh(kind.clone()));
                 }
                 if r.clicked() {
-                    self.add_element(si, &kind, None, ops);
+                    self.add_element(si, kind, None, ops);
                 }
             }
-        });
+        }
+    }
+
+    /// One of them: the element as it would lie on the canvas, scaled down.
+    fn chip(
+        &mut self,
+        ui: &mut egui::Ui,
+        tile: Rect,
+        name: f32,
+        kind: &str,
+        shared: &mut Shared,
+    ) -> egui::Response {
+        let mut room = tile;
+        room.max.y -= name;
+        let size = Vec2::from(canvas::sizes(kind).map_or([100.0, 100.0], |s| s.1));
+        let inner = room.shrink(3.0);
+        let scale = (inner.width() / size.x)
+            .min(inner.height() / size.y)
+            .min(1.0);
+        let min = inner.center() - size * scale / 2.0;
+        ui.painter().rect_filled(room, 3.0, col::deep());
+        // As on the canvas, on a layer of its own with a scale of its own.
+        let layer = LayerId::new(ui.layer_id().order, Id::unique(("canvas-chip", kind)));
+        let to_global = TSTransform::new(min.to_vec2(), scale);
+        ui.ctx().set_sublayer(ui.layer_id(), layer);
+        ui.ctx().set_transform_layer(layer, to_global);
+        let r = Rect::from_min_size(Pos2::ZERO, size);
+        let mut child = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("canvas-chip", kind))
+                .layer_id(layer)
+                .max_rect(r)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(to_global.inverse() * tile.intersect(ui.clip_rect()));
+        let key = (kind == MFD).then(|| mfd_key("list", 0));
+        // It is only a picture: nothing in it does anything.
+        // Nor does a list in it take the wheel from the one it lies in.
+        let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
+        self.element(&mut child, r, kind, key, shared, &mut Vec::new());
+        ui.input_mut(|i| i.smooth_scroll_delta = wheel);
+        // Over what the element itself takes.
+        let resp = child
+            .interact(
+                to_global.inverse() * tile,
+                child.scope_id().with("take"),
+                Sense::click_and_drag(),
+            )
+            .on_hover_cursor(CursorIcon::Grab);
+        let (frame, text) = if resp.hovered() || resp.dragged() {
+            (col::glow(), col::text())
+        } else {
+            (col::line(), col::muted())
+        };
+        let p = ui.painter();
+        p.rect_stroke(room, 3.0, Stroke::new(1.0, frame), StrokeKind::Inside);
+        let g = crate::playerview::line(p, &self.element_name(kind), 10.5, text, tile.width());
+        let at = pos2(tile.center().x - g.size().x / 2.0, room.bottom() + 2.0);
+        p.galley(at, g, text);
+        resp
     }
 
     /// The chosen element: an MFD's page, its place and size, copy, to the front, remove.
@@ -687,6 +840,34 @@ impl CoPilot {
     }
 }
 
+/// The lines and gaps an element lines up with while it is dragged.
+fn draw_guides(p: &egui::Painter, guides: &[Guide], scale: f32) {
+    let color = col::warn();
+    let at = |p: [f32; 2]| pos2(p[0], p[1]);
+    for g in guides {
+        match *g {
+            Guide::Line { a, b } => {
+                let (a, b) = (at(a), at(b));
+                let along = (b - a).normalized() * 12.0 / scale;
+                p.extend(egui::Shape::dashed_line(
+                    &[a - along, b + along],
+                    Stroke::new(1.5 / scale, color),
+                    6.0 / scale,
+                    3.0 / scale,
+                ));
+            }
+            Guide::Gap { a, b } => {
+                let (a, b) = (at(a), at(b));
+                let tick = (b - a).normalized().rot90() * 6.0 / scale;
+                let stroke = Stroke::new(2.0 / scale, color);
+                p.line_segment([a, b], stroke);
+                p.line_segment([a - tick, a + tick], stroke);
+                p.line_segment([b - tick, b + tick], stroke);
+            }
+        }
+    }
+}
+
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(text).color(col::accent()).size(14.0).strong());
@@ -809,6 +990,49 @@ mod tests {
         let r = d.canvas().elements[0].rect;
         assert_eq!([r[0], r[1]], [x, y]);
         assert!((r[2] - w - 100.0).abs() < 10.0, "{r:?}");
+        assert!((r[3] / r[2] - h / w).abs() < 1e-3, "{r:?}");
+    }
+
+    #[test]
+    fn the_arrows_move_size_and_scale() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 160.0, 80.0]));
+        c.apply(Edit::Add(MFD.into(), None));
+        c.apply(Edit::Place(2, [600.0, 100.0, 300.0, 300.0]));
+        let mut d = Desk::new(c);
+        let press = |d: &mut Desk, id: u32, key, modifiers| {
+            let sid = d.app.settings.layout.screens[d.si].id.clone();
+            d.app.editor.chosen = Some((sid, id));
+            d.frame(vec![
+                egui::Event::ModifiersChanged(modifiers),
+                egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                },
+            ]);
+            d.frame(vec![egui::Event::ModifiersChanged(Default::default())]);
+            d.canvas().get(id).unwrap().rect
+        };
+        use egui::{Key, Modifiers};
+        let r = press(&mut d, 1, Key::ArrowRight, Modifiers::NONE);
+        assert_eq!(r, [110.0, 100.0, 160.0, 80.0]);
+        let r = press(&mut d, 1, Key::ArrowUp, Modifiers::ALT);
+        assert_eq!(r, [110.0, 99.0, 160.0, 80.0]);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let r = press(&mut d, 1, Key::ArrowRight, ctrl);
+        assert_eq!(r, [110.0, 99.0, 161.0, 80.0]);
+        let r = press(&mut d, 1, Key::ArrowUp, ctrl);
+        assert_eq!(r, [110.0, 99.0, 161.0, 79.0]);
+        let r = press(&mut d, 1, Key::ArrowRight, Modifiers::SHIFT);
+        assert!((r[2] - 171.0).abs() < 0.01 && (r[2] / r[3] - 161.0 / 79.0).abs() < 1e-3);
+        // An MFD by a point both ways, still square.
+        let [.., w, h] = d.canvas().get(2).unwrap().rect;
+        let r = press(&mut d, 2, Key::ArrowDown, ctrl);
+        assert!((r[2] - w - 1.0).abs() < 0.01, "{r:?}");
         assert!((r[3] / r[2] - h / w).abs() < 1e-3, "{r:?}");
     }
 

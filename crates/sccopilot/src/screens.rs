@@ -55,6 +55,10 @@ impl CoPilot {
         let count = self.settings.layout.screens.len();
         for op in ops {
             let canvas = matches!(op, Op::AddCanvas(..));
+            // Chosen anew where each is shown: what was used where before no longer counts.
+            if matches!(op, Op::Show(..)) {
+                self.tabs.clear();
+            }
             changed |= self.settings.layout.apply(op);
             if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
                 self.forget_canvas(&id);
@@ -520,6 +524,16 @@ impl CoPilot {
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
+                if let Some(si) = self.shown_screen() {
+                    let name = self.screen_name(si);
+                    let args = [("screen", name.into())];
+                    ui.label(
+                        RichText::new(self.i18n.trf("place-title-of", &args))
+                            .color(col::muted())
+                            .size(12.0),
+                    );
+                    self.place_ticks(ui, si, ops);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .button(format!("{}  {}", icon::CHECK, self.tr("layout-done")))
@@ -601,9 +615,10 @@ impl CoPilot {
         // Our windows are found by their titles: another one of a name gets a number.
         let screens = 0..self.settings.layout.screens.len();
         let names = numbered(screens.clone().map(|si| self.screen_name(si)));
+        let seen = self.screens_seen();
         for si in screens {
             let s = &self.settings.layout.screens[si];
-            if !s.detached {
+            if !s.detached || !seen[si] {
                 continue;
             }
             let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
@@ -617,11 +632,16 @@ impl CoPilot {
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
                 .with_min_inner_size(least)
+                // One that opens because the player got in or out leaves the game the keyboard.
+                .with_active(false)
                 .with_icon(crate::window_icon());
             b = match s.window {
                 Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w, h]),
                 None => b.with_inner_size([1100.0, 720.0]),
             };
+            if self.full_windows.contains(&s.id) {
+                b = b.with_fullscreen(true);
+            }
             let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             // The window that fills a display is put there, wherever Windows moves it meanwhile.
@@ -661,7 +681,13 @@ impl CoPilot {
                     )
                 });
                 let rect = outer.zip(inner);
+                if fullscreen {
+                    self.full_windows.insert(sid.clone());
+                } else {
+                    self.full_windows.remove(&sid);
+                }
                 if close {
+                    self.full_windows.remove(&sid);
                     ops.push(Op::Detach(si, false));
                 }
                 if f11 {

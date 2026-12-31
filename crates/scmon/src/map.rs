@@ -194,6 +194,7 @@ pub fn player(a: &pb::ActorFrame) -> Option<m::Player> {
     Some(m::Player {
         name: text(&s.player_name),
         locomotion: locomotion(s.locomotion),
+        travel: None,
         crew_role: match pb::ActorCrewRole::try_from(s.crew_role) {
             Ok(pb::ActorCrewRole::Pilot) => m::CrewRole::Pilot,
             Ok(pb::ActorCrewRole::Gunner) => m::CrewRole::Gunner,
@@ -203,6 +204,23 @@ pub fn player(a: &pb::ActorFrame) -> Option<m::Player> {
         seat: seat_name(&s.seat_name),
         operator_mode: s.operator_mode.map(operator_mode),
         crime_stat: s.crime_stat,
+    })
+}
+
+/// `kind`: of the vehicle the player sits in, when the game sends one.
+pub fn travel(player: &m::Player, kind: Option<m::VehicleKind>) -> Option<m::Travel> {
+    use m::VehicleKind as K;
+    // The menus have a player without a name.
+    player.name.as_ref()?;
+    if matches!(
+        player.locomotion,
+        m::Locomotion::OnFoot | m::Locomotion::Eva
+    ) {
+        return Some(m::Travel::Foot);
+    }
+    Some(match kind? {
+        K::Ground | K::Gravlev | K::Boat => m::Travel::Ground,
+        K::Spaceship | K::Unknown => m::Travel::Ship,
     })
 }
 
@@ -764,6 +782,25 @@ mod tests {
         let json = serde_json::to_value(m::MasterModeKind::Nav).unwrap();
         assert_eq!(json, "nav");
         assert_eq!(locomotion(3), m::Locomotion::Seated);
+        let by = |name: Option<&str>, locomotion, kind| {
+            let player = m::Player {
+                name: name.map(String::from),
+                locomotion,
+                ..Default::default()
+            };
+            travel(&player, kind)
+        };
+        use m::{Locomotion as L, Travel as T, VehicleKind as K};
+        let me = Some("Pilot");
+        assert_eq!(by(me, L::Seated, Some(K::Spaceship)), Some(T::Ship));
+        for k in [K::Ground, K::Gravlev, K::Boat] {
+            assert_eq!(by(me, L::Seated, Some(k)), Some(T::Ground));
+        }
+        // On foot also while the vehicle just left is still sent.
+        assert_eq!(by(me, L::OnFoot, Some(K::Spaceship)), Some(T::Foot));
+        assert_eq!(by(me, L::Eva, None), Some(T::Foot));
+        assert_eq!(by(me, L::Seated, None), None);
+        assert_eq!(by(None, L::OnFoot, None), None, "the menus");
         assert_eq!(warning(5), m::WarningLevel::MajorFlashing);
     }
 

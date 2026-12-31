@@ -475,6 +475,14 @@ pub fn front_window() -> Option<(u32, super::Screen)> {
     None
 }
 
+pub fn window_seen(_pid: u32) -> Option<super::Seen> {
+    None
+}
+
+pub fn raise_overlays(_pid: u32) -> bool {
+    false
+}
+
 pub fn process_picture(_pid: u32) -> Option<super::Screen> {
     None
 }

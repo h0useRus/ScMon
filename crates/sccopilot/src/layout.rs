@@ -2,6 +2,7 @@
 //! blocks move between screens, hide in a tray, and screens open in their own windows. Saved
 //! in the settings; the defaults are three 4:3 panels: MFD, INTERACTION, TELEMETRY.
 
+use scmon_model::Travel;
 use serde::{Deserialize, Serialize};
 
 use crate::canvas::{Canvas, Edit};
@@ -65,6 +66,55 @@ pub struct Column {
     pub rows: Vec<Row>,
 }
 
+/// Where a screen is shown: at least one is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Places {
+    pub foot: bool,
+    pub ship: bool,
+    pub ground: bool,
+}
+
+impl Default for Places {
+    fn default() -> Self {
+        Self {
+            foot: true,
+            ship: true,
+            ground: true,
+        }
+    }
+}
+
+impl Places {
+    /// Everywhere, as a screen begins.
+    pub fn all(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn has(&self, t: Travel) -> bool {
+        match t {
+            Travel::Foot => self.foot,
+            Travel::Ship => self.ship,
+            Travel::Ground => self.ground,
+        }
+    }
+
+    /// With `t` on or off; the last one stays on.
+    fn with(mut self, t: Travel, on: bool) -> Self {
+        let before = self;
+        match t {
+            Travel::Foot => self.foot = on,
+            Travel::Ship => self.ship = on,
+            Travel::Ground => self.ground = on,
+        }
+        if Travel::ALL.iter().any(|t| self.has(*t)) {
+            self
+        } else {
+            before
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Screen {
@@ -83,6 +133,9 @@ pub struct Screen {
     /// to it where the displays have different scales.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display: Option<[f32; 4]>,
+    /// Shown only while the player is there.
+    #[serde(skip_serializing_if = "Places::all")]
+    pub places: Places,
     /// Elements placed freely instead of the columns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub canvas: Option<Canvas>,
@@ -245,6 +298,8 @@ pub enum Op {
     Fill(usize, [f32; 4], [f32; 4]),
     /// Screen `s`'s window moved or resized by hand: it no longer fills a display.
     Free(usize),
+    /// Shows a screen while the player is there, or not.
+    Show(usize, Travel, bool),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -302,6 +357,9 @@ impl Layout {
             }
             if let Some(c) = &mut s.canvas {
                 c.normalize();
+            }
+            if !Travel::ALL.iter().any(|t| s.places.has(*t)) {
+                s.places = Places::default();
             }
         }
         self.hidden
@@ -387,6 +445,32 @@ impl Layout {
         } else {
             rows.iter().map(|r| r.height).sum::<f32>() / rows.len() as f32
         }
+    }
+
+    /// Which screens are to be seen where the player is (`None`: not known, all). The main
+    /// window is never left empty: with none of its screens for that place it has all of them.
+    pub fn seen(&self, travel: Option<Travel>) -> Vec<bool> {
+        let fits = |s: &Screen| travel.is_none_or(|t| s.places.has(t));
+        let any = self.screens.iter().any(|s| !s.detached && fits(s));
+        self.screens
+            .iter()
+            .map(|s| fits(s) || !s.detached && !any)
+            .collect()
+    }
+
+    /// The screen the main window turns to when the player comes to `travel`: the one last used
+    /// there, else the first made for it, else it stays (`now`) if it can.
+    pub fn turn_to(&self, travel: Travel, last: Option<&str>, now: usize) -> Option<usize> {
+        // Nobody chose places: nothing turns by itself.
+        if self.screens.iter().all(|s| s.detached || s.places.all()) {
+            return Some(now);
+        }
+        let ok = |s: &Screen| !s.detached && s.places.has(travel);
+        let first = |f: &dyn Fn(&Screen) -> bool| self.screens.iter().position(|s| ok(s) && f(s));
+        first(&|s| last == Some(s.id.as_str()))
+            .or_else(|| first(&|s| !s.places.all()))
+            .or_else(|| self.screens.get(now).is_some_and(ok).then_some(now))
+            .or_else(|| first(&|_| true))
     }
 
     /// Applies an editor change; returns whether anything changed.
@@ -490,6 +574,11 @@ impl Layout {
             Op::Canvas(s, edit) => {
                 if let Some(c) = self.screens.get_mut(s).and_then(|s| s.canvas.as_mut()) {
                     c.apply(edit);
+                }
+            }
+            Op::Show(s, travel, on) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.places = sc.places.with(travel, on);
                 }
             }
             Op::Free(s) => {
@@ -730,6 +819,43 @@ mod tests {
         every_block_once(&l);
         assert_eq!(l.find("emotes").unwrap().0, 1, "back on its default screen");
         assert_eq!(l.find("mfd-1").unwrap().0, 0, "the first copy stays");
+    }
+
+    #[test]
+    fn screens_by_place() {
+        let mut l = Layout::default();
+        // Nobody chose anything: all to be seen, nothing turns, nothing saved.
+        assert!(l.seen(Some(Travel::Foot)).iter().all(|s| *s));
+        assert_eq!(l.turn_to(Travel::Ship, Some("telemetry"), 1), Some(1));
+        assert!(!toml::to_string(&l).unwrap().contains("places"));
+        // Screen 0 only in a ship, a new one only on foot.
+        assert!(l.apply(Op::Show(0, Travel::Foot, false)));
+        assert!(l.apply(Op::Show(0, Travel::Ground, false)));
+        assert!(!l.apply(Op::Show(0, Travel::Ship, false)), "the last stays");
+        l.apply(Op::AddScreen("Foot".into()));
+        let foot = l.screens.len() - 1;
+        l.apply(Op::Show(foot, Travel::Ship, false));
+        l.apply(Op::Show(foot, Travel::Ground, false));
+        let id = l.screens[foot].id.clone();
+        let seen = l.seen(Some(Travel::Foot));
+        assert!(!seen[0] && seen[1] && seen[foot]);
+        assert!(l.seen(None).iter().all(|s| *s));
+        // To the one made for it, or the one last used there; else it stays if it can.
+        assert_eq!(l.turn_to(Travel::Foot, None, 0), Some(foot));
+        assert_eq!(l.turn_to(Travel::Ship, None, foot), Some(0));
+        let last = Some(l.screens[1].id.as_str());
+        assert_eq!(l.turn_to(Travel::Ship, last, foot), Some(1));
+        assert_eq!(l.turn_to(Travel::Ground, Some(&id), 2), Some(2));
+        assert_eq!(l.turn_to(Travel::Ground, None, 0), Some(1));
+        // It is saved.
+        let text = toml::to_string(&l).unwrap();
+        assert_eq!(toml::from_str::<Layout>(&text).unwrap(), l);
+        // Only that one left in the main window: shown everywhere, its own windows not.
+        l.screens.truncate(2);
+        l.screens[1].places = Places::default().with(Travel::Foot, false);
+        l.screens[1].detached = true;
+        assert_eq!(l.seen(Some(Travel::Foot)), [true, false]);
+        assert_eq!(l.seen(Some(Travel::Ground)), [true, true]);
     }
 
     #[test]

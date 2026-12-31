@@ -297,6 +297,54 @@ pub fn lies_at(_title: &str, _x: f32, _y: f32) -> bool {
     true
 }
 
+/// Whether [keep_screen_on] does something here (Android keeps the screen on by itself).
+pub const KEEPS_SCREEN_ON: bool = cfg!(windows);
+
+/// No screen saver and no display switched off (`on`), until told otherwise or the app ends.
+/// Windows knows that only for all displays together, so our windows are marked too: Monitor
+/// Gobloon, which lets single displays sleep, finds by the mark the ones in use. `changed`: not
+/// said before; the windows are marked each time, there may be new ones. From the thread of the
+/// windows.
+#[cfg(windows)]
+pub fn keep_screen_on(on: bool, changed: bool) {
+    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM};
+    use windows::Win32::System::Power::{
+        ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+    };
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, GetWindowTextLengthW, IsWindowVisible, RemovePropW, SetPropW,
+    };
+    use windows::core::{BOOL, PCWSTR, w};
+    const MARK: PCWSTR = w!("Gobloon.KeepScreenOn");
+    unsafe extern "system" fn each(hwnd: HWND, on: LPARAM) -> BOOL {
+        // SAFETY: a window of this thread; the mark is a number, no handle.
+        unsafe {
+            if on.0 == 0 {
+                let _ = RemovePropW(hwnd, MARK);
+            } else if IsWindowVisible(hwnd).as_bool() && GetWindowTextLengthW(hwnd) > 0 {
+                let _ = SetPropW(hwnd, MARK, Some(HANDLE(1 as _)));
+            }
+        }
+        true.into()
+    }
+    // SAFETY: plain calls; the state belongs to this thread and ends with it.
+    unsafe {
+        if changed {
+            let keep = ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED;
+            SetThreadExecutionState(if on {
+                ES_CONTINUOUS | keep
+            } else {
+                ES_CONTINUOUS
+            });
+        }
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(on as isize));
+    }
+}
+
+#[cfg(not(windows))]
+pub fn keep_screen_on(_on: bool, _changed: bool) {}
+
 /// A display.
 pub struct Monitor {
     /// x, y, width, height in pixels, as it lies on the desktop.

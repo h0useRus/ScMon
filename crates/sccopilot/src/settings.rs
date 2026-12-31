@@ -38,6 +38,8 @@ pub struct Settings {
     /// UI language code; empty: the system's.
     pub language: String,
     pub always_on_top: bool,
+    /// No screen saver and no display switched off while it runs.
+    pub keep_screen_on: bool,
     /// The switch of the terrain messages before each had its own; only read.
     #[serde(skip_serializing)]
     pub terrain_warning: Option<bool>,
@@ -76,6 +78,7 @@ impl Default for Settings {
             identity_key: String::new(),
             language: String::new(),
             always_on_top: false,
+            keep_screen_on: false,
             terrain_warning: None,
             sound: false,
             voice: Default::default(),
@@ -205,6 +208,10 @@ fn parse(text: &str) -> Option<Settings> {
 }
 
 pub fn save(s: &Settings) {
+    // A test must never touch the settings of whoever runs it.
+    if cfg!(test) {
+        return;
+    }
     let Some(p) = path() else { return };
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);

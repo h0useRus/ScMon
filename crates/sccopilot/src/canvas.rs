@@ -5,12 +5,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::app::MfdPage;
+use crate::guides::{self, Guide, Hold};
 use crate::ship::MFD_BAR;
 
 /// The distance the template and the snapping leave between elements.
 pub const GAP: f32 = 10.0;
-/// Edges snap to another element's (or the canvas's) this near, else to the grid.
-const NEAR: f32 = 9.0;
 /// The smallest and largest side of a canvas.
 pub const SIDES: (f32, f32) = (300.0, 8000.0);
 
@@ -119,7 +118,7 @@ pub fn blocks() -> impl Iterator<Item = &'static str> {
 }
 
 /// The least and the first size of an element; `None` for a kind there is not.
-fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
+pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
     if kind == MFD {
         return Some((
             [200.0, 200.0 * (1.0 + MFD_BAR)],
@@ -236,17 +235,6 @@ pub fn fit(kind: &str, rect: [f32; 4], canvas: [f32; 2]) -> [f32; 4] {
     [x, y, w, h]
 }
 
-/// The way from `edges` to the nearest of `lines`, when one is near; else to the grid with the
-/// first edge.
-fn snap(edges: &[f32], lines: &[f32]) -> f32 {
-    let near = edges
-        .iter()
-        .flat_map(|e| lines.iter().map(move |l| l - e))
-        .filter(|d| d.abs() <= NEAR)
-        .min_by(|a, b| a.abs().total_cmp(&b.abs()));
-    near.unwrap_or_else(|| (edges[0] / GAP).round() * GAP - edges[0])
-}
-
 impl Canvas {
     pub fn new(size: [f32; 2]) -> Self {
         Self {
@@ -341,7 +329,7 @@ impl Canvas {
     pub fn dropped(&self, kind: &str, at: [f32; 2]) -> [f32; 4] {
         let [w, h] = sizes(kind).map_or([100.0, 100.0], |s| s.1);
         let r = fit(kind, [at[0] - w / 2.0, at[1] - h / 2.0, w, h], self.size);
-        self.moved(kind, None, r)
+        self.moved(kind, None, r, Hold::default())
     }
 
     /// The first free place for a new element, else a little off the last one.
@@ -370,53 +358,71 @@ impl Canvas {
         fit(kind, [GAP + n * 30.0, GAP + n * 30.0, w, h], self.size)
     }
 
-    /// The lines elements align to along an axis (0: x, 1: y): the canvas's edges, the others'
-    /// edges and the usual gap beside them.
-    fn lines(&self, axis: usize, but: Option<u32>) -> Vec<f32> {
-        let end = self.size[axis];
-        let mut v = vec![0.0, GAP, end - GAP, end];
-        for e in self.elements.iter().filter(|e| Some(e.id) != but) {
-            let (a, b) = (e.rect[axis], e.rect[axis] + e.rect[axis + 2]);
-            v.extend([a - GAP, a, b, b + GAP]);
-        }
-        v
+    /// Where the others are.
+    fn others(&self, but: Option<u32>) -> Vec<[f32; 4]> {
+        let others = self.elements.iter().filter(|e| Some(e.id) != but);
+        others.map(|e| e.rect).collect()
     }
 
-    /// Element `id` (`None`: a new one) moved to `r`: snapped.
-    pub fn moved(&self, kind: &str, id: Option<u32>, r: [f32; 4]) -> [f32; 4] {
-        let [x, y, w, h] = r;
-        let dx = snap(&[x, x + w], &self.lines(0, id));
-        let dy = snap(&[y, y + h], &self.lines(1, id));
-        fit(kind, [x + dx, y + dy, w, h], self.size)
+    /// What element `id` (`None`: a new one) lines up with at `r`; `sizing`: only by the edges
+    /// pulled.
+    pub fn guides(&self, id: Option<u32>, r: [f32; 4], sizing: bool) -> Vec<Guide> {
+        guides::of(&r, &self.others(id), self.size, sizing)
+    }
+
+    /// Element `id` (`None`: a new one) moved to `r`: snapped, or to whole points.
+    pub fn moved(&self, kind: &str, id: Option<u32>, r: [f32; 4], hold: Hold) -> [f32; 4] {
+        let [mut x, mut y, w, h] = r;
+        if hold.snap {
+            let others = self.others(id);
+            x += guides::moved(&r, &others, self.size[0], 0);
+            y += guides::moved(&[x, y, w, h], &others, self.size[1], 1);
+        } else {
+            (x, y) = (x.round(), y.round());
+        }
+        fit(kind, [x, y, w, h], self.size)
     }
 
     /// Element `id` with its lower right corner pulled so that it is `r`: snapped, its upper left
-    /// corner stays. An MFD keeps its shape.
-    pub fn sized(&self, kind: &str, id: u32, r: [f32; 4]) -> [f32; 4] {
+    /// corner stays. It keeps its shape (an MFD always).
+    pub fn sized(&self, kind: &str, id: u32, r: [f32; 4], hold: Hold) -> [f32; 4] {
         let [x, y, w, h] = r;
-        let [_, _, old_w, old_h] = self.get(id).map_or(r, |e| e.rect);
+        let old = self.get(id).map_or(r, |e| e.rect);
+        let others = self.others(Some(id));
         // Only along the way it was pulled.
-        let along = |axis: usize, from: f32, size: f32, old: f32| {
-            if (size - old).abs() < 0.01 {
-                return size;
-            }
-            size + snap(&[from + size], &self.lines(axis, Some(id)))
-        };
-        let (w, h) = (along(0, x, w, old_w), along(1, y, h, old_h));
-        let (right, bottom) = (self.size[0] - x, self.size[1] - y);
-        if kind == MFD {
-            let tall = 1.0 + MFD_BAR;
-            // The way that was pulled further.
-            let by_h = h / tall;
-            let w = if (w - old_w).abs() >= (by_h - old_w).abs() {
-                w
+        let along = |k: usize| {
+            if (r[k + 2] - old[k + 2]).abs() < 0.01 {
+                0.0
+            } else if hold.snap {
+                guides::pulled(&r, &others, self.size[k], k)
             } else {
-                by_h
-            };
-            let w = w.min(right).min(bottom / tall);
-            return fit(kind, [x, y, w, w * tall], self.size);
+                r[k + 2].round() - r[k + 2]
+            }
+        };
+        if hold.free && kind != MFD {
+            let (w, h) = (w + along(0), h + along(1));
+            let (right, bottom) = (self.size[0] - x, self.size[1] - y);
+            return fit(kind, [x, y, w.min(right), h.min(bottom)], self.size);
         }
-        fit(kind, [x, y, w.min(right), h.min(bottom)], self.size)
+        // The way that was pulled further leads.
+        let (by_w, by_h) = (w / old[2], h / old[3]);
+        let k = if (by_w - 1.0).abs() >= (by_h - 1.0).abs() {
+            (w + along(0)) / old[2]
+        } else {
+            (h + along(1)) / old[3]
+        };
+        self.scaled(kind, old, k)
+    }
+
+    /// An element `k` times as large, as far as its least size and the canvas let it, its upper
+    /// left corner where it was.
+    pub fn scaled(&self, kind: &str, r: [f32; 4], k: f32) -> [f32; 4] {
+        let [x, y, w, h] = r;
+        let least = sizes(kind).map_or([40.0, 40.0], |s| s.0);
+        let from = (least[0] / w).max(least[1] / h);
+        let to = ((self.size[0] - x) / w).min((self.size[1] - y) / h);
+        let k = k.max(from).min(to.max(0.0));
+        fit(kind, [x, y, w * k, h * k], self.size)
     }
 
     pub fn apply(&mut self, edit: Edit) {
@@ -528,7 +534,7 @@ mod tests {
         let id = c.elements[0].id;
         for (w, h) in [(900.0, 100.0), (100.0, 650.0), (5000.0, 5000.0), (1.0, 1.0)] {
             let [x, y, ..] = c.elements[0].rect;
-            let r = c.sized(MFD, id, [x, y, w, h]);
+            let r = c.sized(MFD, id, [x, y, w, h], Hold::default());
             let off = (r[0] - x).abs().max((r[1] - y).abs());
             assert!(off < 0.01, "the corner stays: {r:?}");
             c.apply(Edit::Place(id, r));
@@ -543,14 +549,43 @@ mod tests {
         let mut c = Canvas::new([2608.0, 720.0]);
         c.apply(Edit::Add("ship.gear".into(), None));
         c.apply(Edit::Place(1, [100.0, 100.0, 163.0, 83.0]));
-        let r = c.sized("ship.gear", 1, [100.0, 100.0, 163.0, 83.0]);
+        let free = Hold {
+            snap: true,
+            free: true,
+        };
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 163.0, 83.0], free);
         assert_eq!(r, [100.0, 100.0, 163.0, 83.0]);
-        let r = c.sized("ship.gear", 1, [100.0, 100.0, 204.0, 83.0]);
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 204.0, 83.0], free);
         assert_eq!(r, [100.0, 100.0, 200.0, 83.0]);
         // An MFD gets smaller too when only its width is pulled.
         c.apply(Edit::Add(MFD.into(), None));
         let [x, y, w, h] = c.elements[1].rect;
-        assert!(c.sized(MFD, 2, [x, y, w - 100.0, h])[2] < w - 90.0);
+        assert!(c.sized(MFD, 2, [x, y, w - 100.0, h], free)[2] < w - 90.0);
+    }
+
+    #[test]
+    fn an_element_keeps_its_shape_when_pulled() {
+        let mut c = Canvas::new([1000.0, 700.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 160.0, 80.0]));
+        let pull = |w, h| c.sized("ship.gear", 1, [100.0, 100.0, w, h], Hold::default());
+        assert_eq!(pull(243.0, 85.0), [100.0, 100.0, 240.0, 120.0]);
+        assert_eq!(pull(165.0, 158.0), [100.0, 100.0, 320.0, 160.0]);
+        // Not under its least size, nor over the canvas.
+        for (w, h) in [(1.0, 1.0), (5000.0, 100.0), (100.0, 5000.0)] {
+            let [x, y, w, h] = pull(w, h);
+            assert!((w / h - 2.0).abs() < 1e-3, "{w} {h}");
+            assert!(w >= 70.0 && h >= 40.0 && x + w <= 1000.01 && y + h <= 700.01);
+        }
+        // Without snapping to the point.
+        let alone = Hold {
+            snap: false,
+            free: true,
+        };
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 203.4, 91.0], alone);
+        assert_eq!(r, [100.0, 100.0, 203.0, 91.0]);
+        let r = c.moved("ship.gear", Some(1), [103.3, 98.8, 160.0, 80.0], alone);
+        assert_eq!(r, [103.0, 99.0, 160.0, 80.0]);
     }
 
     #[test]
@@ -559,14 +594,29 @@ mod tests {
         c.apply(Edit::Add("ship.gear".into(), None));
         c.apply(Edit::Place(1, [103.0, 57.0, 160.0, 80.0]));
         // The usual gap beside it, and level with it.
-        let r = c.moved("ship.power", None, [269.0, 61.0, 160.0, 80.0]);
+        let r = c.moved(
+            "ship.power",
+            None,
+            [269.0, 61.0, 160.0, 80.0],
+            Hold::default(),
+        );
         assert_eq!(r, [273.0, 57.0, 160.0, 80.0]);
         // Far from all: the grid.
-        let r = c.moved("ship.power", None, [514.0, 404.0, 163.0, 83.0]);
+        let r = c.moved(
+            "ship.power",
+            None,
+            [514.0, 404.0, 163.0, 83.0],
+            Hold::default(),
+        );
         assert_eq!(r, [510.0, 400.0, 163.0, 83.0]);
         // Never to itself.
-        let r = c.moved("ship.gear", Some(1), [106.0, 304.0, 160.0, 80.0]);
-        assert_eq!([r[0], r[1]], [110.0, 300.0]);
+        let r = c.moved(
+            "ship.gear",
+            Some(1),
+            [106.0, 284.0, 160.0, 80.0],
+            Hold::default(),
+        );
+        assert_eq!([r[0], r[1]], [110.0, 280.0]);
     }
 
     #[test]
