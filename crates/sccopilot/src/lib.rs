@@ -11,6 +11,7 @@ mod canvas;
 mod canvasview;
 mod character;
 mod connect;
+mod crt;
 mod devices;
 mod fade;
 #[cfg(debug_assertions)]

@@ -107,7 +107,7 @@ osc-add = Add value
 osc-received = Received
 
 general-copilot = Open Co-Pilot with the game
-general-copilot-hint = Opens when the game's telemetry comes, and closes by itself when the telemetry is gone
+general-copilot-hint = Opens when the game's telemetry comes, and closes by itself when you leave the game
 general-autostart = Start when you sign in (in the tray)
 general-language = Language
 general-units = Units

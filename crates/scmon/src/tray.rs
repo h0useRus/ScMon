@@ -345,14 +345,21 @@ pub fn launch_copilot() {
     start_copilot(&[]);
 }
 
-/// So long the telemetry has to be away before its coming back starts ScCoPilot again (which
-/// itself closes after that): one closed by hand stays closed when the game changes servers.
+/// So long the telemetry of a running game has to be away before its coming back starts ScCoPilot
+/// again: one closed by hand stays closed when the game changes servers.
 const AWAY: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The telemetry came, `gone`: when it was last there. Starts ScCoPilot if the player wants that;
-/// one that runs already goes on as it is.
+/// The telemetry came, `gone`: when it was last there. Starts ScCoPilot if the player wants that,
+/// for a game started anew at once (ScCoPilot closed with the one before); one that runs already
+/// goes on as it is.
 pub fn copilot_with_game(hub: &Hub, gone: Option<std::time::Instant>) {
-    if hub.settings().general.copilot_with_game && gone.is_none_or(|t| t.elapsed() > AWAY) {
+    let pid = hub.client().pid;
+    let mut last = hub.copilot_for.lock().unwrap_or_else(|e| e.into_inner());
+    let other_game = pid.is_some() && *last != pid;
+    *last = pid.or(*last);
+    drop(last);
+    let again = other_game || gone.is_none_or(|t| t.elapsed() > AWAY);
+    if hub.settings().general.copilot_with_game && again {
         start_copilot(&["--with-game"]);
     }
 }

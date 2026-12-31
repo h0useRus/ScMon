@@ -3,6 +3,7 @@
 //! screens opened in their own windows.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
@@ -12,6 +13,7 @@ use sc_ui::{Skinned as _, col, icon};
 
 use crate::app::CoPilot;
 use crate::canvas::Canvas;
+use crate::crt;
 use crate::layout::{self, Op, Target};
 use crate::settings;
 use crate::ship::Do;
@@ -23,45 +25,102 @@ const GAP: f32 = 8.0;
 pub struct Dragged(pub String);
 
 /// The windows of the screens. A screen that comes in place of another on the same display takes
-/// over its window: closing one and opening another flashes.
+/// over its window: closing one and opening another flashes. With the game they go on and off
+/// like an old television ([crt]).
 #[derive(Default)]
 pub struct Windows {
-    /// The open screens: the number of its window, and the display it fills.
-    open: HashMap<String, (u64, Option<[f32; 4]>)>,
+    open: HashMap<String, Window>,
     last: u64,
+    /// Since the app began.
+    began: Option<Instant>,
 }
 
+struct Window {
+    /// Its viewport.
+    n: u64,
+    /// The display it fills.
+    display: Option<[f32; 4]>,
+    /// One of the first, opened with the game: it goes on slowly.
+    slow: bool,
+    /// So often it was drawn, and since when it is to be seen.
+    drawn: u8,
+    seen: Option<Instant>,
+}
+
+/// So long after its start the app's first windows are those that come with the game.
+const BEGINS: Duration = Duration::from_secs(15);
+
 impl Windows {
-    fn update<'a>(&mut self, open: impl Iterator<Item = (&'a String, Option<[f32; 4]>)>) {
+    /// `open`: the screens that are to be seen, with the display each fills. `with_game`: the
+    /// game started the app, the first windows go on slowly.
+    fn update<'a>(
+        &mut self,
+        open: impl Iterator<Item = (&'a String, Option<[f32; 4]>)>,
+        with_game: bool,
+        now: Instant,
+    ) {
+        // Not the first one much later, opened by hand.
+        let began = *self.began.get_or_insert(now);
+        let slow = with_game && self.last == 0 && now.duration_since(began) < BEGINS;
         let mut old = std::mem::take(&mut self.open);
-        let mut new = Vec::new();
-        for (id, display) in open {
-            match old.remove(id) {
-                Some((n, _)) => {
-                    self.open.insert(id.clone(), (n, display));
-                }
-                None => new.push((id, display)),
+        let (stay, new): (Vec<_>, Vec<_>) = open.partition(|(id, _)| old.contains_key(*id));
+        for (id, display) in stay {
+            if let Some(w) = old.remove(id) {
+                self.open.insert(id.clone(), Window { display, ..w });
             }
         }
-        // What is left in `old` is not open any more.
         for (id, display) in new {
-            let there = old
+            let gone = old
                 .iter()
-                .find(|(_, o)| display.is_some() && o.1 == display);
-            let there = there.map(|(gone, _)| gone.clone());
-            let n = there.and_then(|gone| old.remove(&gone)).map(|o| o.0);
-            let n = n.unwrap_or_else(|| {
-                self.last += 1;
-                self.last
-            });
-            self.open.insert(id.clone(), (n, display));
+                .find(|(_, w)| display.is_some() && w.display == display)
+                .map(|(id, _)| id.clone());
+            let w = match gone.and_then(|id| old.remove(&id)) {
+                Some(w) => w,
+                None => {
+                    self.last += 1;
+                    let n = self.last;
+                    Window {
+                        n,
+                        display,
+                        slow,
+                        drawn: 0,
+                        seen: None,
+                    }
+                }
+            };
+            self.open.insert(id.clone(), w);
         }
+    }
+
+    /// Before it is drawn again: whether it may be seen. A new window is white until its first
+    /// picture is there, so it comes only with that.
+    fn ready(&mut self, id: &str, now: Instant) -> bool {
+        let Some(w) = self.open.get_mut(id) else {
+            return false;
+        };
+        w.drawn = w.drawn.saturating_add(1);
+        if w.seen.is_none() && (w.drawn > 2 || !crate::platform::HIDES_MAIN) {
+            w.seen = Some(now);
+        }
+        w.seen.is_some()
     }
 
     /// The window of an open screen.
     pub fn of(&self, id: &str) -> Option<egui::ViewportId> {
-        let n = self.open.get(id)?.0;
+        let n = self.open.get(id)?.n;
         Some(egui::ViewportId::from_hash_of(("sccopilot-screen", n)))
+    }
+
+    /// How far it is with going on, or off when the app `ends`; `None`: it is just there.
+    fn phase(&self, id: &str, ends: Option<Instant>, now: Instant) -> Option<crt::Phase> {
+        let part =
+            |t: Instant, whole: Duration| now.duration_since(t).as_secs_f32() / whole.as_secs_f32();
+        if let Some(t) = ends {
+            return Some(crt::Phase::Off(part(t, crt::OFF).min(1.0)));
+        }
+        let w = self.open.get(id).filter(|w| w.slow)?;
+        let k = w.seen.map_or(0.0, |t| part(t, crt::ON));
+        (k < 1.0).then_some(crt::Phase::On(k))
     }
 }
 
@@ -111,10 +170,16 @@ impl CoPilot {
             }
             // A window opened from the main one: it is to be seen, whatever was chosen for the
             // game.
-            if self.only_with_game()
-                && matches!(op, Op::Detach(_, true) | Op::Float(_, true) | Op::Fill(..))
-            {
-                self.presence.called = true;
+            let opened = match &op {
+                Op::Detach(si, true) | Op::Fill(si, ..) => {
+                    let s = self.settings.layout.screens.get(*si);
+                    s.map(|s| s.id.clone())
+                }
+                Op::Float(id, true) => Some(id.clone()),
+                _ => None,
+            };
+            if let Some(id) = opened {
+                self.open_too(id);
             }
             changed |= self.settings.layout.apply(op);
             if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
@@ -412,7 +477,7 @@ impl CoPilot {
     }
 
     /// The place of a block that is in its own window: a click brings the window forward.
-    fn floating_place(&self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
+    fn floating_place(&mut self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
         let resp = ui
             .interact(r, Id::unique(("block-away", id)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -456,6 +521,8 @@ impl CoPilot {
         if resp.clicked() {
             ui.ctx()
                 .send_viewport_cmd_to(block_viewport(id), egui::ViewportCommand::Focus);
+            // One that did not come with the game comes now.
+            self.open_too(id.to_string());
         }
         resp.context_menu(|ui| {
             let text = format!("{}  {}", icon::ARROW_SQUARE_IN, self.tr("block-dock"));
@@ -604,7 +671,10 @@ impl CoPilot {
                 .wrap(),
             );
             ui.add_space(4.0);
-            self.place_table(ui, ops);
+            // Wider than a small window.
+            egui::ScrollArea::horizontal()
+                .id_salt("place-table-wide")
+                .show(ui, |ui| self.place_table(ui, ops));
             ui.add_space(4.0);
             let row = vec2(ui.available_width(), 34.0);
             let line = egui::Layout::left_to_right(egui::Align::Center);
@@ -699,12 +769,10 @@ impl CoPilot {
         let open = self.open_windows();
         let all = self.settings.layout.screens.iter().zip(&open);
         let open_now = all.filter(|(_, o)| **o).map(|(s, _)| (&s.id, s.display));
-        self.windows.update(open_now);
+        let now = Instant::now();
+        self.windows.update(open_now, self.presence.with_game, now);
         for si in screens {
             let s = &self.settings.layout.screens[si];
-            if !open[si] {
-                continue;
-            }
             let Some(vid) = self.windows.of(&s.id) else {
                 continue;
             };
@@ -732,6 +800,12 @@ impl CoPilot {
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
             // The window that fills a display is put there, wherever Windows moves it meanwhile.
             let (saved, display, sid) = (s.window, s.display, s.id.clone());
+            let ready = self.windows.ready(&sid, now);
+            b = b.with_visible(ready);
+            if !ready {
+                ctx.request_repaint();
+            }
+            let phase = self.windows.phase(&sid, self.presence.ends, now);
             let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
             // A canvas has its own margins.
             let margin = if s.canvas.is_some() { 0 } else { 10 };
@@ -749,6 +823,9 @@ impl CoPilot {
                     self.screen_ui(ui, si, &mut ops);
                     self.editing = editing;
                 });
+                if let Some(phase) = phase {
+                    crt::draw(root.ctx(), root.ctx().content_rect(), phase);
+                }
                 let main_tip = self.presence.hidden.then_some(main.as_str());
                 let (pinned, resized) = pin(root, ("pin-screen", si), on_top, &pin_tip, main_tip);
                 if pinned {
@@ -849,9 +926,8 @@ impl CoPilot {
         let mut moved: Vec<(String, [f32; 4])> = Vec::new();
         let main = self.tr("main-window");
         let mut todo = Vec::new();
-        let chosen = self.only_with_game();
         for f in self.settings.layout.floating.clone() {
-            if chosen && !self.floats_with_game(&f.id) {
+            if self.presence.ends.is_some() || !self.block_comes(&f.id) {
                 continue;
             }
             // Not "ScCoPilot · <name>" like a screen's window: a block and a screen may share a
@@ -1190,23 +1266,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_game_turns_them_on_and_off_slowly() {
+        let (a, b, c) = ("a".to_string(), "b".to_string(), "c".to_string());
+        let one = Some([0.0; 4]);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut w = Windows::default();
+        w.update([(&a, one)].into_iter(), true, at(0));
+        // Drawn before it is seen, and only then it goes on.
+        if crate::platform::HIDES_MAIN {
+            assert!(!w.ready("a", at(0)) && !w.ready("a", at(200)));
+            assert_eq!(w.phase("a", None, at(200)), Some(crt::Phase::On(0.0)));
+        }
+        assert!(w.ready("a", at(300)));
+        assert!(matches!(
+            w.phase("a", None, at(400)),
+            Some(crt::Phase::On(_))
+        ));
+        assert_eq!(w.phase("a", None, at(2000)), None);
+        // Another in its place, and one more: at once.
+        w.update([(&b, one), (&c, None)].into_iter(), true, at(3000));
+        assert_eq!(w.phase("b", None, at(3010)), None);
+        assert_eq!(w.phase("c", None, at(3010)), None);
+        let off = w.phase("b", Some(at(4000)), at(4100));
+        assert!(matches!(off, Some(crt::Phase::Off(_))));
+        // The first one long after the start.
+        let mut w = Windows::default();
+        w.update([].into_iter(), true, at(0));
+        w.update([(&a, one)].into_iter(), true, at(60_000));
+        assert_eq!(w.phase("a", None, at(60_010)), None);
+        // Started by hand.
+        let mut w = Windows::default();
+        w.update([(&a, one)].into_iter(), false, at(0));
+        assert_eq!(w.phase("a", None, at(10)), None);
+    }
+
+    #[test]
     fn one_window_for_a_display() {
         let (a, b) = ("a".to_string(), "b".to_string());
         let (one, two) = (Some([0.0; 4]), Some([1.0; 4]));
         let mut w = Windows::default();
-        w.update([(&a, one)].into_iter());
+        let update = |w: &mut Windows, open: &[(&String, Option<[f32; 4]>)]| {
+            w.update(open.iter().copied(), false, Instant::now());
+        };
+        update(&mut w, &[(&a, one)]);
         let first = w.of("a");
         // The other canvas comes: the same window.
-        w.update([(&b, one)].into_iter());
+        update(&mut w, &[(&b, one)]);
         assert_eq!(w.of("b"), first);
         // Dragged off the display it stays that one, and the first has a new one.
-        w.update([(&b, None)].into_iter());
-        w.update([(&a, one), (&b, None)].into_iter());
+        update(&mut w, &[(&b, None)]);
+        update(&mut w, &[(&a, one), (&b, None)]);
         assert!(w.of("b") == first && w.of("a") != first);
         // On another display, or on none: windows of their own.
         let n = w.of("a");
-        w.update([(&b, two)].into_iter());
-        w.update([(&a, one), (&b, two)].into_iter());
+        update(&mut w, &[(&b, two)]);
+        update(&mut w, &[(&a, one), (&b, two)]);
         assert!(![n, first].contains(&w.of("a")));
     }
 

@@ -180,6 +180,10 @@ pub struct Hub {
     pub snapshot: RwLock<Snapshot>,
     pub link: RwLock<LinkState>,
     pub client: RwLock<ClientInfo>,
+    /// A game runs, of whatever channel: `client` knows only the channel the player chose.
+    pub game_alive: AtomicBool,
+    /// The game (its process id) that ScCoPilot was last started for.
+    pub copilot_for: Mutex<Option<u32>>,
     pub status: watch::Sender<SystemStatus>,
     pub settings: watch::Sender<Settings>,
     pub forwarding: RwLock<ForwardingStatus>,
@@ -219,6 +223,8 @@ impl Hub {
             snapshot: RwLock::default(),
             link: RwLock::default(),
             client: RwLock::default(),
+            game_alive: AtomicBool::new(false),
+            copilot_for: Mutex::default(),
             status: watch::channel(SystemStatus::default()).0,
             settings: watch::channel(settings).0,
             forwarding: RwLock::default(),
