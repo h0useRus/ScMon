@@ -342,8 +342,24 @@ pub fn copilot_exe() -> Option<std::path::PathBuf> {
 }
 
 pub fn launch_copilot() {
+    start_copilot(&[]);
+}
+
+/// So long the telemetry has to be away before its coming back starts ScCoPilot again (which
+/// itself closes after that): one closed by hand stays closed when the game changes servers.
+const AWAY: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The telemetry came, `gone`: when it was last there. Starts ScCoPilot if the player wants that;
+/// one that runs already goes on as it is.
+pub fn copilot_with_game(hub: &Hub, gone: Option<std::time::Instant>) {
+    if hub.settings().general.copilot_with_game && gone.is_none_or(|t| t.elapsed() > AWAY) {
+        start_copilot(&["--with-game"]);
+    }
+}
+
+fn start_copilot(args: &[&str]) {
     if let Some(exe) = copilot_exe()
-        && let Err(e) = std::process::Command::new(&exe).spawn()
+        && let Err(e) = std::process::Command::new(&exe).args(args).spawn()
     {
         log::warn!("starting {}: {e}", exe.display());
     }

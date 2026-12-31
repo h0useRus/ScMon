@@ -126,7 +126,7 @@ pub struct Commander {
     client: Client,
     tx: Sender<(String, Result<CommandResult, scmon_client::Error>)>,
     rx: Receiver<(String, Result<CommandResult, scmon_client::Error>)>,
-    ctx: egui::Context,
+    pub ctx: egui::Context,
 }
 
 impl Commander {
@@ -166,6 +166,10 @@ impl Commander {
 
 pub struct CoPilot {
     pub settings: Settings,
+    pub presence: crate::presence::Presence,
+    /// The names in the profile menu (and whether it is for a phone or tablet), when they were read, and the name being typed.
+    pub profiles: (Vec<(String, bool)>, Option<Instant>, String),
+    pub devices: crate::devices::Devices,
     pub i18n: I18n,
     pub client: Client,
     pub live: Live,
@@ -199,6 +203,7 @@ pub struct CoPilot {
     pub left_seat: bool,
     /// How the player gets about, the last ScMon said; `None`: nothing yet, or an older ScMon.
     pub travel: Option<Travel>,
+    pub fade: crate::fade::Fade,
     /// The screen last chosen in each.
     pub tabs: std::collections::HashMap<Travel, String>,
     /// The tab whose menu is open: it stays while the ticks in it are set.
@@ -226,7 +231,7 @@ pub struct CoPilot {
     actions_asked: Option<Instant>,
     /// The catalog request in flight (it may take seconds: never on the UI thread).
     actions_rx: Option<Receiver<Option<Vec<GameAction>>>>,
-    toast: Option<(String, Color32, Instant)>,
+    pub toast: Option<(String, Color32, Instant)>,
     /// The access request to ScMon in flight (the player approves it in ScMon's window).
     auth: Option<Receiver<Result<scmon_client::Granted, scmon_client::Error>>>,
     auth_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -239,7 +244,7 @@ pub struct CoPilot {
     /// That ScMon gives no own token (older ScMon, turned off or revoked, another folder).
     own_off: bool,
     /// ScMon refused a command (401, or a scope missing).
-    refused: bool,
+    pub refused: bool,
     /// The search for ScMon on the local network (phones and tablets).
     pub finder: crate::connect::Finder,
     pub show_settings: bool,
@@ -339,6 +344,9 @@ impl CoPilot {
             rename: None,
             draft: settings.clone(),
             settings,
+            presence: Default::default(),
+            profiles: Default::default(),
+            devices: Default::default(),
             i18n,
             client,
             live,
@@ -347,6 +355,7 @@ impl CoPilot {
             mfd_pages: Default::default(),
             left_seat: false,
             travel: None,
+            fade: Default::default(),
             tabs: Default::default(),
             menu_tab: None,
             full_windows: Default::default(),
@@ -437,6 +446,15 @@ impl CoPilot {
         self.refused = false;
     }
 
+    /// The random id by which ScMon tells this phone or tablet from others.
+    pub(crate) fn name_device(&mut self) {
+        if self.settings.device_id.is_empty() {
+            self.settings.device_id = scmon_client::random_id();
+            self.draft.device_id = self.settings.device_id.clone();
+            settings::save(&self.settings);
+        }
+    }
+
     /// Asks ScMon for an access token: ScMon shows the request in its window.
     fn ask_access(&mut self) {
         if self.auth.is_some() {
@@ -444,10 +462,8 @@ impl CoPilot {
         }
         self.auth_asked = true;
         self.auth_cancel = Default::default();
-        if crate::MOBILE && self.settings.device_id.is_empty() {
-            self.settings.device_id = scmon_client::random_id();
-            self.draft.device_id = self.settings.device_id.clone();
-            settings::save(&self.settings);
+        if crate::MOBILE {
+            self.name_device();
         }
         let own = self.settings.device_id.clone();
         let (tx, rx) = mpsc::channel();
@@ -672,9 +688,12 @@ impl CoPilot {
                 {
                     self.open_settings();
                 }
-                if self
-                    .square(ui, icon::ARROW_SQUARE_OUT, &self.tr("screen-detach"))
-                    .clicked()
+                self.profile_menu(ui);
+                // A phone or tablet has no windows.
+                if self.settings.layout.device.is_none()
+                    && self
+                        .square(ui, icon::ARROW_SQUARE_OUT, &self.tr("screen-detach"))
+                        .clicked()
                     && let Some(si) = self.shown_screen()
                 {
                     self.apply_ops(vec![Op::Detach(si, true)]);
@@ -717,7 +736,7 @@ impl CoPilot {
 
     /// Which screens are to be seen: those for where the player is, all of them in the editor.
     pub fn screens_seen(&self) -> Vec<bool> {
-        let travel = self.travel.filter(|_| !self.editing);
+        let travel = self.travel.as_ref().filter(|_| !self.editing);
         self.settings.layout.seen(travel)
     }
 
@@ -732,23 +751,32 @@ impl CoPilot {
         (0..screens.len()).find(|si| here(*si))
     }
 
+    fn turn(&mut self, si: usize) {
+        let Some(s) = self.settings.layout.screens.get(si) else {
+            return;
+        };
+        self.settings.page = s.id.clone();
+        self.editor.canvas = Some(s.id.clone());
+        self.screen = si;
+    }
+
     /// Got in or out: the main window turns to a screen for it.
     pub(crate) fn follow_travel(&mut self) {
         let player = self.live.get::<Player>("player");
         let Some(travel) = player.data.filter(|_| !player.meta.stale) else {
             return;
         };
-        let Some(travel) = travel.travel.filter(|t| self.travel != Some(*t)) else {
+        let Some(travel) = travel.travel.filter(|t| self.travel.as_ref() != Some(t)) else {
             return;
         };
         // Back there later: the screen that is shown now, chosen by a click or not.
-        if let Some(before) = self.travel.filter(|_| !self.editing)
+        if let Some(before) = self.travel.clone().filter(|_| !self.editing)
             && let Some(si) = self.shown_screen()
         {
             let id = self.settings.layout.screens[si].id.clone();
             self.tabs.insert(before, id);
         }
-        let first = self.travel.replace(travel).is_none();
+        let first = self.travel.replace(travel.clone()).is_none();
         if self.editing {
             return;
         }
@@ -759,12 +787,191 @@ impl CoPilot {
             self.tabs.get(&travel).cloned()
         };
         let layout = &self.settings.layout;
-        if let Some(si) = layout.turn_to(travel, last.as_deref(), self.screen)
-            && let Some(s) = layout.screens.get(si)
-        {
-            self.settings.page = s.id.clone();
-            self.editor.canvas = Some(s.id.clone());
-            self.screen = si;
+        if let Some(si) = layout.turn_to(&travel, last.as_deref(), self.screen) {
+            self.turn(si);
+        }
+    }
+
+    /// Changes to another profile; the present one is saved. One for a phone or tablet opens in
+    /// the editor.
+    pub fn use_profile(&mut self, name: &str) {
+        settings::save(&self.settings);
+        let read = crate::profiles::folder().and_then(|d| crate::profiles::read(&d, name));
+        let Some(layout) = read else {
+            let args = [("name", name.to_string().into())];
+            let text = self.i18n.trf("profile-unreadable", &args);
+            self.toast = Some((text, col::bad(), Instant::now()));
+            return;
+        };
+        self.change_profile(name.into(), layout);
+    }
+
+    fn change_profile(&mut self, name: String, layout: crate::layout::Layout) {
+        let for_device = layout.device.is_some();
+        if for_device && self.settings.layout.device.is_none() {
+            self.settings.own_profile = self.settings.profile.clone();
+        }
+        self.settings.profile = name;
+        self.take_layout(layout);
+        self.editing = for_device;
+        settings::save(&self.settings);
+    }
+
+    /// A layout for a phone or tablet is here only to be edited: after that the computer's own
+    /// screens are back.
+    fn leave_device_layout(&mut self) {
+        if crate::MOBILE || self.editing || self.settings.layout.device.is_none() {
+            return;
+        }
+        settings::save(&self.settings);
+        if let Some(dir) = crate::profiles::folder() {
+            let (name, layout) = crate::profiles::own(&dir, &self.settings.own_profile, "");
+            self.change_profile(name, layout);
+        }
+    }
+
+    /// Another layout in place of the present one: nothing of that one's state stays.
+    pub(crate) fn take_layout(&mut self, layout: crate::layout::Layout) {
+        let old = std::mem::replace(&mut self.settings.layout, layout);
+        for s in old.screens.iter().filter(|s| s.canvas.is_some()) {
+            self.forget_canvas(&s.id);
+        }
+        self.editing = false;
+        self.rename = None;
+        self.menu_tab = None;
+        self.by_hand = None;
+        self.full_windows.clear();
+        self.tabs.clear();
+        self.fade.renew();
+        let screens = &self.settings.layout.screens;
+        let page = screens.iter().position(|s| s.id == self.settings.page);
+        self.screen = page.unwrap_or(0);
+        // It turns to the screen for where the player is.
+        self.travel = None;
+    }
+
+    /// The button with the profiles.
+    fn profile_menu(&mut self, ui: &mut egui::Ui) {
+        let tip = self.i18n.trf(
+            "profile-button",
+            &[("name", self.settings.profile.clone().into())],
+        );
+        let resp = self.square(ui, icon::STACK, &tip);
+        let menu =
+            egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let shown = menu.show(|ui| {
+            if let Some(dir) = crate::profiles::folder() {
+                self.profile_list(ui, &dir);
+            }
+            if self.may_hide() {
+                ui.separator();
+                if ui
+                    .button(format!("{}  {}", icon::POWER, self.tr("quit")))
+                    .clicked()
+                {
+                    self.presence.quit = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        });
+        if shown.is_none() {
+            self.profiles.1 = None;
+        }
+    }
+
+    /// The profiles there are. A file put there or taken away meanwhile shows too.
+    pub(crate) fn read_profiles(&mut self, dir: &std::path::Path) {
+        use crate::profiles;
+        let old = self.profiles.1;
+        if old.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        if old.is_none() {
+            self.profiles.2 = self.settings.profile.clone();
+        }
+        let for_device = |n: &str| profiles::read(dir, n).is_some_and(|l| l.device.is_some());
+        let names = profiles::list(dir).into_iter();
+        self.profiles.0 = names.map(|n| (n.clone(), for_device(&n))).collect();
+        self.profiles.1 = Some(Instant::now());
+    }
+
+    fn profile_list(&mut self, ui: &mut egui::Ui, dir: &std::path::Path) {
+        use crate::profiles;
+        self.read_profiles(dir);
+        ui.set_min_width(230.0);
+        ui.label(
+            RichText::new(self.tr("profiles"))
+                .color(col::muted())
+                .size(11.0),
+        );
+        let now = self.settings.profile.clone();
+        let mut chosen = None;
+        for (name, device) in &self.profiles.0 {
+            let text = match device {
+                true => format!("{}  {name}", icon::DEVICE_MOBILE),
+                false => name.clone(),
+            };
+            if ui.selectable_label(*name == now, text).clicked() && *name != now {
+                chosen = Some(name.clone());
+            }
+        }
+        if let Some(name) = chosen {
+            self.use_profile(&name);
+            self.profiles.1 = None;
+            ui.close();
+            return;
+        }
+        ui.separator();
+        ui.label(
+            RichText::new(self.tr("screen-rename"))
+                .color(col::muted())
+                .size(11.0),
+        );
+        let r = ui.add(sc_ui::text_field(&mut self.profiles.2).desired_width(210.0));
+        if r.lost_focus() && self.profiles.2 != now {
+            // The file has to be there to get another name.
+            settings::save(&self.settings);
+            if let Some(name) = profiles::rename(dir, &now, &self.profiles.2) {
+                self.settings.profile = name;
+                settings::save(&self.settings);
+            } else {
+                let text = self.tr("profile-name-taken");
+                self.toast = Some((text, col::warn(), Instant::now()));
+            }
+            self.profiles.1 = None;
+        }
+        let new = format!("{}  {}", icon::COPY, self.tr("profile-copy"));
+        if ui.button(new).clicked() {
+            settings::save(&self.settings);
+            self.settings.profile = profiles::free(dir, &now);
+            settings::save(&self.settings);
+            self.profiles.1 = None;
+        }
+        let others = self.profiles.0.iter().any(|(n, d)| *n != now && !d);
+        let delete = format!("{}  {}", icon::TRASH, self.tr("profile-delete"));
+        if ui.add_enabled(others, egui::Button::new(delete)).clicked() {
+            self.delete_profile(dir);
+            self.profiles.1 = None;
+        }
+        let devices = format!("{}  {}", icon::DEVICE_MOBILE, self.tr("devices"));
+        if ui.button(devices).clicked() {
+            self.devices.open = true;
+            ui.close();
+        }
+        let open = format!("{}  {}", icon::FOLDER_OPEN, self.tr("profile-folder"));
+        if ui.button(open).clicked() {
+            crate::platform::open_folder(dir);
+            ui.close();
+        }
+    }
+
+    /// Deletes the present one and changes to the first other that can be read.
+    fn delete_profile(&mut self, dir: &std::path::Path) {
+        use crate::profiles;
+        let now = self.settings.profile.clone();
+        let (name, layout) = profiles::own(dir, &self.settings.own_profile, &now);
+        if profiles::delete(dir, &now) {
+            self.change_profile(name, layout);
         }
     }
 
@@ -784,24 +991,65 @@ impl CoPilot {
 
     /// The ticks that say where screen `si` is shown.
     pub(crate) fn place_ticks(&self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
-        let places = self.settings.layout.screens[si].places;
-        for (t, key) in [
-            (Travel::Foot, "place-foot"),
-            (Travel::Ship, "place-ship"),
-            (Travel::Ground, "place-ground"),
-        ] {
+        let places = &self.settings.layout.screens[si].places;
+        let known = self.devices.places();
+        // Those of the profile that ScMon does not name (now) too.
+        let more = places.names().iter().filter(|t| !known.contains(t));
+        // `ship_pilot`: the pilot in the group of the ship.
+        let mut groups: Vec<(&str, Vec<(&str, &Travel)>)> = Vec::new();
+        for t in known.iter().chain(more) {
+            let (group, name) = match t.name().split_once('_') {
+                Some((group, name)) if group != "on" => (group, name),
+                _ => ("", t.name()),
+            };
+            match groups.iter_mut().find(|g| g.0 == group) {
+                Some(g) => g.1.push((name, t)),
+                None => groups.push((group, vec![(name, t)])),
+            }
+        }
+        let mut tick = |ui: &mut egui::Ui, name: &str, t: &Travel| {
             let mut on = places.has(t);
-            if sc_ui::tick(ui, &mut on, &self.tr(key), col::text())
+            if sc_ui::tick(ui, &mut on, &self.place_name(name), col::text())
                 .on_hover_text(self.tr("place-hint"))
                 .changed()
             {
-                ops.push(Op::Show(si, t, on));
+                ops.push(Op::Show(si, places.with(t, on, &known)));
             }
+        };
+        for (group, ticks) in groups {
+            if group.is_empty() {
+                for (name, t) in ticks {
+                    tick(ui, name, t);
+                }
+                continue;
+            }
+            let glyph = match group {
+                "ship" => icon::AIRPLANE_TILT,
+                "vehicle" => icon::JEEP,
+                _ => icon::SQUARES_FOUR,
+            };
+            let caption = format!("{glyph}  {}", self.place_name(group));
+            let caption = RichText::new(caption).color(col::accent()).size(12.0);
+            let row = ui.layout().is_horizontal();
+            sc_ui::boxed(ui, 4, egui::Margin::symmetric(8, 3), |ui| {
+                // Under each other in a menu, in one line below the canvas.
+                if !row {
+                    ui.label(caption.clone());
+                }
+                ui.horizontal(|ui| {
+                    if row {
+                        ui.label(caption);
+                    }
+                    for (name, t) in ticks {
+                        tick(ui, name, t);
+                    }
+                });
+            });
         }
     }
 
     pub(crate) fn select_screen(&mut self, si: usize) {
-        if let Some(t) = self.travel.filter(|_| !self.editing) {
+        if let Some(t) = self.travel.clone().filter(|_| !self.editing) {
             self.tabs
                 .insert(t, self.settings.layout.screens[si].id.clone());
         }
@@ -877,11 +1125,13 @@ impl CoPilot {
                 } else {
                     (icon::ARROW_SQUARE_OUT, "screen-detach")
                 };
-                if ui.button(format!("{glyph}  {}", self.tr(key))).clicked() {
-                    ops.push(Op::Detach(si, !detached));
-                    ui.close();
+                if self.settings.layout.device.is_none() {
+                    if ui.button(format!("{glyph}  {}", self.tr(key))).clicked() {
+                        ops.push(Op::Detach(si, !detached));
+                        ui.close();
+                    }
+                    ui.separator();
                 }
-                ui.separator();
                 ui.label(
                     RichText::new(self.tr("screen-rename"))
                         .color(col::muted())
@@ -1192,10 +1442,18 @@ impl CoPilot {
                                 );
                                 ui.end_row();
                             });
+                        if crate::MOBILE {
+                            self.own_layout_button(ui);
+                        }
                         // Android: always the whole screen.
                         if !crate::MOBILE {
                             let label = self.i18n.tr("set-on-top");
                             ui.add(sc_ui::switch(&mut self.draft.always_on_top, label));
+                        }
+                        if crate::platform::HIDES_MAIN {
+                            let label = self.i18n.tr("set-without-main");
+                            ui.add(sc_ui::switch(&mut self.draft.without_main, label))
+                                .on_hover_text(self.i18n.tr("set-without-main-hint"));
                         }
                         if crate::platform::KEEPS_SCREEN_ON {
                             let label = self.i18n.tr("set-keep-screen");
@@ -1249,6 +1507,9 @@ impl CoPilot {
             }
             self.draft.layout = self.settings.layout.clone();
             self.draft.page = self.settings.page.clone();
+            self.draft.profile = self.settings.profile.clone();
+            self.draft.own_profile = self.settings.own_profile.clone();
+            self.draft.device_layout = self.settings.device_layout;
             self.draft.journal_hidden = self.settings.journal_hidden.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
@@ -1515,6 +1776,9 @@ impl eframe::App for CoPilot {
         self.follow_seat();
         self.follow_travel();
         self.keep_screen();
+        self.keep_presence(ctx);
+        self.leave_device_layout();
+        self.poll_devices(ctx);
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)
@@ -1530,6 +1794,8 @@ impl eframe::App for CoPilot {
             if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
                 if self.show_settings {
                     self.show_settings = false;
+                } else if self.devices.controls {
+                    self.devices.controls = false;
                 } else {
                     self.finder.back();
                 }
@@ -1600,10 +1866,12 @@ impl eframe::App for CoPilot {
                 self.no_scmon(ui);
                 return;
             }
-            match self.shown_screen() {
+            let (shown, veil) = self.faded_screen();
+            match shown {
                 Some(si) => self.screen_ui(ui, si, &mut ops),
                 None => self.all_detached(ui, &mut ops),
             }
+            crate::fade::draw(ui, veil);
         });
         self.apply_ops(ops);
         if !offline {
@@ -1614,6 +1882,7 @@ impl eframe::App for CoPilot {
             self.passive.retain(|t, _| shown.contains(t));
         }
         self.settings_window(&ctx);
+        self.devices_window(&ctx);
     }
 }
 

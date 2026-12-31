@@ -13,6 +13,9 @@ pub const GAP: f32 = 10.0;
 /// The smallest and largest side of a canvas.
 pub const SIDES: (f32, f32) = (300.0, 8000.0);
 
+/// On a phone or tablet the button for the controls lies over the middle of the top edge.
+pub const HANDLE: [f32; 2] = [72.0, 24.0];
+
 /// A display.
 pub const MFD: &str = "mfd";
 
@@ -290,6 +293,86 @@ impl Canvas {
         c
     }
 
+    /// The template for a phone or tablet, as its own layout: two MFDs at the sides, the lamps
+    /// (on foot the actions) between them; the ship's buttons under those on a phone, in two rows
+    /// under the MFDs on a tablet. The middle of the top edge stays free for the controls.
+    pub fn device(size: [f32; 2], phone: bool, foot: bool) -> Self {
+        /// The least width between the MFDs; the room between small elements.
+        const MIDDLE: f32 = 170.0;
+        const SMALL: f32 = 6.0;
+        let mut c = Self::new(size);
+        let [w, h] = c.size;
+        let tall = 1.0 + MFD_BAR;
+        let rows = if phone { 0.0 } else { 2.0 };
+        let mfd = ((h - rows * (56.0 + SMALL)) / tall)
+            .min((w - MIDDLE) / 2.0 - SMALL)
+            .max(200.0)
+            .floor();
+        let mh = mfd * tall;
+        let row = ((h - mh) / 2.0 - SMALL).clamp(56.0, 150.0);
+        let used = mh + rows * (row + SMALL);
+        let top = ((h - used) / 2.0).max(0.0);
+        let pages = if foot {
+            ["biometrics", "player"]
+        } else {
+            ["navigation", "status"]
+        };
+        c.push(MFD, pages[0], [0.0, top, mfd, mh]);
+        c.push(MFD, pages[1], [w - mfd, top, mfd, mh]);
+        // Lays kinds out in a grid.
+        let mut grid = |kinds: &[String], columns: usize, [x, y, w, h]: [f32; 4]| {
+            let lines = kinds.len().div_ceil(columns) as f32;
+            let each = [
+                (w - (columns - 1) as f32 * SMALL) / columns as f32,
+                (h - (lines - 1.0) * SMALL) / lines,
+            ];
+            for (i, kind) in kinds.iter().enumerate() {
+                let at = [(i % columns) as f32, (i / columns) as f32];
+                let [ex, ey] = [0, 1].map(|k| [x, y][k] + at[k] * (each[k] + SMALL));
+                c.push(kind, "", [ex, ey, each[0], each[1]]);
+            }
+        };
+        let own = |list: &[(&str, &str)]| -> Vec<String> {
+            list.iter().map(|(id, _)| id.to_string()).collect()
+        };
+        let taps = |list: &[crate::interaction::Item]| -> Vec<String> {
+            list.iter().map(|(_, a, _)| format!("{TAP}{a}")).collect()
+        };
+        let x = mfd + SMALL;
+        // Under the controls.
+        let y = top.max(HANDLE[1]) + SMALL;
+        // A phone's middle is as high as the display.
+        let bottom = if phone { h } else { top + mh };
+        let middle = [x, y, w - 2.0 * x, bottom - y];
+        let emotes: Vec<_> = crate::interaction::EMOTES
+            .iter()
+            .flat_map(|(_, l)| l.iter().copied())
+            .collect();
+        match (phone, foot) {
+            (true, false) => {
+                let cut = (middle[3] * 0.46).round();
+                grid(&own(&LAMPS), 2, [x, y, middle[2], cut]);
+                let below = [x, y + cut + GAP, middle[2], middle[3] - cut - GAP];
+                grid(&own(&SHIP[..8]), 2, below);
+            }
+            (false, false) => grid(&own(&LAMPS), 2, middle),
+            (_, true) => grid(&taps(&crate::interaction::CHARACTER), 2, middle),
+        }
+        if !phone {
+            let lines = [0.0, 1.0].map(|n| [0.0, top + mh + SMALL + n * (row + SMALL), w, row]);
+            let kinds = if foot {
+                taps(&emotes[..emotes.len().min(16)])
+            } else {
+                own(&SHIP)
+            };
+            let half = kinds.len().div_ceil(2);
+            for (kinds, line) in kinds.chunks(half).zip(lines) {
+                grid(kinds, kinds.len(), line);
+            }
+        }
+        c
+    }
+
     fn push(&mut self, kind: &str, page: &str, rect: [f32; 4]) -> u32 {
         let id = self.elements.iter().map(|e| e.id).max().unwrap_or(0) + 1;
         self.elements.push(Element {
@@ -561,6 +644,35 @@ mod tests {
         c.apply(Edit::Add(MFD.into(), None));
         let [x, y, w, h] = c.elements[1].rect;
         assert!(c.sized(MFD, 2, [x, y, w - 100.0, h], free)[2] < w - 90.0);
+    }
+
+    #[test]
+    fn device_templates_fit() {
+        for (phone, size) in [
+            (true, [1281.0, 572.0]),
+            (true, [1072.0, 599.0]),
+            (false, [1172.0, 729.0]),
+            (false, [1172.0, 877.0]),
+        ] {
+            for foot in [false, true] {
+                let c = Canvas::device(size, phone, foot);
+                let mut same = c.clone();
+                same.normalize();
+                assert_eq!(same, c, "nothing to repair");
+                let mut all: Vec<[f32; 4]> = c.elements.iter().map(|e| e.rect).collect();
+                // The controls lie over nothing.
+                let [w, h] = HANDLE;
+                all.push([(size[0] - w) / 2.0, 0.0, w, h]);
+                for (i, a) in all.iter().enumerate() {
+                    for b in &all[i + 1..] {
+                        let apart = (0..2).any(|k| {
+                            a[k] + a[k + 2] <= b[k] + 0.1 || b[k] + b[k + 2] <= a[k] + 0.1
+                        });
+                        assert!(apart, "{size:?} {foot}: {a:?} {b:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

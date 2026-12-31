@@ -216,11 +216,23 @@ pub fn travel(player: &m::Player, kind: Option<m::VehicleKind>) -> Option<m::Tra
         player.locomotion,
         m::Locomotion::OnFoot | m::Locomotion::Eva
     ) {
-        return Some(m::Travel::Foot);
+        return Some(m::Travel::FOOT);
     }
-    Some(match kind? {
-        K::Ground | K::Gravlev | K::Boat => m::Travel::Ground,
-        K::Spaceship | K::Unknown => m::Travel::Ship,
+    // `Gunner` is a manned turret; one worked from another seat is `Crew` in the turret mode.
+    let turret = player.operator_mode == Some(m::OperatorMode::Turret);
+    let role = match player.crew_role {
+        m::CrewRole::Crew if turret => m::CrewRole::Gunner,
+        role => role,
+    };
+    let ground = matches!(kind?, K::Ground | K::Gravlev | K::Boat);
+    Some(match (ground, role) {
+        (false, m::CrewRole::Pilot) => m::Travel::SHIP_PILOT,
+        (false, m::CrewRole::Gunner) => m::Travel::SHIP_GUNNER,
+        // A passenger has no role.
+        (false, m::CrewRole::Crew | m::CrewRole::None) => m::Travel::SHIP_CREW,
+        (true, m::CrewRole::Pilot) => m::Travel::VEHICLE_DRIVER,
+        (true, m::CrewRole::Gunner) => m::Travel::VEHICLE_GUNNER,
+        (true, m::CrewRole::Crew | m::CrewRole::None) => m::Travel::VEHICLE_CREW,
     })
 }
 
@@ -792,15 +804,38 @@ mod tests {
         };
         use m::{Locomotion as L, Travel as T, VehicleKind as K};
         let me = Some("Pilot");
-        assert_eq!(by(me, L::Seated, Some(K::Spaceship)), Some(T::Ship));
+        assert_eq!(by(me, L::Seated, Some(K::Spaceship)), Some(T::SHIP_CREW));
         for k in [K::Ground, K::Gravlev, K::Boat] {
-            assert_eq!(by(me, L::Seated, Some(k)), Some(T::Ground));
+            assert_eq!(by(me, L::Seated, Some(k)), Some(T::VEHICLE_CREW));
         }
         // On foot also while the vehicle just left is still sent.
-        assert_eq!(by(me, L::OnFoot, Some(K::Spaceship)), Some(T::Foot));
-        assert_eq!(by(me, L::Eva, None), Some(T::Foot));
+        assert_eq!(by(me, L::OnFoot, Some(K::Spaceship)), Some(T::FOOT));
+        assert_eq!(by(me, L::Eva, None), Some(T::FOOT));
         assert_eq!(by(me, L::Seated, None), None);
         assert_eq!(by(None, L::OnFoot, None), None, "the menus");
+        let seat = |crew_role, mode, kind| {
+            let player = m::Player {
+                name: Some("Pilot".into()),
+                locomotion: L::Seated,
+                crew_role,
+                operator_mode: Some(mode),
+                ..Default::default()
+            };
+            travel(&player, Some(kind)).unwrap()
+        };
+        use m::{CrewRole as R, OperatorMode as O};
+        let (ship, tank) = (K::Spaceship, K::Ground);
+        assert_eq!(seat(R::Gunner, O::Combat, ship), T::SHIP_GUNNER);
+        assert_eq!(seat(R::Gunner, O::Turret, tank), T::VEHICLE_GUNNER);
+        assert_eq!(seat(R::Crew, O::Turret, ship), T::SHIP_GUNNER, "remote");
+        assert_eq!(seat(R::Crew, O::Scanning, ship), T::SHIP_CREW, "co-pilot");
+        assert_eq!(
+            seat(R::Pilot, O::Turret, ship),
+            T::SHIP_PILOT,
+            "still flies"
+        );
+        assert_eq!(seat(R::Pilot, O::Flight, tank), T::VEHICLE_DRIVER);
+        assert_eq!(seat(R::None, O::Inactive, tank), T::VEHICLE_CREW);
         assert_eq!(warning(5), m::WarningLevel::MajorFlashing);
     }
 

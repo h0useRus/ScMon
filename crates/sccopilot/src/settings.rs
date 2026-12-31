@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::profiles;
+
 /// A ScMon used before.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -65,8 +67,27 @@ pub struct Settings {
     /// them over.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub messages: scmon_model::MessageChoice,
-    /// The screens and their blocks.
+    /// The profile in use ([crate::profiles]).
+    pub profile: String,
+    /// The last profile that is no layout for a phone or tablet: those are only designed here.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub own_profile: String,
+    /// On a phone or tablet: which layout sent to it is shown ([scmon_model::Dashboard::revision]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub device_layout: u64,
+    /// The profiles that another SC Co-Pilot sent to this computer.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub received: std::collections::BTreeSet<String>,
+    /// Only the screens in their own windows, no main window.
+    pub without_main: bool,
+    /// The screens and their blocks: the profile's file has them. Read from here only what
+    /// is from before there were profiles.
+    #[serde(skip_serializing)]
     pub layout: crate::layout::Layout,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Default for Settings {
@@ -90,6 +111,11 @@ impl Default for Settings {
             known: Vec::new(),
             messages: Default::default(),
             journal_hidden: Default::default(),
+            profile: String::new(),
+            own_profile: String::new(),
+            device_layout: 0,
+            received: Default::default(),
+            without_main: false,
             layout: crate::layout::Layout::default(),
         }
     }
@@ -141,12 +167,12 @@ impl Settings {
 
 /// Android: the app's private folder.
 #[cfg(target_os = "android")]
-fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     crate::android::data_dir()
 }
 
 #[cfg(not(target_os = "android"))]
-fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
@@ -189,10 +215,19 @@ fn path() -> Option<PathBuf> {
 }
 
 pub fn load() -> Settings {
-    path()
+    let mut s = path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| parse(&t))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(dir) = profiles::folder() {
+        let old = std::mem::take(&mut s.layout);
+        (s.profile, s.layout) = profiles::open(&dir, &s.profile, old);
+        // Closed while a layout for a phone was open: back to this computer's own.
+        if !crate::MOBILE && s.layout.device.is_some() {
+            (s.profile, s.layout) = profiles::own(&dir, &s.own_profile, "");
+        }
+    }
+    s
 }
 
 fn parse(text: &str) -> Option<Settings> {
@@ -210,6 +245,13 @@ fn parse(text: &str) -> Option<Settings> {
 pub fn save(s: &Settings) {
     // A test must never touch the settings of whoever runs it.
     if cfg!(test) {
+        return;
+    }
+    // First, and only with it the settings: they may still have a layout from before there were
+    // profiles, which nothing else has then.
+    if let Some(dir) = profiles::folder()
+        && profiles::write(&dir, &s.profile, &s.layout).is_err()
+    {
         return;
     }
     let Some(p) = path() else { return };

@@ -49,7 +49,10 @@ impl JournalType {
         use EventKind::*;
         match k {
             ActorSpawn | ActorRespawn | ActorDowned | ActorDead | Death => JournalType::Life,
-            ActorEnterSeat | ActorLeaveSeat | VehicleChanged | VehicleLeft => JournalType::Vehicle,
+            ActorEnterSeat | ActorLeaveSeat | VehicleChanged | VehicleLeft | OnFoot | ShipPilot
+            | ShipGunner | VehicleDriver | VehicleGunner | ShipCrew | VehicleCrew => {
+                JournalType::Vehicle
+            }
             QuantumStarted | QuantumArrived | QuantumInterrupted => JournalType::Quantum,
             ContractChanged | ObjectiveChanged => JournalType::Contract,
             MasterModeChanged => JournalType::Mode,
@@ -59,6 +62,19 @@ impl JournalType {
 }
 
 impl CoPilot {
+    /// The text of a place or a group of them; one that this version does not know is named as sent.
+    pub(crate) fn place_name(&self, name: &str) -> String {
+        let key = format!("place-{}", name.replace('_', "-"));
+        let text = self.tr(&key);
+        if text != key {
+            return text;
+        }
+        let text = name.replace('_', " ");
+        let mut rest = text.chars();
+        let first = rest.next().map(|c| c.to_uppercase().to_string());
+        first.unwrap_or_default() + rest.as_str()
+    }
+
     pub(crate) fn part_name(&self, part: BodyPart) -> String {
         self.tr(&format!("part-{}", part.key().replace('_', "-")))
     }
@@ -119,7 +135,9 @@ impl CoPilot {
             .events
             .iter()
             .filter(|e| {
-                e.at_unix_ms > self.cleared_at_ms
+                // Getting in and out is told by its own events.
+                !e.kind.is_place()
+                    && e.at_unix_ms > self.cleared_at_ms
                     && !self.dismissed.contains(&(e.seq, e.at_unix_ms))
             })
             .collect();
@@ -273,6 +291,8 @@ fn event_look(k: EventKind) -> (&'static str, Color32) {
         MasterModeChanged => (icon::SWAP, col::accent()),
         TelemetryConnected => (icon::PLUGS_CONNECTED, col::ok()),
         TelemetryLost => (icon::PLUGS, col::warn()),
+        OnFoot | ShipPilot | ShipGunner | VehicleDriver | VehicleGunner | ShipCrew
+        | VehicleCrew => (icon::LIGHTNING, col::muted()),
     }
 }
 

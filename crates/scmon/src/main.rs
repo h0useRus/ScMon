@@ -8,6 +8,7 @@ mod access;
 mod api;
 mod app;
 mod commands;
+mod dashboards;
 mod derive;
 mod detect;
 mod discovery;

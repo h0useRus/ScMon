@@ -290,6 +290,7 @@ async fn stream(
     };
     let mut frames = response.into_inner();
     *link.client.lock().await = Some(client.clone());
+    crate::tray::copilot_with_game(hub, hub.link().last_frame);
     hub.update_link(|l| {
         l.connected = true;
         l.error = None;

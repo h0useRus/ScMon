@@ -11,6 +11,8 @@ mod canvas;
 mod canvasview;
 mod character;
 mod connect;
+mod devices;
+mod fade;
 #[cfg(debug_assertions)]
 mod film;
 // Kept for later, in no release (Cargo.toml).
@@ -25,8 +27,10 @@ mod mobile;
 mod pfd;
 mod platform;
 mod playerview;
+mod presence;
 #[cfg(debug_assertions)]
 mod preview;
+mod profiles;
 mod qtd;
 mod screens;
 mod settings;
@@ -46,6 +50,9 @@ pub const APP_NAME: &str = "SC Co-Pilot";
 /// A phone or tablet: one window that fills the screen, touch, ScMon on another computer.
 pub const MOBILE: bool = cfg!(target_os = "android");
 pub const VERSION: &str = env!("SCMON_VERSION");
+/// ScMon starts it with this when the game's telemetry comes: it closes when that is gone.
+#[cfg(not(target_os = "android"))]
+const WITH_GAME: &str = "--with-game";
 pub const DONATE_URL: &str = "https://www.paypal.com/paypalme/h0userus";
 
 pub const LANGUAGES: &[(&str, &str)] = &[
@@ -77,8 +84,13 @@ include!("../../scmon/src/icon_art.rs");
 #[cfg(not(target_os = "android"))]
 pub fn run() -> eframe::Result {
     if !platform::claim_instance() {
+        // Started by hand once more: the one that runs shows its main window.
+        if !std::env::args().any(|a| a == WITH_GAME) {
+            platform::call_main();
+        }
         return Ok(());
     }
+    let with_game = std::env::args().any(|a| a == WITH_GAME);
     let settings = settings::load();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
@@ -91,6 +103,10 @@ pub fn run() -> eframe::Result {
     if settings.always_on_top {
         viewport = viewport.with_always_on_top();
     }
+    // Started by ScMon with the game, it leaves the game the keyboard.
+    if with_game {
+        viewport = viewport.with_active(false);
+    }
     // Taking pictures, it leaves the keyboard to who works or plays meanwhile.
     if cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_SHOTS").is_some() {
         viewport = viewport.with_active(false);
@@ -101,7 +117,11 @@ pub fn run() -> eframe::Result {
             viewport,
             ..Default::default()
         },
-        Box::new(move |cc| Ok(Box::new(app::CoPilot::new(cc, settings)))),
+        Box::new(move |cc| {
+            let mut app = app::CoPilot::new(cc, settings);
+            app.presence.with_game = with_game;
+            Ok(Box::new(app))
+        }),
     )
 }
 

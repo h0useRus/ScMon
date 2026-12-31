@@ -176,6 +176,13 @@ impl CoPilot {
             if self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
                 draw_guides(child.painter(), &self.editor.guides, scale);
             }
+            if self.settings.layout.device.is_some() {
+                // The button for the controls lies here on the device.
+                let at = pos2(canvas.size[0] / 2.0, 0.0);
+                let r = Rect::from_center_size(at, Vec2::from(canvas::HANDLE) * vec2(1.0, 2.0));
+                let r = r.intersect(Rect::from_min_size(Pos2::ZERO, size));
+                handle(child.painter(), r);
+            }
             self.canvas_drop(&mut child, si, &canvas, to_global, scale, ops);
             self.canvas_keys(&child, si, &sid, &canvas, ops);
         }
@@ -551,6 +558,7 @@ impl CoPilot {
             let px = (at.to_vec2() * i.pixels_per_point()).to_pos2();
             Some((px, i.pointer.any_released()))
         });
+        self.device_tools(ui);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -570,7 +578,7 @@ impl CoPilot {
                 // The one in the main window has them under it.
                 if self.shown_screen() != Some(si) {
                     heading(ui, &self.tr("place-title"));
-                    ui.horizontal(|ui| self.place_ticks(ui, si, ops));
+                    self.place_ticks(ui, si, ops);
                 }
                 heading(ui, &self.tr("canvas-elements"));
                 ui.label(
@@ -808,6 +816,21 @@ impl CoPilot {
                 ops.push(Op::Canvas(si, Edit::Size(size)));
             }
         });
+        if self.settings.layout.device.is_some() {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(self.tr("canvas-devices"))
+                    .color(col::muted())
+                    .size(12.0),
+            );
+            if let Some(size) = self.device_sizes(ui, c.size) {
+                // All its screens are shown on the same device.
+                for i in 0..self.settings.layout.screens.len() {
+                    ops.push(Op::Canvas(i, Edit::Size(size)));
+                }
+            }
+            return;
+        }
         let monitors = crate::platform::monitors();
         if monitors.is_empty() {
             return;
@@ -837,6 +860,21 @@ impl CoPilot {
                 }
             });
         }
+    }
+}
+
+/// The button that opens the controls on a phone or tablet.
+pub(crate) fn handle(p: &egui::Painter, r: Rect) {
+    let pill = Rect::from_center_size(r.center(), vec2(44.0, 14.0));
+    p.rect_filled(pill, 7.0, col::panel());
+    p.rect_stroke(
+        pill,
+        7.0,
+        Stroke::new(1.0, col::accent()),
+        StrokeKind::Inside,
+    );
+    for x in [-9.0, 0.0, 9.0] {
+        p.circle_filled(pill.center() + vec2(x, 0.0), 1.8, col::text());
     }
 }
 

@@ -66,52 +66,84 @@ pub struct Column {
     pub rows: Vec<Row>,
 }
 
-/// Where a screen is shown: at least one is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Places {
-    pub foot: bool,
-    pub ship: bool,
-    pub ground: bool,
+/// Where a screen is shown, by the names ScMon sends; none: everywhere. The profile has them,
+/// so a place of a later ScMon needs no other SC Co-Pilot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedPlaces")]
+pub struct Places(Vec<Travel>);
+
+/// As a list, or as before with a switch for each of three.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedPlaces {
+    List(Vec<Travel>),
+    Switches(std::collections::BTreeMap<String, bool>),
 }
 
-impl Default for Places {
-    fn default() -> Self {
-        Self {
-            foot: true,
-            ship: true,
-            ground: true,
+impl From<SavedPlaces> for Places {
+    fn from(saved: SavedPlaces) -> Self {
+        match saved {
+            SavedPlaces::List(list) => Self::of(list, &[]),
+            SavedPlaces::Switches(on) => {
+                let on = |name: &str| on.get(name) != Some(&false);
+                let there = |t: &Travel| match t {
+                    t if *t == Travel::FOOT => on("foot"),
+                    t if t.name().starts_with("ship") => on("ship"),
+                    _ => on("ground"),
+                };
+                Self::of(
+                    Travel::ALL.into_iter().filter(there).collect(),
+                    &Travel::ALL,
+                )
+            }
         }
     }
 }
 
 impl Places {
+    pub fn only(places: &[Travel]) -> Self {
+        Self(places.to_vec())
+    }
+
+    /// All that are known are the same as everywhere.
+    fn of(mut list: Vec<Travel>, known: &[Travel]) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|t| !t.name().is_empty() && seen.insert(t.clone()));
+        if !known.is_empty() && known.iter().all(|t| list.contains(t)) {
+            list.clear();
+        }
+        Self(list)
+    }
+
     /// Everywhere, as a screen begins.
     pub fn all(&self) -> bool {
-        *self == Self::default()
+        self.0.is_empty()
     }
 
-    pub fn has(&self, t: Travel) -> bool {
-        match t {
-            Travel::Foot => self.foot,
-            Travel::Ship => self.ship,
-            Travel::Ground => self.ground,
-        }
+    pub fn has(&self, t: &Travel) -> bool {
+        self.all() || self.0.contains(t)
     }
 
-    /// With `t` on or off; the last one stays on.
-    fn with(mut self, t: Travel, on: bool) -> Self {
-        let before = self;
-        match t {
-            Travel::Foot => self.foot = on,
-            Travel::Ship => self.ship = on,
-            Travel::Ground => self.ground = on,
-        }
-        if Travel::ALL.iter().any(|t| self.has(*t)) {
-            self
+    /// The names it has.
+    pub fn names(&self) -> &[Travel] {
+        &self.0
+    }
+
+    /// With `t` on or off, where there are the `known`; the last one stays on.
+    pub fn with(&self, t: &Travel, on: bool, known: &[Travel]) -> Self {
+        let mut list = if self.all() {
+            known.to_vec()
         } else {
-            before
+            self.0.clone()
+        };
+        list.retain(|x| x != t);
+        if on {
+            list.push(t.clone());
         }
+        if list.is_empty() {
+            return self.clone();
+        }
+        Self::of(list, known)
     }
 }
 
@@ -167,7 +199,7 @@ impl Screen {
         self.builtin_key().is_some()
     }
 
-    fn blocks(&self) -> impl Iterator<Item = &String> {
+    pub fn blocks(&self) -> impl Iterator<Item = &String> {
         self.columns
             .iter()
             .flat_map(|c| c.rows.iter().flat_map(|r| r.blocks.iter()))
@@ -182,6 +214,29 @@ pub struct Layout {
     pub hidden: Vec<String>,
     /// Blocks in their own windows.
     pub floating: Vec<Floating>,
+    /// Made for this phone or tablet: only canvases, designed here and shown there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<Device>,
+}
+
+/// The phone or tablet a layout is for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Device {
+    /// As ScMon knows it; empty for none in particular.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub phone: bool,
+    /// The room on it.
+    pub size: [f32; 2],
+}
+
+/// Every block of the panels.
+fn all_blocks() -> Vec<String> {
+    let screens = Layout::default().screens;
+    screens.iter().flat_map(|s| s.blocks().cloned()).collect()
 }
 
 fn row(height: f32, blocks: &[&str]) -> Row {
@@ -241,6 +296,7 @@ impl Default for Layout {
             ],
             hidden: Vec::new(),
             floating: Vec::new(),
+            device: None,
         }
     }
 }
@@ -298,8 +354,8 @@ pub enum Op {
     Fill(usize, [f32; 4], [f32; 4]),
     /// Screen `s`'s window moved or resized by hand: it no longer fills a display.
     Free(usize),
-    /// Shows a screen while the player is there, or not.
-    Show(usize, Travel, bool),
+    /// Shows a screen only while the player is there.
+    Show(usize, Places),
 }
 
 /// Where a block is: screen, column, row, position in the row.
@@ -309,6 +365,9 @@ impl Layout {
     /// Drops unknown blocks and duplicates, puts blocks missing everywhere (new in this version)
     /// where the default layout has them (or in the tray), gives every screen a column.
     pub fn normalize(&mut self) {
+        if self.device.is_some() {
+            return self.normalize_device();
+        }
         // The classic screens of earlier versions are gone (their blocks with them).
         self.screens.retain(|s| !RETIRED.contains(&s.id.as_str()));
         // Built-in screens new in this version, when none of their blocks is placed yet.
@@ -358,9 +417,6 @@ impl Layout {
             if let Some(c) = &mut s.canvas {
                 c.normalize();
             }
-            if !Travel::ALL.iter().any(|t| s.places.has(*t)) {
-                s.places = Places::default();
-            }
         }
         self.hidden
             .retain(|b| is_block(b) && seen.insert(b.clone()));
@@ -404,6 +460,53 @@ impl Layout {
     }
 
     /// The default layout; the user's canvases stay, they hold none of its blocks.
+    /// Only canvases, none in a window of its own; the panels' blocks wait, so that they do not
+    /// come back by themselves.
+    fn normalize_device(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.screens
+            .retain(|s| s.canvas.is_some() && !s.id.is_empty() && seen.insert(s.id.clone()));
+        for s in &mut self.screens {
+            s.detached = false;
+            s.columns = vec![col(1.0, Vec::new())];
+            if let Some(c) = &mut s.canvas {
+                c.normalize();
+            }
+        }
+        if self.screens.is_empty() {
+            let device = self.device.take().unwrap_or_default();
+            *self = Self::for_device(device);
+            return;
+        }
+        self.floating.clear();
+        self.hidden = all_blocks();
+    }
+
+    /// The first layout for a phone or tablet: one screen for the seat, one on foot.
+    pub fn for_device(device: Device) -> Self {
+        let canvas = |id: &str, name: &str, foot: bool| Screen {
+            id: id.into(),
+            name: name.into(),
+            columns: vec![col(1.0, Vec::new())],
+            places: if foot {
+                Places::only(&Travel::FREE)
+            } else {
+                Places::only(&Travel::AT_CONTROLS)
+            },
+            canvas: Some(Canvas::device(device.size, device.phone, foot)),
+            ..Default::default()
+        };
+        Self {
+            screens: vec![
+                canvas("screen-1", "Ship", false),
+                canvas("screen-2", "On foot", true),
+            ],
+            hidden: all_blocks(),
+            floating: Vec::new(),
+            device: Some(device),
+        }
+    }
+
     pub fn reset(&mut self) {
         let mut old = std::mem::take(self).screens;
         old.retain(|s| s.canvas.is_some());
@@ -449,7 +552,7 @@ impl Layout {
 
     /// Which screens are to be seen where the player is (`None`: not known, all). The main
     /// window is never left empty: with none of its screens for that place it has all of them.
-    pub fn seen(&self, travel: Option<Travel>) -> Vec<bool> {
+    pub fn seen(&self, travel: Option<&Travel>) -> Vec<bool> {
         let fits = |s: &Screen| travel.is_none_or(|t| s.places.has(t));
         let any = self.screens.iter().any(|s| !s.detached && fits(s));
         self.screens
@@ -459,8 +562,9 @@ impl Layout {
     }
 
     /// The screen the main window turns to when the player comes to `travel`: the one last used
-    /// there, else the first made for it, else it stays (`now`) if it can.
-    pub fn turn_to(&self, travel: Travel, last: Option<&str>, now: usize) -> Option<usize> {
+    /// there, else the first made for it. With none made for it: it stays (`now`) if it is one for
+    /// everywhere, else the first of those, the default; `None`, the last one stays, without any.
+    pub fn turn_to(&self, travel: &Travel, last: Option<&str>, now: usize) -> Option<usize> {
         // Nobody chose places: nothing turns by itself.
         if self.screens.iter().all(|s| s.detached || s.places.all()) {
             return Some(now);
@@ -576,9 +680,9 @@ impl Layout {
                     c.apply(edit);
                 }
             }
-            Op::Show(s, travel, on) => {
+            Op::Show(s, places) => {
                 if let Some(sc) = self.screens.get_mut(s) {
-                    sc.places = sc.places.with(travel, on);
+                    sc.places = places;
                 }
             }
             Op::Free(s) => {
@@ -823,39 +927,64 @@ mod tests {
 
     #[test]
     fn screens_by_place() {
+        let off = |l: &mut Layout, s: usize, t: Travel| {
+            let places = l.screens[s].places.with(&t, false, &Travel::ALL);
+            l.apply(Op::Show(s, places))
+        };
         let mut l = Layout::default();
         // Nobody chose anything: all to be seen, nothing turns, nothing saved.
-        assert!(l.seen(Some(Travel::Foot)).iter().all(|s| *s));
-        assert_eq!(l.turn_to(Travel::Ship, Some("telemetry"), 1), Some(1));
+        assert!(l.seen(Some(&Travel::FOOT)).iter().all(|s| *s));
+        assert_eq!(
+            l.turn_to(&Travel::SHIP_PILOT, Some("telemetry"), 1),
+            Some(1)
+        );
         assert!(!toml::to_string(&l).unwrap().contains("places"));
-        // Screen 0 only in a ship, a new one only on foot.
-        assert!(l.apply(Op::Show(0, Travel::Foot, false)));
-        assert!(l.apply(Op::Show(0, Travel::Ground, false)));
-        assert!(!l.apply(Op::Show(0, Travel::Ship, false)), "the last stays");
+        // Screen 0 only for a pilot, a new one only on foot.
+        for t in &Travel::ALL {
+            let last = *t == Travel::SHIP_PILOT;
+            assert!(last || off(&mut l, 0, t.clone()));
+        }
+        assert!(!off(&mut l, 0, Travel::SHIP_PILOT), "the last stays");
         l.apply(Op::AddScreen("Foot".into()));
         let foot = l.screens.len() - 1;
-        l.apply(Op::Show(foot, Travel::Ship, false));
-        l.apply(Op::Show(foot, Travel::Ground, false));
+        for t in Travel::ALL.into_iter().skip(1) {
+            off(&mut l, foot, t);
+        }
         let id = l.screens[foot].id.clone();
-        let seen = l.seen(Some(Travel::Foot));
+        let seen = l.seen(Some(&Travel::FOOT));
         assert!(!seen[0] && seen[1] && seen[foot]);
         assert!(l.seen(None).iter().all(|s| *s));
         // To the one made for it, or the one last used there; else it stays if it can.
-        assert_eq!(l.turn_to(Travel::Foot, None, 0), Some(foot));
-        assert_eq!(l.turn_to(Travel::Ship, None, foot), Some(0));
+        assert_eq!(l.turn_to(&Travel::FOOT, None, 0), Some(foot));
+        assert_eq!(l.turn_to(&Travel::SHIP_PILOT, None, foot), Some(0));
         let last = Some(l.screens[1].id.as_str());
-        assert_eq!(l.turn_to(Travel::Ship, last, foot), Some(1));
-        assert_eq!(l.turn_to(Travel::Ground, Some(&id), 2), Some(2));
-        assert_eq!(l.turn_to(Travel::Ground, None, 0), Some(1));
+        assert_eq!(l.turn_to(&Travel::SHIP_PILOT, last, foot), Some(1));
+        assert_eq!(l.turn_to(&Travel::VEHICLE_DRIVER, Some(&id), 2), Some(2));
+        assert_eq!(l.turn_to(&Travel::VEHICLE_DRIVER, None, 0), Some(1));
         // It is saved.
         let text = toml::to_string(&l).unwrap();
         assert_eq!(toml::from_str::<Layout>(&text).unwrap(), l);
         // Only that one left in the main window: shown everywhere, its own windows not.
         l.screens.truncate(2);
-        l.screens[1].places = Places::default().with(Travel::Foot, false);
+        l.screens[1].places = Places::default().with(&Travel::FOOT, false, &Travel::ALL);
         l.screens[1].detached = true;
-        assert_eq!(l.seen(Some(Travel::Foot)), [true, false]);
-        assert_eq!(l.seen(Some(Travel::Ground)), [true, true]);
+        assert_eq!(l.seen(Some(&Travel::FOOT)), [true, false]);
+        assert_eq!(l.seen(Some(&Travel::VEHICLE_DRIVER)), [true, true]);
+    }
+
+    #[test]
+    fn places_are_names() {
+        let read = |text: &str| toml::from_str::<Screen>(text).unwrap().places;
+        // As saved before.
+        let before = read("places = { foot = false, ship = true, ground = true }");
+        assert!(!before.has(&Travel::FOOT) && before.names().len() == Travel::ALL.len() - 1);
+        assert!(read("places = { foot = true }").all());
+        // One that this version does not know: kept, and shown there.
+        let station = Travel::new("station");
+        let l = read("places = [\"station\"]");
+        assert!(l.has(&station) && !l.has(&Travel::FOOT));
+        let more = l.with(&Travel::FOOT, true, &Travel::ALL);
+        assert!(more.has(&station) && more.has(&Travel::FOOT) && !more.has(&Travel::SHIP_PILOT));
     }
 
     #[test]
@@ -867,6 +996,7 @@ mod tests {
                 .map(|id| screen(id, vec![col(1.0, vec![row(1.0, &["health", "journal"])])]))
                 .collect(),
             hidden: vec!["fuel".into()],
+            device: None,
             floating: vec![Floating {
                 id: "journal".into(),
                 ..Default::default()

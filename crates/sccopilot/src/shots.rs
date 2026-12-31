@@ -1,6 +1,6 @@
 //! Debug builds only: with `SCCOPILOT_SHOTS=30|flight.png|mfds|navigation,status;...` the dashboard
 //! takes the pictures of the website (tools/promo/shots.ps1) and closes: seconds after the first
-//! telemetry, file, screen (`edit`: in the layout editor, `settings`: the settings open; none: the one
+//! telemetry, file, screen (`edit`: in the layout editor, `click`: the point `x,y` in place of the pages clicked, `menu`: with the right button, `settings`: the settings open; none: the one
 //! shown), the pages of the two MFDs.
 
 use std::sync::Arc;
@@ -17,6 +17,7 @@ struct Shot {
     file: String,
     screen: String,
     pages: Vec<MfdPage>,
+    click: Vec<f32>,
 }
 
 pub struct Shots {
@@ -37,7 +38,9 @@ impl Shots {
             .split(';')
             .filter_map(|line| {
                 let mut f = line.split('|').map(str::trim);
+                let numbers = |t: &str| t.split(',').filter_map(|n| n.parse().ok()).collect();
                 Some(Shot {
+                    click: numbers(line.rsplit('|').next()?),
                     at: Duration::from_secs_f32(f.next()?.parse().ok()?),
                     file: f.next()?.into(),
                     screen: f.next()?.into(),
@@ -67,17 +70,26 @@ impl Shots {
     }
 
     pub fn drag(&mut self) -> Vec<egui::Event> {
-        let (Some(shot), Ok([x, y, to_x, to_y])) =
-            (self.left.last(), <[f32; 4]>::try_from(self.drag.clone()))
-        else {
+        let Some(shot) = self.left.last() else {
+            return Vec::new();
+        };
+        let way = match shot.click[..] {
+            [x, y] => vec![x, y, x, y],
+            _ => self.drag.clone(),
+        };
+        let Ok([x, y, to_x, to_y]) = <[f32; 4]>::try_from(way) else {
             return Vec::new();
         };
         let shown = self
             .start
             .is_some_and(|s| s.elapsed() + SETTLE / 2 > shot.at);
-        if shot.screen != "edit" || !shown {
+        if !matches!(shot.screen.as_str(), "edit" | "click" | "menu") || !shown {
             return Vec::new();
         }
+        let button = match shot.screen.as_str() {
+            "menu" => egui::PointerButton::Secondary,
+            _ => egui::PointerButton::Primary,
+        };
         self.step += 1;
         let k = (self.step as f32 / 20.0).min(1.0);
         let pos = egui::pos2(x + (to_x - x) * k, y + (to_y - y) * k);
@@ -85,8 +97,17 @@ impl Shots {
         if self.step == 1 {
             events.push(egui::Event::PointerButton {
                 pos,
-                button: egui::PointerButton::Primary,
+                button,
                 pressed: true,
+                modifiers: Default::default(),
+            });
+        }
+        // `click`: let go at once.
+        if self.step == 2 && self.left.last().is_some_and(|s| s.screen != "edit") {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button,
+                pressed: false,
                 modifiers: Default::default(),
             });
         }
@@ -111,7 +132,9 @@ impl Shots {
         if let Some(i) = screens.iter().position(|s| s.id == shot.screen) {
             app.screen = i;
         }
-        app.editing = shot.screen == "edit";
+        if !matches!(shot.screen.as_str(), "click" | "menu") {
+            app.editing = shot.screen == "edit";
+        }
         if shot.screen != "settings" {
             app.show_settings = false;
         } else if !app.show_settings {
@@ -133,6 +156,7 @@ impl Shots {
             }
             self.asked = None;
             self.left.pop();
+            self.step = 0;
         } else if self.asked.is_none() && since >= shot.at {
             let (tx, rx) = channel();
             self.asked = Some(rx);
