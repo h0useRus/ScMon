@@ -13,7 +13,7 @@ use sc_ui::{Skinned as _, col};
 use scmon_model::*;
 
 use crate::app::{CoPilot, cell_card};
-use crate::playerview::{fps_color, ping_color, server_fps_color};
+use crate::playerview::{fps_color, line, ping_color, server_fps_color};
 
 /// One sample every this long, this many kept (two minutes).
 const STEP: Duration = Duration::from_millis(250);
@@ -257,6 +257,82 @@ fn uptime(s: u64) -> String {
     }
 }
 
+/// A name, its value and a small line under it.
+pub struct Card {
+    pub label: &'static str,
+    value: String,
+    sub: String,
+    color: Color32,
+}
+
+pub(crate) fn card_frame(p: &egui::Painter, b: Rect) {
+    p.skin_fill(b, 3.0, col::deep());
+    p.skin_frame(b, 3.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+}
+
+impl Card {
+    fn draw(&self, p: &egui::Painter, b: Rect, fs: f32) {
+        card_frame(p, b);
+        let pad = fs * 0.8;
+        let label = sc_ui::spaced(self.label);
+        for (text, size, color, y) in [
+            (label.as_str(), 0.62, col::muted(), 0.2),
+            (&self.value, 1.05, self.color, 0.48),
+            (&self.sub, 0.7, col::muted(), 0.78),
+        ] {
+            let g = line(p, text, fs * size, color, b.width() - 2.0 * pad);
+            let at = pos2(b.left() + pad, b.top() + b.height() * y - g.size().y / 2.0);
+            p.galley(at, g, color);
+        }
+    }
+
+    /// Alone, as large as the place allows: a long text makes it smaller before it is cut.
+    pub fn fitted(&self, p: &egui::Painter, b: Rect) {
+        let fs = (b.height() / 5.2).clamp(8.0, 60.0);
+        let wide = |text: &str, size: f32| {
+            let font = FontId::proportional(fs * size);
+            let g = p.layout_no_wrap(text.to_string(), font, self.color);
+            g.size().x.max(1.0)
+        };
+        let widest = wide(&self.value, 1.05).max(wide(&self.sub, 0.7));
+        // The margins, 0.8 at both sides, shrink with the text.
+        let room = |width: f32| b.width() / (width + 1.6 * fs);
+        let name = room(wide(&sc_ui::spaced(self.label), 0.62));
+        let k = room(widest).min(name).min(1.0);
+        self.draw(p, b, (fs * k).max(8.0));
+    }
+}
+
+/// The time of this computer and the day.
+pub fn clock_card(p: &egui::Painter, b: Rect) {
+    card_frame(p, b);
+    let now = crate::character::local_secs(crate::character::now_ms());
+    let t = now.rem_euclid(86_400);
+    let time = format!("{:02}:{:02}", t / 3600, t % 3600 / 60);
+    let h = b.height().min(b.width() * 0.45);
+    for (text, size, color, y) in [
+        (time, 0.52, col::text(), -0.13),
+        (day(now), 0.17, col::muted(), 0.3),
+    ] {
+        p.text(
+            b.center() + vec2(0.0, h * y),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(h * size),
+            color,
+        );
+    }
+}
+
+/// `Wed 30 Dec`, of a time already moved to the local one.
+fn day(local_s: i64) -> String {
+    // The first day of 1970 was a Thursday.
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    let days = local_s.div_euclid(86_400);
+    let name = DAYS[days.rem_euclid(7) as usize];
+    format!("{name} {}", crate::shards::day_month(local_s))
+}
+
 impl CoPilot {
     /// Samples the live values (every frame; a sample per step).
     pub fn sample_history(&mut self) {
@@ -267,8 +343,8 @@ impl CoPilot {
         self.history.push(sample(perf.as_ref(), net.as_ref()));
     }
 
-    /// SESSION: game, shard, mode, player, telemetry link, ScMon, one card each.
-    pub fn session_info(&self, ui: &mut egui::Ui) {
+    /// Game, shard, mode, player, telemetry link, ScMon.
+    pub fn session_cards(&self) -> [Card; 6] {
         let client = self.live.data::<ClientInfo>("system/client");
         let status = self.live.data::<SystemStatus>("system/status");
         let session = self.live.data::<Session>("session");
@@ -276,7 +352,7 @@ impl CoPilot {
         let loc = self.live.data::<Location>("player/location");
         let dash = || "—".to_string();
         let linked = status.as_ref().is_some_and(|s| s.telemetry_connected);
-        let cards: [(&str, String, String, Color32); 6] = [
+        [
             (
                 "GAME",
                 client
@@ -362,45 +438,70 @@ impl CoPilot {
                     .map_or(String::new(), |s| uptime(s.uptime_s)),
                 col::text(),
             ),
-        ];
+        ]
+        .map(|(label, value, sub, color)| Card {
+            label,
+            value,
+            sub,
+            color,
+        })
+    }
+
+    /// SESSION: the cards beside each other.
+    pub fn session_info(&self, ui: &mut egui::Ui) {
+        let cards = self.session_cards();
         cell_card(ui, "SESSION", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
-            let p = ui.painter();
             let gap = 10.0;
             let w = (r.width() - gap * 5.0) / 6.0;
             let h = r.height().min(90.0);
             let fs = (h / 5.2).clamp(9.0, 17.0);
-            for (i, (k, v, sub, color)) in cards.iter().enumerate() {
-                let b =
-                    Rect::from_min_size(pos2(r.left() + i as f32 * (w + gap), r.top()), vec2(w, h));
-                p.skin_fill(b, 3.0, col::deep());
-                p.skin_frame(b, 3.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
-                let pad = fs * 0.8;
-                let clip = p.with_clip_rect(b.shrink(2.0));
-                clip.text(
-                    pos2(b.left() + pad, b.top() + h * 0.2),
-                    Align2::LEFT_CENTER,
-                    sc_ui::spaced(k),
-                    FontId::proportional(fs * 0.62),
-                    col::muted(),
-                );
-                clip.text(
-                    pos2(b.left() + pad, b.top() + h * 0.48),
-                    Align2::LEFT_CENTER,
-                    v,
-                    FontId::proportional(fs * 1.05),
-                    *color,
-                );
-                clip.text(
-                    pos2(b.left() + pad, b.top() + h * 0.78),
-                    Align2::LEFT_CENTER,
-                    sub,
-                    FontId::proportional(fs * 0.7),
-                    col::muted(),
-                );
+            for (i, card) in cards.iter().enumerate() {
+                let at = pos2(r.left() + i as f32 * (w + gap), r.top());
+                card.draw(ui.painter(), Rect::from_min_size(at, vec2(w, h)), fs);
             }
         });
+    }
+
+    /// One of [METRICS] alone with its chart: beside the value in a low place, else under it.
+    pub fn one_chart(&self, ui: &egui::Ui, r: Rect, i: usize) {
+        let (m, s) = (&METRICS[i], self.history.series(i));
+        let p = ui.painter();
+        p.skin_fill(r, 4.0, col::panel_2());
+        p.skin_frame(r, 4.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+        let low = r.height() < 100.0;
+        let fs = (r.height() / if low { 4.2 } else { 8.0 })
+            .min(r.width() / 14.0)
+            .clamp(9.0, 26.0);
+        let inner = r.shrink((fs * 0.6).max(5.0));
+        let now = s.back().copied().flatten();
+        let color = now.map_or(col::muted(), m.color);
+        let label = FontId::proportional(fs * 0.85);
+        let value = now.map_or("—".to_string(), |v| fmt(v, m.decimals));
+        let value = p.layout_no_wrap(value, FontId::proportional(fs * 1.5), color);
+        let unit = FontId::proportional(fs * 0.75);
+        let (vw, vh) = (value.size().x, value.size().y);
+        let (cr, slots) = if low {
+            let cr = Rect::from_min_size(inner.min, vec2(inner.width() * 0.42, inner.height()));
+            let x = cr.right() + fs * 0.7;
+            let (top, y) = (inner.top(), inner.bottom() - vh / 2.0);
+            p.text(pos2(x, top), Align2::LEFT_TOP, m.label, label, col::muted());
+            p.galley(pos2(x, y - vh / 2.0), value, color);
+            let at = pos2(x + vw + 5.0, y + fs * 0.2);
+            p.text(at, Align2::LEFT_CENTER, m.unit, unit, col::muted());
+            (cr, KEEP / 2)
+        } else {
+            let y = inner.top() + vh / 2.0;
+            let at = pos2(inner.left(), y);
+            p.text(at, Align2::LEFT_CENTER, m.label, label, col::muted());
+            let at = pos2(inner.right(), y + fs * 0.2);
+            let u = p.text(at, Align2::RIGHT_CENTER, m.unit, unit, col::muted());
+            p.galley(pos2(u.left() - 5.0 - vw, y - vh / 2.0), value, color);
+            let top = pos2(inner.left(), inner.top() + vh + fs * 0.4);
+            (Rect::from_min_max(top, inner.max), KEEP)
+        };
+        chart(p, cr, s, slots, top_of(m, s, slots), color, !low);
     }
 
     /// LIVE: every changing value with its small chart on the left (a click chooses it), the
@@ -684,6 +785,27 @@ mod tests {
         h.last = None;
         h.push([None; 8]);
         assert!(stats(h.series(0)).is_none());
+    }
+
+    #[test]
+    fn the_canvas_names_the_charts_in_their_order() {
+        let labels = METRICS.iter().map(|m| m.label);
+        assert!(labels.eq(crate::canvas::CHARTS.map(|c| c.1)));
+    }
+
+    #[test]
+    fn the_day_has_its_name() {
+        assert_eq!(day(0), "Thu 1 Jan");
+        assert_eq!(day(1_798_588_800 + 86_399), "Wed 30 Dec");
+        assert_eq!(day(1_798_588_800 + 86_400), "Thu 31 Dec");
+    }
+
+    #[test]
+    fn a_card_for_each_info_element() {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let cards = CoPilot::new(&cc, Default::default()).session_cards();
+        let names = crate::canvas::INFO.iter().skip(1).map(|i| i.1);
+        assert!(cards.iter().map(|c| c.label).eq(names));
     }
 
     #[test]

@@ -102,6 +102,10 @@ for i, s in sorted(ships.items(), key=lambda x: x[0].lower()):
     if not s["ground"] and None in d:
         (none if d[0] is None else part).append(i)
     rows.append([i.lower(), s["role"], s["career"], s["size"], s["crew"]] + ["" if x is None else f"{x:.1f}".removesuffix(".0") for x in d])
+# Those Hullprint has none of: facts without images.
+lacking = [l.rstrip("\n").split("\t") for l in open(os.path.join(here, "more.tsv"), encoding="utf-8") if not l.startswith("#")]
+lacking = [r for r in lacking if r[0].lower() not in images]
+rows = sorted(rows + [[r[0].lower()] + r[2:] for r in lacking], key=lambda r: r[0])
 with open(os.path.join(dst, "info.tsv"), "w", encoding="utf-8", newline="\n") as f:
     f.write("# Image <TAB> role <TAB> career <TAB> size <TAB> crew <TAB> length <TAB> width <TAB> height, m\n"
             + "".join("\t".join(map(str, r)) + "\n" for r in rows))
@@ -120,6 +124,8 @@ for url, more in json.load(open(os.path.join(here, "image_urls.json"), encoding=
         # An edition is its own variant's ("C1 Spirit Wikelo Special"), not the group's.
         own = max((k for k in known if (n.replace("HM6 ", "") + " ").startswith(k + " ")), key=len, default=None)
         names.setdefault(n, known[own] if own else stem)
+for r in lacking:
+    names.setdefault(r[1], r[0].lower())
 with open(os.path.join(dst, "names.tsv"), "w", encoding="utf-8", newline="\n") as f:
     f.write("# Display name <TAB> image\n" + "".join(f"{n}\t{s}\n" for n, s in sorted(names.items())))
 print(len(names), "names")

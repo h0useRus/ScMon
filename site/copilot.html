@@ -58,7 +58,7 @@
   <tr><td>HEALTH LOW, HEALTH CRITICAL</td><td>Little health is left</td><td>50 %, 30 %</td></tr>
   <tr><td>HYDRATION and NUTRITION LOW, CRITICAL</td><td>Time to drink or eat</td><td>30 %, 15 %</td></tr>
   <tr><td>RADIATION</td><td>More than 0.05 R/s around you, red from 0.5 R/s</td><td></td></tr>
-  <tr><td>AIR BAD, AIR OK</td><td>The air around you changed</td><td></td></tr>
+  <tr><td>AIR NOT BREATHABLE, AIR BREATHABLE</td><td>The air around you changed (NOT BREATHABLE: VACUUM where there is none); only a sound, no words</td><td></td></tr>
   <tr><td>QUANTUM COMPLETE, QUANTUM INTERRUPTED</td><td>A quantum travel ended, at its destination or before</td><td></td></tr>
   <tr><td>NEW CONTRACT, NEW OBJECTIVE</td><td>The tracked contract changed; off until you switch them on</td><td></td></tr>
 </table>
@@ -72,9 +72,12 @@
 <h3>SHIP</h3>
 <img src="img/copilot-ship.png" alt="SHIP page: the ship from above, from the side and from the front with its dimensions, role, size and crew" loading="lazy">
 <p>The ship from above, from the side and from the front, with its length, width and height, its role and career, size and crew. A dimension is left out where the known figures do not agree with the ship's shape. SC Monitor sends the pictures and the details, so it has to be as new as SC Co-Pilot.</p>
-<h3>On foot</h3>
+<h3>BIOMETRICS, PLAYER and SERVER</h3>
 <img src="img/copilot-onfoot.png" alt="Biometrics and player pages" loading="lazy">
-<p>On foot or in EVA, NAVIGATION shows <b>BIOMETRICS</b>: a live body figure, health, pulse, hydration, nutrition, body temperature, oxygen, radiation and intoxication, with the outside temperature, gravity and pressure. STATUS shows <b>PLAYER</b>: your name, CrimeStat, wallet, location and tracked contract side by side, the journal of game events (boarding, quantum jumps, objectives) you can clear and filter by type, and the session: shard, FPS, ping and server FPS.</p>
+<p><b>BIOMETRICS</b> is a live body figure with health, pulse, hydration, nutrition, body temperature, oxygen, radiation and intoxication, and the outside temperature, gravity and pressure.</p>
+<p><b>PLAYER</b> shows your name, CrimeStat, wallet, location and tracked contract side by side (its objective, progress and the time left if it has a limit), the journal of game events (boarding, quantum jumps, objectives) you can clear and filter by type, and the session: shard, FPS, ping and server FPS.</p>
+<p><b>SERVER</b> is the server you are on: its name and region, how long you have been there, the lowest, average and highest server FPS, server frame time, ping, packet loss and bandwidth of the whole visit, and the last two minutes of server FPS and ping as charts.</p>
+<p>All three are there at any time, in the seat too. On foot or in EVA they are the only pages: the vehicle's come back, each MFD on the one you left it on, when you sit down again.</p>
 <h2>TELEMETRY</h2>
 <img src="img/copilot-telemetry.png" alt="TELEMETRY panel" loading="lazy">
 <p>On top what does not change during a session: game, shard, mode, player, the telemetry link and SC Monitor. Below, two minutes of live charts like a task manager: FPS, frame time, ping, server FPS, inbound and outbound bandwidth, packet loss and VRAM. Pick one on the left to see it large, with its average, low and high.</p>
@@ -83,9 +86,22 @@
 <img src="img/copilot-interaction.png" alt="INTERACTION panel" loading="lazy">
 <p>The character's actions (mobiGlas, inventory, helmet, visor wipe, flashlight, starmap) and every emote, grouped as greetings, feelings and fun. A tile works when the game lists its action.</p>
 <h2>Your own layout</h2>
-<p>The pencil in the top bar opens the layout editor. Drag a block onto another to swap them, onto its edge to put it beside, onto a tab to move it to that screen, or into the tray to hide it; drag the gaps to resize columns and rows. Add columns and screens of your own, rename them (right click a tab), or reset the layout. The arrow button (or a tab's right click menu) opens a screen in its own window, for another monitor; close that window to bring the screen back. All of it is kept in the settings.</p>
+<p>The pencil in the top bar opens the layout editor. Drag a block onto another to swap them, onto its edge to put it beside, onto a tab to move it to that screen, or into the tray to hide it; drag the gaps to resize columns and rows. Add columns and screens of your own, rename them (right click a tab), or reset the layout. The arrow button (or a tab's right click menu) opens a screen in its own window, for another monitor; close that window to bring the screen back. All of it is kept in the <a href="#profiles">profile</a>.</p>
+<h3>A canvas</h3>
+<p>On a canvas, a screen for a display of any shape, you place single elements freely: MFDs, single buttons, each weapon setting, lamps, charts, the clock and more. Drag them from the list, where each one is shown as a small picture. Lines show when edges or middles are in line and when gaps are equal, and the element snaps to them. The lower right corner resizes it and keeps its shape; hold <b>Ctrl</b> to change each side by itself, or <b>Alt</b> to switch the snapping off.</p>
+<p>The arrow keys move the chosen element by 10, with <b>Alt</b> by 1. With <b>Ctrl</b> they resize it by 1, with <b>Shift</b> they scale it in proportion. <b>Delete</b> removes it.</p>
+<h3 id="places">On foot, in a ship, in a vehicle</h3>
+<p>The table in the layout editor has a row for every screen, with where it is and when it is shown (the right click menu of its tab has the same ticks). Click a row, or a tab, to edit that screen; a canvas on another display is edited in the main window and shown there as it will look. One display shows one canvas at a time, so a tick you set goes away from the other canvas there, and a new canvas made beside it takes what is still free. The ticks are: <b>On foot</b> (EVA too), <b>Ship</b> as pilot, gunner or crew, and <b>Vehicle</b> as driver, gunner or crew. Crew is everybody else in a seat: co-pilots, engineers, passengers. The screen is there only where it is ticked, and SC Co-Pilot fades to the right one by itself. Without a screen for what you do now, it shows one that is ticked everywhere, or keeps the last one. Everything is ticked at first.</p>
+<h3 id="profiles">Profiles</h3>
+<p>The layers button in the top bar lists your profiles. Each is a whole layout in a file of its own in the folder <code>profiles</code> beside the settings (<b>Open the folder</b>), so you can copy, share and back it up. <b>Standard</b>, <b>On foot and in a ship</b> and <b>Wide display</b> are there at first.</p>
+<h3 id="screens">Phones, tablets and other computers</h3>
+<p><b>Other screens</b> in the same menu lists every SC Co-Pilot connected to your SC Monitor. <b>New layout</b> opens the editor with a canvas in the size of that phone or tablet, with one screen for the controls and one for walking; <b>Send to</b> shows it there within a few seconds. Keep the middle of the top edge free: the button for the app's controls is there. To another computer you send one of your profiles, and it gets it as a new one. The app's settings, or <b>Its own layout</b> here, bring back the app's own.</p>
+<h3 id="with-game">With the game, without a main window</h3>
+<p>In SC Monitor under <b>General</b>, <b>Open Co-Pilot with the game</b> opens SC Co-Pilot when the telemetry comes; it closes as soon as you leave the game. With <b>Without the main window</b> in SC Co-Pilot's settings (Windows) only the screens in their own windows are shown. Start SC Co-Pilot again, or press the house in the corner of such a window, for the main one.</p>
+<p>Of several screens on one display, tick <b>Default</b> for the one that comes first: it is shown until the game says where you are, and wherever no other screen of that display is ticked. Every display always has one.</p>
+<p>To open only some of your screens with the game, switch on <b>With the game</b> for them in the table of the layout editor (Windows; screens in windows of their own). Then only those come, without the main window. You can open the main window and close it again at any time: these screens stay until you leave the game. Started by hand, SC Co-Pilot shows everything as usual.</p>
 <h2>Settings</h2>
-<p>The gear button opens the settings: SC Monitor's address (another PC works too), the access token (the key button asks SC Monitor for one; SC Co-Pilot also asks by itself when SC Monitor wants a token), language, zoom, always on top, support the project. <b>LIVE / PTU / AUTO</b> in the top bar tells SC Monitor which client to follow. F11: full screen.</p>
+<p>The gear button opens the settings: SC Monitor's address (another PC works too), the access token (the key button asks SC Monitor for one; SC Co-Pilot also asks by itself when SC Monitor wants a token), language, zoom, always on top, no screen saver while SC Co-Pilot runs (Windows, off at first), support the project. <b>LIVE / PTU / AUTO</b> in the top bar tells SC Monitor which client to follow. F11: full screen.</p>
 
 </main>
 <footer>

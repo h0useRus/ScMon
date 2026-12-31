@@ -70,15 +70,26 @@ lights, landing gear, power, IFCS assists, quantum drive.
 - **SC Co-Pilot dashboard**, three panels in the iPad's 4:3 for a second screen or a tablet:
   - **MFD**: two multi-function displays with the warning lamps between them and the main actions below (flight
     ready, power, engines, shields, weapons, gear, request landing / docking). Each MFD turns its pages with the
-    arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles; BIOMETRICS on foot), STATUS
-    (the ship from above in its shield faces and hull; PLAYER on foot: CrimeStat, wallet, location, contract,
-    journal), WEAPONS (preset, master mode, the weapons, decoys and noise, the weapon settings as switches)
-    and SHIP (three views with the dimensions, role, size and crew).
+    arrows: NAVIGATION (a primary flight display; a drive display in ground vehicles), STATUS
+    (the ship from above in its shield faces and hull), WEAPONS (preset, master mode, the weapons, decoys and
+    noise, the weapon settings as switches), SHIP (three views with the dimensions, role, size and crew),
+    BIOMETRICS (health, pulse, air, radiation), PLAYER (CrimeStat, wallet, location, contract, journal) and SERVER
+    (the shard and the statistics of your visit). On foot there are only the last three.
   - **TELEMETRY**: the session at a glance and live charts of FPS, frame time, ping, server FPS, bandwidth, packet
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
 
   Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
+  On a canvas, a screen for a display of any shape, you place single elements freely: MFDs, ship buttons, warning lamps,
+  weapon settings, charts, the clock, the session, the biometrics and the player's data one by one, with guide lines that
+  help to align them.
+  Tick for each screen when it is shown: on foot, as pilot, gunner or crew of a ship, as driver, gunner or crew of a ground
+  vehicle. On Windows it can keep the screen saver off.
+
+  Keep several layouts as **profiles**, each in a file of its own, and send them to your phone, tablet or another computer,
+  designed on the PC in the size of that screen. SC Monitor tells every screen when to change. SC Co-Pilot can open by
+  itself with the game, without its main window or with only the screens you chose for that, and close when
+  you leave the game. Its screens go on and off with the game like an old television.
 
 <p align="center">
   <img src="site/img/copilot-onfoot.png" width="860" alt="SC Co-Pilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">

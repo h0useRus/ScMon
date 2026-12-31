@@ -15,6 +15,7 @@ use crate::character::JournalType;
 use crate::widgets::{self as w, Lamp};
 
 /// What a click asked for, handled after drawing.
+#[derive(Clone)]
 pub(crate) enum Do {
     Patch(&'static str, &'static str, serde_json::Value),
     Post(&'static str, String, serde_json::Value),
@@ -111,7 +112,7 @@ fn caution_lamps(
 }
 
 /// One tile of a strip: caption, second line, lamp, flashing, what a click does.
-type Tile = (&'static str, &'static str, Lamp, bool, Option<Do>);
+pub(crate) type Tile = (&'static str, &'static str, Lamp, bool, Option<Do>);
 
 /// Tiles in the grid that suits the block (a strip, or a column when it is narrow and tall);
 /// a click on a tile with an action (and ScMon writable) pushes it.
@@ -142,7 +143,14 @@ fn tile_grid(
     let gap = TILE_GAP;
     let tw = (ui.available_width() - gap * (per_row as f32 - 1.0)) / per_row as f32;
     // On a tablet the tiles fill the space under the MFDs.
-    let tallest = if crate::MOBILE { 170.0 } else { 64.0 };
+    // A block taller than wide is filled as well; a strip's tiles stay low.
+    let tallest = if crate::MOBILE {
+        170.0
+    } else if ui.available_height() > ui.available_width() {
+        110.0
+    } else {
+        64.0
+    };
     let th =
         ((ui.available_height() - gap * (rows as f32 - 1.0)) / rows as f32).clamp(24.0, tallest);
     // Wide tiles have both texts side by side.
@@ -209,6 +217,26 @@ fn grid(n: usize, size: egui::Vec2, gap: f32) -> (usize, usize) {
         .map_or((n, 1), |(c, r, _)| (c, r))
 }
 
+/// Columns and rows for `n` warning lamps in `size`: two columns in a tall block, two lines in a
+/// wide one; a block too small for that, or about square, gets what suits it ([grid]).
+fn lamp_grid(n: usize, size: egui::Vec2, gap: f32) -> (usize, usize) {
+    const LEAST: egui::Vec2 = egui::vec2(70.0, 34.0);
+    let half = n.div_ceil(2).max(1);
+    let cells = if size.y >= size.x * 1.6 {
+        (2, half)
+    } else if size.x >= size.y * 1.6 {
+        (half, 2)
+    } else {
+        return grid(n, size, gap);
+    };
+    let tile = |space: f32, count: usize| (space - gap * (count as f32 - 1.0)) / count as f32;
+    if tile(size.x, cells.0) >= LEAST.x && tile(size.y, cells.1) >= LEAST.y {
+        cells
+    } else {
+        grid(n, size, gap)
+    }
+}
+
 fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
     if l.is_major() {
         (Lamp::Warning, l.is_flashing())
@@ -272,39 +300,22 @@ impl CoPilot {
         let page = self.mfd_page(id);
         // The NAVIGATION page has the operator mode and the warnings; the others are displays
         // of their own.
-        let nav = page == MfdPage::Navigation;
+        // On foot the biometrics have the warnings instead.
+        let on_foot = self.left_seat;
+        let nav = page == MfdPage::Navigation || on_foot && page == MfdPage::Biometrics;
         let shields = self.live.data::<Shields>("vehicle/shields");
         // The display's warning area (border, messages in its top half).
         let mut warnings = self.messages.shown();
         warnings.retain(|w| !w.ground);
         let test = self.messages.test();
-        // Linked: ScMon answers, it has the game's telemetry, and the frames carry the player
-        // with a name (in the menus and while the game loads they come without one).
-        let actor = self.live.get::<Player>("player");
-        let telemetry = self.telemetry();
-        let loading = telemetry && self.game_loading();
-        let linked = telemetry
-            && !actor.meta.stale
-            && actor
-                .data
-                .as_ref()
-                .and_then(|p| p.name.as_deref())
-                .is_some_and(|n| !n.trim().is_empty());
+        let loading = self.telemetry() && self.game_loading();
+        let linked = self.player_there();
         let player = self.live.data::<Player>("player");
         let op_mode = player
             .as_ref()
             .and_then(|p| p.operator_mode)
             .and_then(mode_label);
-        // On foot or in EVA the FLT page shows the biometrics display instead (BIO).
-        let on_foot = player
-            .as_ref()
-            .is_some_and(|p| matches!(p.locomotion, Locomotion::OnFoot | Locomotion::Eva));
-        // On foot or in EVA, NAVIGATION shows the biometrics and STATUS the player.
-        let label = match page {
-            MfdPage::Navigation if on_foot => "BIOMETRICS",
-            MfdPage::Status if on_foot => "PLAYER",
-            _ => page.label(),
-        };
+        let label = page.label();
         // Getting into a seat or out of it: CONNECTING for a moment, like a suit or cockpit
         // display handing over.
         let connecting = linked
@@ -367,7 +378,7 @@ impl CoPilot {
             }
             match page {
                 _ if !linked || connecting => {}
-                MfdPage::Status if on_foot => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
+                MfdPage::Player => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
                 MfdPage::Status => {
                     let veh = self.live.data::<Vehicle>("vehicle");
                     let power = self.live.data::<Power>("vehicle/power");
@@ -398,7 +409,8 @@ impl CoPilot {
                         crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::col::glow());
                     }
                 }
-                MfdPage::Navigation if on_foot => self.mfd_bio(ui, inner),
+                MfdPage::Biometrics => self.mfd_bio(ui, inner),
+                MfdPage::Server => self.mfd_server(ui, inner, (13.0 * k).max(8.0)),
                 MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
                 MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
                 MfdPage::Ship => {
@@ -468,40 +480,121 @@ impl CoPilot {
         crate::pfd::pfd(ui, r, &data, t);
     }
 
-    /// FLT page on foot or in EVA: the biometrics display.
+    /// BIOMETRICS page.
     fn mfd_bio(&self, ui: &mut egui::Ui, r: Rect) {
-        let vitals = self.live.data::<Vitals>("player/vitals");
-        let env = self.live.data::<Environment>("player/environment");
-        let locomotion = self
-            .live
-            .data::<Player>("player")
-            .map_or(Locomotion::OnFoot, |p| p.locomotion);
-        let data = crate::bio::BioData {
-            vitals: vitals.as_ref(),
-            environment: env.as_ref(),
-            locomotion,
-        };
+        let data = self.bio_data();
         let t = ui.input(|i| i.time);
         let (resp, part) = crate::bio::bio(ui, r, &data, t);
         if let Some(part) = part {
-            let state = match vitals.as_ref().and_then(|v| v.injuries.as_ref()) {
-                Some(i) => self.injury_name(i.get(part)),
-                None => self.tr("injury-unknown"),
-            };
-            resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
+            self.tell_part(resp, &data, part);
         }
     }
 
-    /// STATUS page on foot or in EVA: the player.
-    fn mfd_player(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
+    /// ScMon answers, it has the game's telemetry, and the frames carry the player with a name
+    /// (in the menus and while the game loads they come without one, and with empty values).
+    fn player_there(&self) -> bool {
+        let actor = self.live.get::<Player>("player");
+        self.telemetry()
+            && !actor.meta.stale
+            && actor
+                .data
+                .and_then(|p| p.name)
+                .is_some_and(|n| !n.trim().is_empty())
+    }
+
+    pub(crate) fn bio_data(&self) -> crate::bio::BioData {
+        if !self.player_there() {
+            return crate::bio::BioData {
+                vitals: None,
+                environment: None,
+                locomotion: Locomotion::Unknown,
+            };
+        }
         let player = self.live.data::<Player>("player");
-        let wallet = self.live.data::<Wallet>("wallet");
+        crate::bio::BioData {
+            vitals: self.live.data::<Vitals>("player/vitals"),
+            environment: self.live.data::<Environment>("player/environment"),
+            locomotion: player.map_or(Locomotion::Unknown, |p| p.locomotion),
+        }
+    }
+
+    /// One part of the biometrics alone ([crate::canvas::BIO]).
+    pub(crate) fn one_bio(&self, ui: &mut egui::Ui, r: Rect, data: &crate::bio::BioData, i: usize) {
+        let t = ui.input(|i| i.time);
+        if let Some((resp, part)) = crate::bio::part(ui, r, data, i, t) {
+            self.tell_part(resp, data, part);
+        }
+    }
+
+    /// The body part under the pointer and its injury.
+    fn tell_part(&self, resp: egui::Response, data: &crate::bio::BioData, part: BodyPart) {
+        let state = match data.vitals.as_ref().and_then(|v| v.injuries.as_ref()) {
+            Some(i) => self.injury_name(i.get(part)),
+            None => self.tr("injury-unknown"),
+        };
+        resp.on_hover_text(format!("{} — {state}", self.part_name(part)));
+    }
+
+    /// PLAYER page: the player and the tracked contract.
+    fn mfd_player(&self, ui: &mut egui::Ui, r: Rect, fs: f32, todo: &mut Vec<Do>) {
+        let room = self.with_player(ui.ctx(), |data| {
+            crate::playerview::player_page(ui.painter(), r, data, fs)
+        });
+        // The journal in the room the page leaves for it.
+        if room.height() > fs * 3.0 {
+            self.journal_in(ui, room, fs, todo);
+        }
+    }
+
+    /// One part of the PLAYER page alone ([crate::canvas::PLAYER]).
+    pub(crate) fn one_player(&self, ui: &mut egui::Ui, r: Rect, i: usize, todo: &mut Vec<Do>) {
+        let room = self.with_player(ui.ctx(), |data| {
+            crate::playerview::part(ui.painter(), r, data, i)
+        });
+        if let Some((room, fs)) = room {
+            self.journal_in(ui, room, fs, todo);
+        }
+    }
+
+    fn journal_in(&self, ui: &mut egui::Ui, room: Rect, fs: f32, todo: &mut Vec<Do>) {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("mfd-journal")
+                .max_rect(room)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(room.intersect(ui.clip_rect()));
+        // The journal block's own sizes; larger only on a large MFD.
+        self.journal_list(
+            &mut child,
+            Some(&self.tr("journal")),
+            (fs / 13.0).max(1.0),
+            todo,
+        );
+    }
+
+    /// What the PLAYER page shows.
+    fn with_player<R>(
+        &self,
+        ctx: &egui::Context,
+        show: impl FnOnce(&crate::playerview::PlayerData) -> R,
+    ) -> R {
+        // Nothing of the empty values without a player: the balance would count up from 0.
+        let there = self.player_there();
+        let player = self.live.data::<Player>("player").filter(|_| there);
+        let wallet = self.live.data::<Wallet>("wallet").filter(|_| there);
         // The balance counts to a new value instead of jumping.
         let counted = wallet.map(|w| {
-            crate::widgets::counting(ui.ctx(), egui::Id::unique("wallet-count"), w.balance_auec)
+            crate::widgets::counting(ctx, egui::Id::unique("wallet-count"), w.balance_auec)
         });
-        let loc = self.live.data::<Location>("player/location");
-        let contract = self.live.data::<Contract>("contracts/tracked");
+        let loc = self
+            .live
+            .data::<Location>("player/location")
+            .filter(|_| there);
+        let contract = self
+            .live
+            .data::<Contract>("contracts/tracked")
+            .filter(|_| there);
         let session = self.live.data::<Session>("session");
         let perf = self.live.data::<Performance>("session/performance");
         let net = self.live.data::<Network>("session/network");
@@ -551,49 +644,40 @@ impl CoPilot {
                 done: c.objectives_completed,
                 total: c.objectives_total,
                 progress: c.progress_ratio,
+                left: c.seconds_left.map(time_left),
             }),
             shard: shard.as_deref(),
             fps: perf.map(|p| p.fps),
             ping_ms: net.as_ref().and_then(|n| n.ping_ms),
             server_fps: net.as_ref().and_then(|n| n.server_fps),
         };
-        // The journal in the room the page leaves for it.
-        let room = crate::playerview::player_page(ui.painter(), r, &data, fs);
-        if room.height() > fs * 3.0 {
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("mfd-journal")
-                    .max_rect(room)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            child.set_clip_rect(room);
-            // The journal block's own sizes; larger only on a large MFD.
-            self.journal_list(
-                &mut child,
-                Some(&self.tr("journal")),
-                (fs / 13.0).max(1.0),
-                todo,
-            );
-        }
+        show(&data)
     }
 
-    /// WARNINGS: the caution / warning lamps alone, in a strip (above the MFDs).
-    pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
+    /// The caution / warning lamps, in the order of [crate::canvas::LAMPS].
+    pub(crate) fn lamp_tiles(&self) -> Vec<Tile> {
         let warn = self.live.data::<Warnings>("vehicle/warnings");
         let fuel = self.live.data::<Fuel>("vehicle/fuel");
         let power = self.live.data::<Power>("vehicle/power");
         let hydrogen = hydrogen(fuel.as_ref(), power.as_ref());
         let boost = self.live.data::<Boost>("vehicle/flight/boost");
-        let t = ui.input(|i| i.time);
-        let tiles = caution_lamps(warn.as_ref(), hydrogen, boost.as_ref())
+        caution_lamps(warn.as_ref(), hydrogen, boost.as_ref())
             .into_iter()
             .map(|(a, b, (lamp, fl))| (a, b, lamp, fl, None))
-            .collect();
+            .collect()
+    }
+
+    /// WARNINGS: the caution / warning lamps alone, in two columns or two lines by the block's
+    /// shape.
+    pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
+        let t = ui.input(|i| i.time);
+        let tiles = self.lamp_tiles();
         if self.bare {
             return tile_strip(ui, tiles, false, "", t, &mut Vec::new());
         }
         cell_card(ui, "WARNINGS", col::accent(), |ui| {
-            tile_strip(ui, tiles, false, "", t, &mut Vec::new());
+            let cells = lamp_grid(tiles.len(), ui.available_size(), TILE_GAP);
+            tile_grid(ui, tiles, cells, false, "", t, &mut Vec::new());
         });
     }
 
@@ -639,10 +723,40 @@ impl CoPilot {
         }
     }
 
+    /// The ship's switches as single buttons, in the order of [crate::canvas::SHIP].
+    pub(crate) fn ship_tiles(&self, ctx: &egui::Context) -> Vec<Tile> {
+        let mut tiles = self.main_tiles();
+        // Without the emergency actions after them.
+        tiles.extend(self.more_actions(ctx).into_iter().take(5));
+        tiles
+    }
+
+    /// One of them, filling `size`.
+    pub(crate) fn ship_button(
+        &self,
+        ui: &mut egui::Ui,
+        size: egui::Vec2,
+        (a, b, lamp, flashing, act): &Tile,
+        todo: &mut Vec<Do>,
+    ) {
+        let clickable = act.is_some() && self.writable();
+        let t = ui.input(|i| i.time);
+        let mut resp = w::annunciator(ui, size, a, b, *lamp, *flashing, clickable, t);
+        if act.is_some() {
+            resp = resp.on_hover_text(self.readonly_tip());
+        }
+        if resp.clicked()
+            && clickable
+            && let Some(d) = act
+        {
+            todo.push(d.clone());
+        }
+    }
+
     /// On foot or in EVA. The game lists the requests, the quantum drive and the emergency
     /// actions there too, but they are only for someone in a vehicle.
     fn on_foot(&self) -> bool {
-        crate::skin::seat(&self.live) == crate::skin::Seat::OnFoot
+        self.left_seat
     }
 
     /// ScMon answers and has the game's telemetry.
@@ -1083,9 +1197,26 @@ pub fn mode_label(m: OperatorMode) -> Option<&'static str> {
     })
 }
 
+/// Seconds as `1:05:09` or `4:30`.
+fn time_left(s: u64) -> String {
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_left_counts_down() {
+        assert_eq!(time_left(3_909), "1:05:09");
+        assert_eq!(time_left(270), "4:30");
+        assert_eq!(time_left(0), "0:00");
+    }
 
     #[test]
     fn a_dangerous_button_needs_a_second_later_tap() {
@@ -1164,6 +1295,29 @@ mod tests {
         assert_eq!(grid(12, egui::vec2(1600.0, 50.0), 6.0), (12, 1));
         assert_eq!(grid(12, egui::vec2(130.0, 500.0), 6.0), (1, 12));
         assert_eq!(grid(8, egui::vec2(520.0, 90.0), 6.0), (4, 2));
+    }
+
+    #[test]
+    fn the_canvas_names_the_lamps_in_their_order() {
+        let lamps = caution_lamps(None, None, None);
+        assert!(
+            lamps
+                .iter()
+                .map(|l| l.0)
+                .eq(crate::canvas::LAMPS.map(|l| l.1))
+        );
+    }
+
+    #[test]
+    fn lamps_follow_the_shape_of_their_block() {
+        let cells = |w, h| lamp_grid(12, egui::vec2(w, h), 6.0);
+        assert_eq!(cells(160.0, 640.0), (2, 6), "tall: two columns");
+        assert_eq!(cells(1200.0, 100.0), (6, 2), "wide: two lines");
+        // Too narrow or too low for two: one.
+        assert_eq!(cells(120.0, 640.0), (1, 12));
+        assert_eq!(cells(1600.0, 50.0), (12, 1));
+        // About square: neither.
+        assert_eq!(cells(400.0, 400.0), grid(12, egui::vec2(400.0, 400.0), 6.0));
     }
 
     #[test]

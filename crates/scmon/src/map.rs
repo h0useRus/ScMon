@@ -194,6 +194,7 @@ pub fn player(a: &pb::ActorFrame) -> Option<m::Player> {
     Some(m::Player {
         name: text(&s.player_name),
         locomotion: locomotion(s.locomotion),
+        travel: None,
         crew_role: match pb::ActorCrewRole::try_from(s.crew_role) {
             Ok(pb::ActorCrewRole::Pilot) => m::CrewRole::Pilot,
             Ok(pb::ActorCrewRole::Gunner) => m::CrewRole::Gunner,
@@ -203,6 +204,35 @@ pub fn player(a: &pb::ActorFrame) -> Option<m::Player> {
         seat: seat_name(&s.seat_name),
         operator_mode: s.operator_mode.map(operator_mode),
         crime_stat: s.crime_stat,
+    })
+}
+
+/// `kind`: of the vehicle the player sits in, when the game sends one.
+pub fn travel(player: &m::Player, kind: Option<m::VehicleKind>) -> Option<m::Travel> {
+    use m::VehicleKind as K;
+    // The menus have a player without a name.
+    player.name.as_ref()?;
+    if matches!(
+        player.locomotion,
+        m::Locomotion::OnFoot | m::Locomotion::Eva
+    ) {
+        return Some(m::Travel::FOOT);
+    }
+    // `Gunner` is a manned turret; one worked from another seat is `Crew` in the turret mode.
+    let turret = player.operator_mode == Some(m::OperatorMode::Turret);
+    let role = match player.crew_role {
+        m::CrewRole::Crew if turret => m::CrewRole::Gunner,
+        role => role,
+    };
+    let ground = matches!(kind?, K::Ground | K::Gravlev | K::Boat);
+    Some(match (ground, role) {
+        (false, m::CrewRole::Pilot) => m::Travel::SHIP_PILOT,
+        (false, m::CrewRole::Gunner) => m::Travel::SHIP_GUNNER,
+        // A passenger has no role.
+        (false, m::CrewRole::Crew | m::CrewRole::None) => m::Travel::SHIP_CREW,
+        (true, m::CrewRole::Pilot) => m::Travel::VEHICLE_DRIVER,
+        (true, m::CrewRole::Gunner) => m::Travel::VEHICLE_GUNNER,
+        (true, m::CrewRole::Crew | m::CrewRole::None) => m::Travel::VEHICLE_CREW,
     })
 }
 
@@ -255,7 +285,24 @@ pub fn environment(a: &pb::ActorFrame) -> Option<m::Environment> {
         external_temperature_c: e.external_temperature,
         radiation_rate: e.ambient_radiation_rate,
         breathable: e.breathable_atmosphere,
+        air: Some(air(
+            e.breathable_atmosphere,
+            a.vitals.as_ref().map(|v| v.pressure),
+        )),
     })
+}
+
+/// Under this pressure, atm, there is next to no air.
+const VACUUM: f32 = 0.01;
+
+fn air(breathable: bool, pressure: Option<f32>) -> m::Air {
+    if breathable {
+        m::Air::Breathable
+    } else if pressure.is_some_and(|p| p < VACUUM) {
+        m::Air::Vacuum
+    } else {
+        m::Air::Unbreathable
+    }
 }
 
 pub fn location(a: &pb::ActorFrame) -> Option<m::Location> {
@@ -286,8 +333,14 @@ pub fn contract(a: &pb::ActorFrame) -> Option<m::Contract> {
         progress_ratio: (d.objectives_total > 0)
             .then(|| d.objectives_completed as f32 / d.objectives_total as f32),
         ends_at_unix_ms: d.ends_at_unix_ms,
+        seconds_left: seconds_left(d.ends_at_unix_ms, crate::now_ms()),
         revision: c.revision,
     })
+}
+
+fn seconds_left(ends_at: Option<i64>, now: i64) -> Option<u64> {
+    let end = ends_at.filter(|t| *t > 0)?;
+    Some(end.saturating_sub(now).max(0) as u64 / 1000)
 }
 
 // ------------------------------------------------------------------ vehicle
@@ -741,6 +794,66 @@ mod tests {
         let json = serde_json::to_value(m::MasterModeKind::Nav).unwrap();
         assert_eq!(json, "nav");
         assert_eq!(locomotion(3), m::Locomotion::Seated);
+        let by = |name: Option<&str>, locomotion, kind| {
+            let player = m::Player {
+                name: name.map(String::from),
+                locomotion,
+                ..Default::default()
+            };
+            travel(&player, kind)
+        };
+        use m::{Locomotion as L, Travel as T, VehicleKind as K};
+        let me = Some("Pilot");
+        assert_eq!(by(me, L::Seated, Some(K::Spaceship)), Some(T::SHIP_CREW));
+        for k in [K::Ground, K::Gravlev, K::Boat] {
+            assert_eq!(by(me, L::Seated, Some(k)), Some(T::VEHICLE_CREW));
+        }
+        // On foot also while the vehicle just left is still sent.
+        assert_eq!(by(me, L::OnFoot, Some(K::Spaceship)), Some(T::FOOT));
+        assert_eq!(by(me, L::Eva, None), Some(T::FOOT));
+        assert_eq!(by(me, L::Seated, None), None);
+        assert_eq!(by(None, L::OnFoot, None), None, "the menus");
+        let seat = |crew_role, mode, kind| {
+            let player = m::Player {
+                name: Some("Pilot".into()),
+                locomotion: L::Seated,
+                crew_role,
+                operator_mode: Some(mode),
+                ..Default::default()
+            };
+            travel(&player, Some(kind)).unwrap()
+        };
+        use m::{CrewRole as R, OperatorMode as O};
+        let (ship, tank) = (K::Spaceship, K::Ground);
+        assert_eq!(seat(R::Gunner, O::Combat, ship), T::SHIP_GUNNER);
+        assert_eq!(seat(R::Gunner, O::Turret, tank), T::VEHICLE_GUNNER);
+        assert_eq!(seat(R::Crew, O::Turret, ship), T::SHIP_GUNNER, "remote");
+        assert_eq!(seat(R::Crew, O::Scanning, ship), T::SHIP_CREW, "co-pilot");
+        assert_eq!(
+            seat(R::Pilot, O::Turret, ship),
+            T::SHIP_PILOT,
+            "still flies"
+        );
+        assert_eq!(seat(R::Pilot, O::Flight, tank), T::VEHICLE_DRIVER);
+        assert_eq!(seat(R::None, O::Inactive, tank), T::VEHICLE_CREW);
         assert_eq!(warning(5), m::WarningLevel::MajorFlashing);
+    }
+
+    #[test]
+    fn what_the_air_is_like() {
+        use m::Air::{Breathable, Unbreathable, Vacuum};
+        assert_eq!(super::air(true, Some(1.0)), Breathable);
+        assert_eq!(super::air(true, None), Breathable);
+        assert_eq!(super::air(false, Some(0.8)), Unbreathable);
+        assert_eq!(super::air(false, None), Unbreathable);
+        assert_eq!(super::air(false, Some(0.0)), Vacuum);
+    }
+
+    #[test]
+    fn a_contract_counts_down_to_its_end() {
+        assert_eq!(super::seconds_left(Some(271_000), 1_000), Some(270));
+        assert_eq!(super::seconds_left(Some(1_000), 5_000), Some(0));
+        assert_eq!(super::seconds_left(Some(0), 5_000), None);
+        assert_eq!(super::seconds_left(None, 5_000), None);
     }
 }

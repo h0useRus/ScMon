@@ -16,7 +16,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use scmon_model::{ApiError, CommandResult, Envelope, GameAction, GameEvent, ResourceUpdate};
+use scmon_model::{
+    ApiError, CommandResult, Dashboard, DashboardHello, DashboardLayout, Envelope, GameAction,
+    GameEvent, ResourceUpdate,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -186,6 +189,37 @@ impl Client {
 
     pub fn actions(&self, path: &str) -> Result<Vec<GameAction>, Error> {
         self.get(path)
+    }
+
+    /// A dashboard says that it is there; the answer has the revision of its layout.
+    pub fn hello(&self, id: &str, hello: &DashboardHello) -> Result<Dashboard, Error> {
+        let body = serde_json::to_value(hello).map_err(|e| Error::Invalid(e.to_string()))?;
+        let v = self.send("PUT", &format!("dashboards/{id}"), &body)?;
+        serde_json::from_value(v).map_err(|e| Error::Invalid(e.to_string()))
+    }
+
+    /// Gives a dashboard this layout, or with `None` its own back.
+    pub fn send_layout(
+        &self,
+        id: &str,
+        layout: Option<&DashboardLayout>,
+    ) -> Result<Dashboard, Error> {
+        let path = format!("dashboards/{id}/layout");
+        let v = match layout {
+            Some(l) => {
+                let body = serde_json::to_value(l).map_err(|e| Error::Invalid(e.to_string()))?;
+                self.send("PUT", &path, &body)?
+            }
+            None => {
+                let (url, auth) = self.request(&path)?;
+                let mut req = self.agent.delete(url);
+                if let Some(a) = auth {
+                    req = req.header("Authorization", a);
+                }
+                Self::finish(req.call())?
+            }
+        };
+        serde_json::from_value(v).map_err(|e| Error::Invalid(e.to_string()))
     }
 
     /// Partial settings change (`PUT /system/config` merges it).

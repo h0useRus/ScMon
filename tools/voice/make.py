@@ -61,14 +61,12 @@ LINES = {
     "nutrition_low": ("Nutrition low.", 1.0, None),
     "nutrition_critical": ("Nutrition critical.", 1.05, None),
     "radiation": ("Radiation detected.", 1.0, None),
-    "air_bad": ("Air bad.", 0.85, None),
-    "air_ok": ("Air okay.", 0.85, None),
 }
 
 # Said on foot, where no ship speaks: only in the human voice, and without tones.
 HUMAN = {
     "health_low", "health_critical", "hydration_low", "hydration_critical", "nutrition_low",
-    "nutrition_critical", "radiation", "air_bad", "air_ok",
+    "nutrition_critical", "radiation",
 }  # fmt: skip
 
 # The app's voices: Kokoro voice, pitch of the synthetic tone in Hz.

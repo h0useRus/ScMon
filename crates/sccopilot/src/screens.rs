@@ -2,6 +2,9 @@
 //! (drag blocks onto blocks, their edges, tabs or the tray; drag the gaps to resize) and the
 //! screens opened in their own windows.
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 use egui::{
     Align2, Color32, CursorIcon, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, UiBuilder,
     pos2, vec2,
@@ -9,6 +12,8 @@ use egui::{
 use sc_ui::{Skinned as _, col, icon};
 
 use crate::app::CoPilot;
+use crate::canvas::Canvas;
+use crate::crt;
 use crate::layout::{self, Op, Target};
 use crate::settings;
 use crate::ship::Do;
@@ -18,6 +23,106 @@ const GAP: f32 = 8.0;
 /// The block being dragged in the layout editor.
 #[derive(Clone)]
 pub struct Dragged(pub String);
+
+/// The windows of the screens. A screen that comes in place of another on the same display takes
+/// over its window: closing one and opening another flashes. With the game they go on and off
+/// like an old television ([crt]).
+#[derive(Default)]
+pub struct Windows {
+    open: HashMap<String, Window>,
+    last: u64,
+    /// Since the app began.
+    began: Option<Instant>,
+}
+
+struct Window {
+    /// Its viewport.
+    n: u64,
+    /// The display it fills.
+    display: Option<[f32; 4]>,
+    /// One of the first, opened with the game: it goes on slowly.
+    slow: bool,
+    /// So often it was drawn, and since when it is to be seen.
+    drawn: u8,
+    seen: Option<Instant>,
+}
+
+/// So long after its start the app's first windows are those that come with the game.
+const BEGINS: Duration = Duration::from_secs(15);
+
+impl Windows {
+    /// `open`: the screens that are to be seen, with the display each fills. `with_game`: the
+    /// game started the app, the first windows go on slowly.
+    fn update<'a>(
+        &mut self,
+        open: impl Iterator<Item = (&'a String, Option<[f32; 4]>)>,
+        with_game: bool,
+        now: Instant,
+    ) {
+        // Not the first one much later, opened by hand.
+        let began = *self.began.get_or_insert(now);
+        let slow = with_game && self.last == 0 && now.duration_since(began) < BEGINS;
+        let mut old = std::mem::take(&mut self.open);
+        let (stay, new): (Vec<_>, Vec<_>) = open.partition(|(id, _)| old.contains_key(*id));
+        for (id, display) in stay {
+            if let Some(w) = old.remove(id) {
+                self.open.insert(id.clone(), Window { display, ..w });
+            }
+        }
+        for (id, display) in new {
+            let gone = old
+                .iter()
+                .find(|(_, w)| display.is_some() && w.display == display)
+                .map(|(id, _)| id.clone());
+            let w = match gone.and_then(|id| old.remove(&id)) {
+                Some(w) => w,
+                None => {
+                    self.last += 1;
+                    let n = self.last;
+                    Window {
+                        n,
+                        display,
+                        slow,
+                        drawn: 0,
+                        seen: None,
+                    }
+                }
+            };
+            self.open.insert(id.clone(), w);
+        }
+    }
+
+    /// Before it is drawn again: whether it may be seen. A new window is white until its first
+    /// picture is there, so it comes only with that.
+    fn ready(&mut self, id: &str, now: Instant) -> bool {
+        let Some(w) = self.open.get_mut(id) else {
+            return false;
+        };
+        w.drawn = w.drawn.saturating_add(1);
+        if w.seen.is_none() && (w.drawn > 2 || !crate::platform::HIDES_MAIN) {
+            w.seen = Some(now);
+        }
+        w.seen.is_some()
+    }
+
+    /// The window of an open screen.
+    pub fn of(&self, id: &str) -> Option<egui::ViewportId> {
+        let n = self.open.get(id)?.n;
+        Some(egui::ViewportId::from_hash_of(("sccopilot-screen", n)))
+    }
+
+    /// How far it is with going on, or off when the app `ends`; `None`: it is just there.
+    fn phase(&self, id: &str, ends: Option<Instant>, now: Instant) -> Option<crt::Phase> {
+        let part =
+            |t: Instant, whole: Duration| now.duration_since(t).as_secs_f32() / whole.as_secs_f32();
+        if let Some(t) = ends {
+            return Some(crt::Phase::Off(part(t, crt::OFF).min(1.0)));
+        }
+        let w = self.open.get(id).filter(|w| w.slow)?;
+        let k = w.seen.map_or(0.0, |t| part(t, crt::ON));
+        (k < 1.0).then_some(crt::Phase::On(k))
+    }
+}
 
 impl CoPilot {
     /// A screen's display name.
@@ -38,6 +143,11 @@ impl CoPilot {
         }
     }
 
+    /// The names of all, two of the same name with numbers.
+    pub fn screen_names(&self) -> Vec<String> {
+        numbered((0..self.settings.layout.screens.len()).map(|si| self.screen_name(si)))
+    }
+
     pub fn block_name(&self, id: &str) -> String {
         self.tr(layout::block_key(id))
     }
@@ -53,7 +163,28 @@ impl CoPilot {
         let mut changed = false;
         let count = self.settings.layout.screens.len();
         for op in ops {
+            let canvas = matches!(op, Op::AddCanvas(..));
+            // Chosen anew where each is shown: what was used where before no longer counts.
+            if matches!(op, Op::Show(..)) {
+                self.tabs.clear();
+            }
+            // A window opened from the main one: it is to be seen, whatever was chosen for the
+            // game.
+            let opened = match &op {
+                Op::Detach(si, true) | Op::Fill(si, ..) => {
+                    let s = self.settings.layout.screens.get(*si);
+                    s.map(|s| s.id.clone())
+                }
+                Op::Float(id, true) => Some(id.clone()),
+                _ => None,
+            };
+            if let Some(id) = opened {
+                self.open_too(id);
+            }
             changed |= self.settings.layout.apply(op);
+            if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
+                self.forget_canvas(&id);
+            }
         }
         // A new screen (the button, or a block dropped on it): show it.
         let shown_id = if self.settings.layout.screens.len() > count {
@@ -77,7 +208,7 @@ impl CoPilot {
     }
 
     /// Draws one block.
-    fn block(&mut self, id: &str, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
+    pub(crate) fn block(&mut self, id: &str, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
         match id {
             "mfd-1" => self.mfd(ui, todo, "mfd-1"),
             "mfd-2" => self.mfd(ui, todo, "mfd-2"),
@@ -94,6 +225,15 @@ impl CoPilot {
 
     /// Draws screen `si` in the space left in `ui`; editor changes go to `ops`.
     pub fn screen_ui(&mut self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
+        if self
+            .settings
+            .layout
+            .screens
+            .get(si)
+            .is_some_and(|s| s.canvas.is_some())
+        {
+            return self.canvas_ui(ui, si, ops);
+        }
         let mut todo = Vec::new();
         let mut rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
@@ -337,7 +477,7 @@ impl CoPilot {
     }
 
     /// The place of a block that is in its own window: a click brings the window forward.
-    fn floating_place(&self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
+    fn floating_place(&mut self, ui: &mut egui::Ui, r: Rect, id: &str, ops: &mut Vec<Op>) {
         let resp = ui
             .interact(r, Id::unique(("block-away", id)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -381,6 +521,8 @@ impl CoPilot {
         if resp.clicked() {
             ui.ctx()
                 .send_viewport_cmd_to(block_viewport(id), egui::ViewportCommand::Focus);
+            // One that did not come with the game comes now.
+            self.open_too(id.to_string());
         }
         resp.context_menu(|ui| {
             let text = format!("{}  {}", icon::ARROW_SQUARE_IN, self.tr("block-dock"));
@@ -435,11 +577,63 @@ impl CoPilot {
         }
     }
 
+    /// The button that makes a canvas: empty, or from the template for wide displays; as large as
+    /// the widest display.
+    fn new_canvas(&self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+        let text = format!("{}  {}", icon::FRAME_CORNERS, self.tr("canvas-new"));
+        if let Some(d) = &self.settings.layout.device {
+            if ui.button(text).clicked() {
+                let canvas = Canvas::new(d.size);
+                let beside = self.shown_screen();
+                ops.push(Op::AddCanvas(self.tr("canvas-title"), canvas, beside));
+            }
+            return;
+        }
+        ui.menu_button(text, |ui| {
+            let wide = crate::platform::monitors()
+                .into_iter()
+                .map(|m| [m.rect[2], m.rect[3]])
+                .max_by(|a, b| (a[0] / a[1]).total_cmp(&(b[0] / b[1])))
+                .unwrap_or([1920.0, 720.0]);
+            // Beside a canvas: as large, on the same display.
+            let beside = self.shown_screen();
+            let present = beside.and_then(|si| self.settings.layout.screens[si].canvas.as_ref());
+            let wide = present.map_or(wide, |c| c.size);
+            if let Some(c) = present
+                && ui.button(self.tr("canvas-copy-of")).clicked()
+            {
+                let name = beside.map(|si| self.screen_name(si)).unwrap_or_default();
+                ops.push(Op::AddCanvas(name, c.clone(), beside));
+                ui.close();
+            }
+            if ui.button(self.tr("canvas-wide")).clicked() {
+                ops.push(Op::AddCanvas(
+                    self.tr("canvas-wide-name"),
+                    Canvas::wide(wide),
+                    beside,
+                ));
+                ui.close();
+            }
+            if ui.button(self.tr("canvas-empty")).clicked() {
+                ops.push(Op::AddCanvas(
+                    self.tr("canvas-title"),
+                    Canvas::new(wide),
+                    beside,
+                ));
+                ui.close();
+            }
+        });
+    }
+
     /// The editor's tray: hidden blocks to drag back, and the editor's buttons.
     pub fn tray(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+        // A canvas has its own list of elements ([Self::canvas_tools]).
+        let canvas = self
+            .shown_screen()
+            .is_some_and(|si| self.settings.layout.screens[si].canvas.is_some());
         let resp = sc_ui::boxed(ui, 4, egui::Margin::symmetric(10, 8), |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
+            let blocks = |ui: &mut egui::Ui| {
                 ui.label(
                     RichText::new(format!("{}  {}", icon::LAYOUT, self.tr("layout-tray")))
                         .color(col::muted())
@@ -463,18 +657,28 @@ impl CoPilot {
                         ops.push(Op::Move(id.clone(), Target::Screen(si)));
                     }
                 }
-            });
-            ui.add_space(4.0);
+            };
+            if !canvas {
+                ui.horizontal_wrapped(blocks);
+                ui.add_space(4.0);
+            }
             ui.add(
                 egui::Label::new(
-                    RichText::new(self.tr("layout-hint"))
+                    RichText::new(self.tr(if canvas { "canvas-hint" } else { "layout-hint" }))
                         .color(col::muted())
                         .size(11.0),
                 )
                 .wrap(),
             );
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            // Wider than a small window.
+            egui::ScrollArea::horizontal()
+                .id_salt("place-table-wide")
+                .show(ui, |ui| self.place_table(ui, ops));
+            ui.add_space(4.0);
+            let row = vec2(ui.available_width(), 34.0);
+            let line = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, line, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .button(format!("{}  {}", icon::CHECK, self.tr("layout-done")))
@@ -482,49 +686,56 @@ impl CoPilot {
                     {
                         self.editing = false;
                     }
-                    if ui
-                        .button(format!(
-                            "{}  {}",
-                            icon::ARROW_COUNTER_CLOCKWISE,
-                            self.tr("layout-reset")
-                        ))
-                        .clicked()
+                    // Not beside a canvas, which it leaves as it is.
+                    if !canvas
+                        && ui
+                            .button(format!(
+                                "{}  {}",
+                                icon::ARROW_COUNTER_CLOCKWISE,
+                                self.tr("layout-reset")
+                            ))
+                            .clicked()
                     {
-                        self.settings.layout = layout::Layout::default();
+                        self.settings.layout.reset();
                         self.screen = 0;
                         self.settings.page = self.settings.layout.screens[0].id.clone();
                         settings::save(&self.settings);
                     }
-                    if ui
-                        .button(format!(
-                            "{}  {}",
-                            icon::COLUMNS,
-                            self.tr("layout-add-column")
-                        ))
-                        .clicked()
+                    if !canvas
+                        && ui
+                            .button(format!(
+                                "{}  {}",
+                                icon::COLUMNS,
+                                self.tr("layout-add-column")
+                            ))
+                            .clicked()
                     {
                         // The screen in the main window, not a detached one.
                         if let Some(si) = self.shown_screen() {
                             ops.push(Op::AddColumn(si));
                         }
                     }
-                    // Also a drop target: a block dropped on it gets a new screen of its own.
-                    let r = ui
-                        .button(format!("{}  {}", icon::PLUS, self.tr("layout-add-screen")))
-                        .on_hover_text(self.tr("layout-add-screen-hint"));
-                    if r.dnd_hover_payload::<Dragged>().is_some() {
-                        ui.painter().skin_frame(
-                            r.rect.expand(2.0),
-                            4.0,
-                            Stroke::new(2.0, col::glow()),
-                            StrokeKind::Outside,
-                        );
+                    // A phone or tablet has only canvases.
+                    if self.settings.layout.device.is_none() {
+                        // Also a drop target: a block dropped on it gets a new screen of its own.
+                        let r = ui
+                            .button(format!("{}  {}", icon::PLUS, self.tr("layout-add-screen")))
+                            .on_hover_text(self.tr("layout-add-screen-hint"));
+                        if r.dnd_hover_payload::<Dragged>().is_some() {
+                            ui.painter().skin_frame(
+                                r.rect.expand(2.0),
+                                4.0,
+                                Stroke::new(2.0, col::glow()),
+                                StrokeKind::Outside,
+                            );
+                        }
+                        if let Some(d) = r.dnd_release_payload::<Dragged>() {
+                            ops.push(Op::Move(d.0.clone(), Target::NewScreen));
+                        } else if r.clicked() {
+                            ops.push(Op::AddScreen(String::new()));
+                        }
                     }
-                    if let Some(d) = r.dnd_release_payload::<Dragged>() {
-                        ops.push(Op::Move(d.0.clone(), Target::NewScreen));
-                    } else if r.clicked() {
-                        ops.push(Op::AddScreen(String::new()));
-                    }
+                    self.new_canvas(ui, ops);
                 });
             });
         })
@@ -549,33 +760,79 @@ impl CoPilot {
     pub fn detached_windows(&mut self, ctx: &egui::Context) {
         let mut ops = Vec::new();
         let mut moved: Vec<(usize, [f32; 4])> = Vec::new();
-        for si in 0..self.settings.layout.screens.len() {
+        let main = self.tr("main-window");
+        // Our windows are found by their titles: another one of a name gets a number.
+        let screens = 0..self.settings.layout.screens.len();
+        let names = self.screen_names();
+        // In the editor the one that is edited, as the player will see it: it is changed in the
+        // main window.
+        let open = self.open_windows();
+        let all = self.settings.layout.screens.iter().zip(&open);
+        let open_now = all.filter(|(_, o)| **o).map(|(s, _)| (&s.id, s.display));
+        let now = Instant::now();
+        self.windows.update(open_now, self.presence.with_game, now);
+        for si in screens {
             let s = &self.settings.layout.screens[si];
-            if !s.detached {
+            let Some(vid) = self.windows.of(&s.id) else {
                 continue;
-            }
-            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &s.id));
-            let title = format!("SC Co-Pilot · {}", self.screen_name(si));
+            };
+            let title = format!("SC Co-Pilot · {}", names[si]);
+            // A canvas may fill a small display.
+            let least = if s.canvas.is_some() {
+                [100.0, 100.0]
+            } else {
+                [420.0, 300.0]
+            };
             let mut b = egui::ViewportBuilder::default()
                 .with_title(title.clone())
-                .with_min_inner_size([420.0, 300.0])
+                .with_min_inner_size(least)
+                // One that opens because the player got in or out leaves the game the keyboard.
+                .with_active(false)
                 .with_icon(crate::window_icon());
             b = match s.window {
                 Some([x, y, w, h]) => b.with_position([x, y]).with_inner_size([w, h]),
                 None => b.with_inner_size([1100.0, 720.0]),
             };
+            if self.full_windows.contains(&s.id) {
+                b = b.with_fullscreen(true);
+            }
             let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
-            let saved = s.window;
-            let pin_tip = self.tr("window-on-top");
+            // The window that fills a display is put there, wherever Windows moves it meanwhile.
+            let (saved, display, sid) = (s.window, s.display, s.id.clone());
+            let ready = self.windows.ready(&sid, now);
+            b = b.with_visible(ready);
+            if !ready {
+                ctx.request_repaint();
+            }
+            let phase = self.windows.phase(&sid, self.presence.ends, now);
+            let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
+            // A canvas has its own margins.
+            let margin = if s.canvas.is_some() { 0 } else { 10 };
+            // Moved off its display by hand, or about to be: not put back there.
+            let mut held = self.by_hand.as_ref().is_some_and(|h| h.0 == sid);
             ctx.show_viewport_immediate(vid, b, |root, _| {
-                let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
+                let page = egui::Frame::new()
+                    .fill(sc_ui::col::bg())
+                    .inner_margin(margin);
                 egui::CentralPanel::default().frame(page).show(root, |ui| {
-                    drag_window(ui, on_top, ("drag-screen", si));
+                    if drag_window(ui, on_top, ("drag-screen", si)) {
+                        self.by_hand = Some((sid.clone(), None));
+                    }
+                    let editing = std::mem::take(&mut self.editing);
                     self.screen_ui(ui, si, &mut ops);
+                    self.editing = editing;
                 });
-                if pin(root, ("pin-screen", si), on_top, &pin_tip) {
+                if let Some(phase) = phase {
+                    crt::draw(root.ctx(), root.ctx().content_rect(), phase);
+                }
+                let main_tip = self.presence.hidden.then_some(main.as_str());
+                let (pinned, resized) = pin(root, ("pin-screen", si), on_top, &pin_tip, main_tip);
+                if pinned {
                     ops.push(Op::ScreenOnTop(si, !on_top));
+                }
+                if resized {
+                    self.by_hand = Some((sid.clone(), None));
                 }
                 // Position of the outer frame, size of the inside: what the builder takes back
                 // (an outer size given as the inner one grows the window by its frame each run).
@@ -590,7 +847,13 @@ impl CoPilot {
                     )
                 });
                 let rect = outer.zip(inner);
+                if fullscreen {
+                    self.full_windows.insert(sid.clone());
+                } else {
+                    self.full_windows.remove(&sid);
+                }
                 if close {
+                    self.full_windows.remove(&sid);
                     ops.push(Op::Detach(si, false));
                 }
                 if f11 {
@@ -599,12 +862,25 @@ impl CoPilot {
                 }
                 if let Some((o, r)) = rect {
                     let w = [o.min.x, o.min.y, r.width(), r.height()];
-                    if saved != Some(w) && !fullscreen && released {
+                    // Not by a mere click, which starts a drag too.
+                    let mut free = display.is_none();
+                    if let Some((_, start)) = self.by_hand.as_mut().filter(|h| h.0 == sid) {
+                        let start = *start.get_or_insert(w);
+                        if !free && (0..4).any(|i| (w[i] - start[i]).abs() > 2.0) {
+                            ops.push(Op::Free(si));
+                            free = true;
+                        }
+                        if !root.input(|i| i.pointer.any_down()) {
+                            self.by_hand = None;
+                        }
+                    }
+                    if saved != Some(w) && !fullscreen && released && free {
                         moved.push((si, w));
                     }
                 }
             });
-            self.window_border(&title, on_top);
+            held |= self.by_hand.as_ref().is_some_and(|h| h.0 == sid);
+            self.window_border(&title, on_top, display.filter(|_| !held));
         }
         for (si, w) in moved {
             if let Some(s) = self.settings.layout.screens.get_mut(si) {
@@ -615,13 +891,32 @@ impl CoPilot {
         self.apply_ops(ops);
     }
 
-    /// A pinned window without the thin border Windows draws around it; once per change (and
-    /// until the window exists).
-    fn window_border(&mut self, title: &str, on_top: bool) {
+    /// A pinned window without the thin border Windows draws around it, once per change (and
+    /// until the window exists); and it does not take the keyboard,
+    /// and stays on the `display` it fills.
+    fn window_border(&mut self, title: &str, on_top: bool, display: Option<[f32; 4]>) {
         self.windows_shown.insert(title.to_string());
         if self.borderless.get(title) != Some(&on_top) && crate::platform::borderless(title, on_top)
         {
             self.borderless.insert(title.to_string(), on_top);
+        }
+        // A click or a tap on a pinned window leaves the keyboard to the game. Said again now and
+        // then: a change of the window (its place, its level) takes that back.
+        let passive = on_top;
+        let told = self.passive.get(title);
+        if told.is_none_or(|(p, at)| *p != passive || at.elapsed().as_millis() > 500) {
+            // A window taken over has its new title from the next frame on.
+            if !crate::platform::passive(title, passive) {
+                return;
+            }
+            // One that is switched off is waited for.
+            if let Some(at) = display
+                && crate::platform::monitors().iter().any(|m| m.rect == at)
+            {
+                crate::platform::place(title, at);
+            }
+            let now = std::time::Instant::now();
+            self.passive.insert(title.to_string(), (passive, now));
         }
     }
 
@@ -629,8 +924,12 @@ impl CoPilot {
     pub fn floating_windows(&mut self, ctx: &egui::Context) {
         let mut ops = Vec::new();
         let mut moved: Vec<(String, [f32; 4])> = Vec::new();
+        let main = self.tr("main-window");
         let mut todo = Vec::new();
         for f in self.settings.layout.floating.clone() {
+            if self.presence.ends.is_some() || !self.block_comes(&f.id) {
+                continue;
+            }
             // Not "ScCoPilot · <name>" like a screen's window: a block and a screen may share a
             // name (Session), and the border is found by the window's title.
             let title = format!("{} · SC Co-Pilot", self.block_name(&f.id));
@@ -644,7 +943,7 @@ impl CoPilot {
             };
             let on_top = f.on_top.unwrap_or(self.settings.always_on_top);
             b = b.with_window_level(level(on_top)).with_decorations(!on_top);
-            let pin_tip = self.tr("window-on-top");
+            let pin_tip = [self.tr("window-on-top"), self.tr("fullscreen")];
             ctx.show_viewport_immediate(block_viewport(&f.id), b, |root, _| {
                 let bare = crate::actions::is_mfd(&f.id);
                 let margin = if bare { 0 } else { 6 };
@@ -666,7 +965,16 @@ impl CoPilot {
                     self.block(&f.id, &mut child, &mut todo);
                     self.bare = false;
                 });
-                if pin(root, ("pin-block", f.id.as_str()), on_top, &pin_tip) {
+                let main_tip = self.presence.hidden.then_some(main.as_str());
+                if pin(
+                    root,
+                    ("pin-block", f.id.as_str()),
+                    on_top,
+                    &pin_tip,
+                    main_tip,
+                )
+                .0
+                {
                     ops.push(Op::BlockOnTop(f.id.clone(), !on_top));
                 }
                 let (close, fullscreen, f11, outer, inner, released) = root.input(|i| {
@@ -710,7 +1018,7 @@ impl CoPilot {
                     }
                 }
             });
-            self.window_border(&title, on_top);
+            self.window_border(&title, on_top, None);
         }
         self.apply(todo);
         if !moved.is_empty() {
@@ -746,6 +1054,21 @@ fn block_size(id: &str) -> [f32; 2] {
     }
 }
 
+/// The names with a number after each one that was there before, so that no two are the same.
+fn numbered(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let mut own = name.clone();
+        let mut n = 1;
+        while out.contains(&own) {
+            n += 1;
+            own = format!("{name} ({n})");
+        }
+        out.push(own);
+    }
+    out
+}
+
 fn level(on_top: bool) -> egui::WindowLevel {
     if on_top {
         egui::WindowLevel::AlwaysOnTop
@@ -754,26 +1077,43 @@ fn level(on_top: bool) -> egui::WindowLevel {
     }
 }
 
-/// The always-on-top pin in a window's top right corner; returns whether it was clicked.
+/// The always-on-top pin in a window's top right corner; returns whether it was clicked,
+/// and whether the window is being resized.
 /// A pinned window has no title bar: it moves by dragging it anywhere (see [drag_window]),
 /// a grip in the bottom right corner resizes it.
 fn pin(
     ctx: &egui::Context,
     key: impl std::hash::Hash + std::fmt::Debug,
     on: bool,
-    tip: &str,
-) -> bool {
+    [tip, full_tip]: &[String; 2],
+    main_tip: Option<&str>,
+) -> (bool, bool) {
     // Only while the mouse is over the window: a pinned display stays clean.
     if !ctx.input(|i| i.pointer.has_pointer()) {
-        return false;
+        return (false, false);
     }
-    let mut clicked = false;
+    let (mut clicked, mut resized) = (false, false);
     let id = Id::unique(key);
     egui::Area::new(id)
         .anchor(Align2::RIGHT_TOP, vec2(-4.0, 4.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            clicked = pin_button(ui, on, tip);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                // A pinned window does not get the keyboard, so not F11 either.
+                let full = ui.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                let (a, b) = (icon::CORNERS_IN, icon::CORNERS_OUT);
+                if (on || full) && icon_toggle(ui, a, b, full, full_tip) {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+                }
+                clicked = pin_button(ui, on, tip);
+                if let Some(tip) = main_tip
+                    && icon_toggle(ui, icon::HOUSE, icon::HOUSE, false, tip)
+                {
+                    crate::platform::ask_main();
+                }
+            });
         });
     if on {
         egui::Area::new(id.with("grip"))
@@ -783,6 +1123,7 @@ fn pin(
                 let (r, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::drag());
                 let resp = resp.on_hover_cursor(CursorIcon::ResizeNwSe);
                 if resp.drag_started() {
+                    resized = true;
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::BeginResize(
                             egui::viewport::ResizeDirection::SouthEast,
@@ -804,19 +1145,28 @@ fn pin(
                 }
             });
     }
-    clicked
+    (clicked, resized)
 }
 
 /// In a pinned window, without a title bar: dragging anywhere the content does not take moves
-/// it. Call before drawing the content, so its own widgets stay on top.
-fn drag_window(ui: &mut egui::Ui, on: bool, key: impl std::hash::Hash + std::fmt::Debug) {
+/// it; returns whether that begins. Call before drawing the content, so its own widgets stay on
+/// top.
+pub(crate) fn drag_window(
+    ui: &mut egui::Ui,
+    on: bool,
+    key: impl std::hash::Hash + std::fmt::Debug,
+) -> bool {
     if on {
         let resp = ui.interact(ui.max_rect(), Id::unique(key), Sense::drag());
-        // The left button only: a right click stays a click (it turns an MFD's page).
-        if resp.drag_started_by(egui::PointerButton::Primary) {
+        // The left button only: a right click stays a click (it turns an MFD's page). Never by a
+        // finger: one that slips on a touch screen must not take the window along.
+        let finger = ui.input(|i| i.any_touches());
+        if resp.drag_started_by(egui::PointerButton::Primary) && !finger {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            return true;
         }
     }
+    false
 }
 
 fn pin_button(ui: &mut egui::Ui, on: bool, tip: &str) -> bool {
@@ -914,6 +1264,66 @@ fn drop_look(ui: &egui::Ui, r: Rect, hot: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_game_turns_them_on_and_off_slowly() {
+        let (a, b, c) = ("a".to_string(), "b".to_string(), "c".to_string());
+        let one = Some([0.0; 4]);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut w = Windows::default();
+        w.update([(&a, one)].into_iter(), true, at(0));
+        // Drawn before it is seen, and only then it goes on.
+        if crate::platform::HIDES_MAIN {
+            assert!(!w.ready("a", at(0)) && !w.ready("a", at(200)));
+            assert_eq!(w.phase("a", None, at(200)), Some(crt::Phase::On(0.0)));
+        }
+        assert!(w.ready("a", at(300)));
+        assert!(matches!(
+            w.phase("a", None, at(400)),
+            Some(crt::Phase::On(_))
+        ));
+        assert_eq!(w.phase("a", None, at(2000)), None);
+        // Another in its place, and one more: at once.
+        w.update([(&b, one), (&c, None)].into_iter(), true, at(3000));
+        assert_eq!(w.phase("b", None, at(3010)), None);
+        assert_eq!(w.phase("c", None, at(3010)), None);
+        let off = w.phase("b", Some(at(4000)), at(4100));
+        assert!(matches!(off, Some(crt::Phase::Off(_))));
+        // The first one long after the start.
+        let mut w = Windows::default();
+        w.update([].into_iter(), true, at(0));
+        w.update([(&a, one)].into_iter(), true, at(60_000));
+        assert_eq!(w.phase("a", None, at(60_010)), None);
+        // Started by hand.
+        let mut w = Windows::default();
+        w.update([(&a, one)].into_iter(), false, at(0));
+        assert_eq!(w.phase("a", None, at(10)), None);
+    }
+
+    #[test]
+    fn one_window_for_a_display() {
+        let (a, b) = ("a".to_string(), "b".to_string());
+        let (one, two) = (Some([0.0; 4]), Some([1.0; 4]));
+        let mut w = Windows::default();
+        let update = |w: &mut Windows, open: &[(&String, Option<[f32; 4]>)]| {
+            w.update(open.iter().copied(), false, Instant::now());
+        };
+        update(&mut w, &[(&a, one)]);
+        let first = w.of("a");
+        // The other canvas comes: the same window.
+        update(&mut w, &[(&b, one)]);
+        assert_eq!(w.of("b"), first);
+        // Dragged off the display it stays that one, and the first has a new one.
+        update(&mut w, &[(&b, None)]);
+        update(&mut w, &[(&a, one), (&b, None)]);
+        assert!(w.of("b") == first && w.of("a") != first);
+        // On another display, or on none: windows of their own.
+        let n = w.of("a");
+        update(&mut w, &[(&b, two)]);
+        update(&mut w, &[(&a, one), (&b, two)]);
+        assert!(![n, first].contains(&w.of("a")));
+    }
 
     #[test]
     fn zones() {

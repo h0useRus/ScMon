@@ -38,7 +38,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   for whatever shows a value (sccopilot units.rs `current()`); ScMon always stores and sends
   metric values, thresholds and settings too.
 - crates/scmon         the gateway. hub.rs shared state; game.rs gRPC link + actions; detect.rs process/channel/Game.log;
-  map.rs proto -> model (the only file that knows proto field names); resources.rs `View::get(name)` = every resource;
+  map.rs proto -> model (the only file that knows proto field names; `travel`: where the player is by seat, crew role and
+  vehicle); resources.rs `View::get(name)` = every resource;
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
   access.rs access tokens (JWT HS256, key = PBKDF2 of the game passphrase + install salt: the passphrase never
@@ -56,7 +57,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   threshold, Test). settings.rs takes over what the user had set
   in ScCoPilot before 0.4 as long as there is no `[messages]`;
   overlay.rs the overlay over the game (Windows so far; off by default): each `Element` (warnings, scan signature, side
-  panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is in front; places
+  panel) is its own transparent, click-through, topmost egui viewport, shown while the game's window is to be seen (`platform::window_seen`: not covered, also without the focus) and put back on top
+  when it fell behind (`raise_overlays`, every tick); places
   are fractions of the free space in the game's window (scmon-model overlay.rs), app/overlay.rs its page with the layout
   editor (samples, dragged, sized by the corner; Done saves) and the hot key (`platform::hotkey`, RegisterHotKey;
   Win+Alt+O, on Windows never with Ctrl, an action key in the game).
@@ -75,6 +77,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   ships.rs what is known of a vehicle's model (role, size, crew, dimensions) and its three views (assets/ships, by
   assets/vehicles/prep.py: a dimension the model's shape contradicts is left out), served at `/vehicle/model` and
   `/vehicle/model/images/{id}/{view}` (no `RESOURCES` entries);
+  dashboards.rs the dashboards that said hello and the layouts sent to them (`/dashboards`, api/dashboards.rs; no
+  `RESOURCES` entry), any program's: ScMon never looks into a layout. Kept in `dashboards.json` next to the settings. What
+  the player does (`Travel`, scmon-model player.rs: `on_foot`, `ship_pilot` ...; an open name, clients only compare it) goes
+  out as an event of that name once it holds 0.3 s (hub.rs `Place`);
+  tray.rs `copilot_with_game` opens ScCoPilot (`--with-game`) with the telemetry (`[general] copilot_with_game`);
   forward.rs remote site (HTTP POST / WebSocket); osc.rs OSC bridge; tray.rs own thread (Win32 pump, or GTK on Linux);
   app.rs settings window (rail with page names, groups under an icon title: `section`; app/about.rs the About page
   with the updates, as in the other Gobloon apps, first start asks for the passphrase, the simulation switch only with
@@ -82,7 +89,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   update.rs updates from GitHub releases (channel release/alpha; installer `/UPDATE=1`, portable zip by its `files.gob`,
   never settings.toml; AppImage replaced; `--wait-pid`);
   bin/mock.rs fake game (`scmon-mock --vehicle ship|ground|gravlev|boat --passphrase WORDS --maker DRAK,ORIG`,
-  `--sink PORT` prints forwarded data).
+  `--role pilot|gunner|crew`, `--sink PORT` prints forwarded data).
 - crates/scmon-client  blocking ureq client + SSE follower thread (`Live`, `denied` on 401/403) for ScCoPilot;
   oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
 - crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, INTERACTION, TELEMETRY; only blocks with
@@ -90,8 +97,30 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops, saved in settings; blocks in a row
   weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
   viewports), widgets.rs painter widgets.
+  canvas.rs a canvas, a screen of the user's with elements placed freely (`Screen.canvas`): MFDs (always square, each its
+  own page), the blocks, single buttons, lamps, charts, the clock, the cards of session-info and the parts of the BIOMETRICS, PLAYER and WEAPONS pages (bio.rs, playerview.rs `part`, weaponsview.rs `one_weapons`), each as often as wanted; snapping, the `wide` template;
+  `Screen.places` = when a screen is shown (names of ScMon's `Player.travel`; none = always); app.rs `follow_travel` turns to it,
+  fade.rs fades from one to the other.
+  The editor always works in the main window (`shown_screen`; a detached screen's own window shows it live), app.rs `place_table` = when each is shown;
+  a display that windows fill shows one of them at a time (`Layout::windows`, a tick goes over by `take_place`, `Places::nowhere` = without any), in one window (screens.rs `Windows`: another one would flash);
+  without the game the one edited last.
+  profiles.rs the profiles: each a whole `Layout` in a file of the folder `profiles` next to the settings, which no longer hold it.
+  devices.rs layouts for other screens: the dialog "Other screens", a layout in a phone's or tablet's size (`Layout.device`:
+  only canvases, `Canvas::device`, open here only while edited), sending it by ScMon; each ScCoPilot says hello and takes
+  what was sent to it, a computer as a new profile.
+  presence.rs without the main window (Windows: cloaked, since eframe draws a hidden root only ten times a second) and closing
+  at once when ScMon says that the game is left (`game_running`, never the telemetry alone); `Screen.with_game` = with
+  `--with-game`, or once the main window is closed while the game runs, only the windows of such screens and those opened
+  since (`extra`): the main window, there or not, changes nothing of them. crt.rs the windows of screens go on with the
+  game and off with it like an old television (`ends`), nowhere else: from one to the other they fade. `Screen.default` = the first one of its
+  display, and where none is ticked; every display always has one (`one_default`). In tests `settings::save` writes nothing.
+  guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the
+  property `Gobloon.KeepScreenOn`.
+  canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
+  never takes the keyboard from the game (`platform::passive`) and a finger does not move it.
   MFD panel (ship.rs): mfd-1 | warning-lamps | mfd-2 over main-actions (flight ready, power, engines, shields,
-  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS, SHIP) turned by the
+  weapons, gear, request landing/docking). Each MFD has its own page (NAVIGATION, STATUS, WEAPONS, SHIP, BIOMETRICS, PLAYER, SERVER;
+  on foot or in EVA only the last three, `MfdPage::ON_FOOT`, and back in the seat the page of before) turned by the
   arrows of the bar under it or a right click.
   skin.rs (the switching is sc-ui's switcher.rs) picks the skin by the vehicle's manufacturer (setting `skin`: `auto`, or a skin's id to force it); on foot, in EVA
   or with an unknown manufacturer the default; 0.5 s fade, held 10 s through a telemetry dropout.
@@ -107,10 +136,10 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   messages.rs follows ScMon's `vehicle/messages` on a stream of its own (an older ScMon refuses it: 400, `too_old`, told to
   the user) for the flight display, and says them (sc-voice) only on another device than ScMon's computer, when ScMon says so
   (`speaking`; no setting of its own).
-  bio.rs the biometrics display that takes the NAVIGATION page on foot or in EVA (the bar reads BIOMETRICS).
-  playerview.rs the player display that takes the STATUS page on foot or in EVA (bar reads PLAYER): name, CrimeStat
+  bio.rs the BIOMETRICS page (on foot in place of NAVIGATION and WEAPONS, with the warnings).
+  playerview.rs the PLAYER page (on foot in place of STATUS and SHIP): name, CrimeStat
   in a shield (cyan clean, amber 1-2, red 3+; also top left of the ship STATUS page) with the armistice mark,
-  wallet, location | tracked contract side by side, the journal (character.rs `journal_list`), session strip
+  wallet, location | tracked contract (with the time left) side by side, the journal (character.rs `journal_list`), session strip
   (shard, FPS, ping, server FPS).
   shipview.rs the STATUS page: the name with the manufacturer under it, the ship's top view (ships.rs)
   in rings, outside in: shield faces, armour (empty until the game sends it), hull. Without an image
@@ -123,7 +152,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   actions; the fallback convergence has none and is only shown).
   telemetry.rs the TELEMETRY panel: session-info (what does not change: game, shard, mode, player, link, ScMon) over
   shard-stats (shards.rs, below) and live-charts (2 min `History` sampled every 250 ms: FPS, frame, ping, server FPS, in/out, loss, VRAM; list | big chart).
-  shards.rs the SHARD block: the present visit (or the one chosen) and Servers History, asked of ScMon while shown
+  shards.rs the SERVER page (`mfd_server`: the present visit, server FPS and ping charts) and the SHARD block: the present visit (or the one chosen) and Servers History, asked of ScMon while shown
   (GET, not the stream: an older ScMon would refuse the whole stream); ScCoPilot keeps nothing of it. Labels: FPS and
   SERVER FPS, always in capitals; gFPS / sFPS only where there is no room.
   interaction.rs the INTERACTION panel: character-actions and emotes, catalog actions (names as in CIG's StarDeck

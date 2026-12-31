@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use scmon_model::{
     ClientInfo, EventKind, EventSource, ForwardingStatus, GameAction, GameEvent, Settings,
-    SystemStatus,
+    SystemStatus, Travel,
 };
 use tokio::sync::{broadcast, watch};
 
@@ -128,6 +128,8 @@ impl Snapshot {
 #[derive(Debug, Clone, Default)]
 pub struct LinkState {
     pub connected: bool,
+    /// When the last stream ended.
+    pub ended: Option<Instant>,
     pub last_frame: Option<Instant>,
     /// A protocol error: the status turns red.
     pub error: Option<String>,
@@ -137,10 +139,51 @@ pub struct LinkState {
     pub rate_hz: f32,
 }
 
+/// Another place counts after so long: the game says that the player sits down, their role and the
+/// vehicle one after the other, and the dashboards should turn once.
+const SETTLED: Duration = Duration::from_millis(300);
+
+/// Where the player is, as the dashboards were told.
+#[derive(Debug, Default)]
+struct Place {
+    told: Option<Travel>,
+    /// Another one, and since when.
+    next: Option<(Travel, Instant)>,
+}
+
+impl Place {
+    /// The place to tell of, once it is another one.
+    fn settle(&mut self, now: Travel, at: Instant) -> Option<Travel> {
+        if self.told.as_ref() == Some(&now) {
+            self.next = None;
+            return None;
+        }
+        if self.told.is_some() {
+            let since = match &self.next {
+                Some((next, since)) if *next == now => *since,
+                _ => {
+                    self.next = Some((now, at));
+                    return None;
+                }
+            };
+            if at.duration_since(since) < SETTLED {
+                return None;
+            }
+        }
+        self.next = None;
+        self.told = Some(now.clone());
+        Some(now)
+    }
+}
+
 pub struct Hub {
     pub snapshot: RwLock<Snapshot>,
     pub link: RwLock<LinkState>,
     pub client: RwLock<ClientInfo>,
+    /// A game runs, of whatever channel: `client` knows only the channel the player chose.
+    pub game_alive: AtomicBool,
+    /// The game (its process id) that ScCoPilot was last started for.
+    pub copilot_for: Mutex<Option<u32>>,
     pub status: watch::Sender<SystemStatus>,
     pub settings: watch::Sender<Settings>,
     pub forwarding: RwLock<ForwardingStatus>,
@@ -148,6 +191,7 @@ pub struct Hub {
     pub frames: broadcast::Sender<()>,
     pub events: broadcast::Sender<GameEvent>,
     event_log: Mutex<VecDeque<GameEvent>>,
+    place: Mutex<Place>,
     event_seq: AtomicU64,
     pub frames_total: AtomicU64,
     /// The game's action catalog (5.x), cached.
@@ -166,6 +210,8 @@ pub struct Hub {
     pub scan: crate::scan::State,
     /// The shards the player was on ([`crate::shards`]).
     pub shards: crate::shards::State,
+    /// The dashboards, and the layouts sent to them ([`crate::dashboards`]).
+    pub dashboards: crate::dashboards::State,
     /// Access tokens and the OAuth requests waiting for the player.
     pub access: crate::access::Access,
     pub started: Instant,
@@ -177,12 +223,15 @@ impl Hub {
             snapshot: RwLock::default(),
             link: RwLock::default(),
             client: RwLock::default(),
+            game_alive: AtomicBool::new(false),
+            copilot_for: Mutex::default(),
             status: watch::channel(SystemStatus::default()).0,
             settings: watch::channel(settings).0,
             forwarding: RwLock::default(),
             frames: broadcast::channel(16).0,
             events: broadcast::channel(256).0,
             event_log: Mutex::new(VecDeque::with_capacity(EVENT_LOG)),
+            place: Mutex::default(),
             event_seq: AtomicU64::new(0),
             frames_total: AtomicU64::new(0),
             catalog: RwLock::new(None),
@@ -193,6 +242,7 @@ impl Hub {
             messages: Default::default(),
             scan: Default::default(),
             shards: Default::default(),
+            dashboards: crate::dashboards::State::load(),
             access: Default::default(),
             started: Instant::now(),
         }
@@ -251,6 +301,7 @@ impl Hub {
             snap.merge(frame);
             crate::derive::changes(&before, &snap)
         };
+        self.tell_place();
         for t in game_events {
             if let Some(kind) = crate::map::game_event(t) {
                 self.emit(kind, EventSource::Game, None);
@@ -264,7 +315,32 @@ impl Hub {
         let _ = self.frames.send(());
     }
 
+    /// Where the dashboards were told the player is.
+    pub fn place(&self) -> Option<Travel> {
+        let place = self.place.lock().unwrap_or_else(|e| e.into_inner());
+        place.told.clone()
+    }
+
+    /// Tells the dashboards where the player is, when that is another place.
+    fn tell_place(&self) {
+        let Some(now) = crate::resources::View::new(self).place_now() else {
+            return;
+        };
+        let mut place = self.place.lock().unwrap_or_else(|e| e.into_inner());
+        let new = place.settle(now, Instant::now());
+        drop(place);
+        if let Some(new) = new
+            && let Ok(kind) = serde_json::from_value(new.name().into())
+        {
+            self.emit(kind, EventSource::Derived, None);
+        }
+    }
+
     pub fn emit(&self, kind: EventKind, source: EventSource, detail: Option<String>) {
+        // The next frame says again where the player is.
+        if kind == EventKind::TelemetryLost {
+            *self.place.lock().unwrap_or_else(|e| e.into_inner()) = Place::default();
+        }
         let ev = GameEvent {
             seq: self.event_seq.fetch_add(1, Ordering::Relaxed) + 1,
             at_unix_ms: crate::now_ms(),
@@ -301,5 +377,25 @@ impl Hub {
         *self.controls.write().unwrap_or_else(|e| e.into_inner()) = None;
         *self.catalog.write().unwrap_or_else(|e| e.into_inner()) = None;
         let _ = self.frames.send(());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_counts_when_it_stays() {
+        let mut p = Place::default();
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        assert_eq!(p.settle(Travel::FOOT, t), Some(Travel::FOOT), "at once");
+        // The seat first, then the role.
+        assert_eq!(p.settle(Travel::SHIP_PILOT, at(1000)), None);
+        assert_eq!(p.settle(Travel::SHIP_GUNNER, at(1100)), None);
+        assert_eq!(p.settle(Travel::SHIP_GUNNER, at(1350)), None);
+        let told = p.settle(Travel::SHIP_GUNNER, at(1400));
+        assert_eq!(told, Some(Travel::SHIP_GUNNER));
+        assert_eq!(p.settle(Travel::SHIP_GUNNER, at(1500)), None);
     }
 }

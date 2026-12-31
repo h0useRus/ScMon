@@ -49,11 +49,11 @@
   <tr><td><code>/session/network</code></td><td>Ping, packet loss, bandwidth, server FPS</td><td></td></tr>
   <tr><td><code>/player</code></td><td>Name, locomotion, crew role, seat, operator mode, CrimeStat</td><td></td></tr>
   <tr><td><code>/player/vitals</code></td><td>Health, oxygen, hunger, thirst, body temperature, heart rate, gravity (g), pressure (atmospheres)</td><td></td></tr>
-  <tr><td><code>/player/environment</code></td><td>Outside temperature, radiation, breathable</td><td></td></tr>
+  <tr><td><code>/player/environment</code></td><td>Outside temperature, radiation, the air (<code>breathable</code>, <code>unbreathable</code>, <code>vacuum</code>)</td><td></td></tr>
   <tr><td><code>/player/location</code></td><td>Location hierarchy, jurisdiction, armistice (5.x)</td><td></td></tr>
   <tr><td><code>/player/flashlight/toggle</code></td><td>Flashlight</td><td><code>POST</code></td></tr>
   <tr><td><code>/wallet</code></td><td>aUEC balance</td><td></td></tr>
-  <tr><td><code>/contracts/tracked</code></td><td>Tracked contract and objective (5.x)</td><td></td></tr>
+  <tr><td><code>/contracts/tracked</code></td><td>Tracked contract, objective and the seconds left if it has an end (5.x)</td><td></td></tr>
   <tr><td><code>/vehicle</code></td><td>Name, class, manufacturer, kind, hull, landed</td><td></td></tr>
   <tr><td><code>/ship</code></td><td>Same, while the vehicle is a spaceship</td><td></td></tr>
   <tr><td><code>/vehicle/flight</code></td><td>Speed, altitude, radar altitude, vertical speed, heading, G. <code>controls</code>: how far your stick is pushed (pitch, roll, yaw, -1..1), read by SC Monitor on Windows, not from the game; only with <b>Joystick data</b> on in SC Monitor's Game settings, and only in space, where the game sends no rotation</td><td></td></tr>
@@ -80,8 +80,18 @@
   <tr><td><code>/vehicle/actions</code>, <code>/player/actions</code></td><td>Ship / character actions from the game's catalog</td><td><code>POST …/{name}</code></td></tr>
   <tr><td><code>/actions</code></td><td>Every triggerable action</td><td><code>POST /actions/{name}/invocations</code></td></tr>
   <tr><td><code>/events</code></td><td>Recent game and derived events (<code>?limit=&amp;since=</code>)</td><td></td></tr>
+  <tr><td><code>/dashboards</code>, <code>…/events</code></td><td><a href="#dashboards">Dashboards</a> that said hello; the events they choose their screen by</td><td><code>PUT /dashboards/{id}</code></td></tr>
+  <tr><td><code>/dashboards/{id}/layout</code></td><td>The layout sent to one</td><td><code>PUT {app, name, layout}</code>, <code>DELETE</code></td></tr>
   <tr><td><code>/telemetry/raw</code></td><td>The game's sections as received (<code>?path=</code>)</td><td></td></tr>
 </table>
+
+<h2 id="dashboards">Dashboards and their layouts</h2>
+<p>Any program or page can be a dashboard that gets its layout from SC Monitor. It makes up an id once and says hello about every 4 seconds:</p>
+<pre><code>PUT /api/v1/dashboards/my-panel-1
+{"app": "my-panel", "name": "Left screen", "kind": "tablet", "size": [1172, 729]}
+→ {"id": "my-panel-1", "online": true, "layout": "Mining", "revision": 1798683801061, …}</code></pre>
+<p>When <code>revision</code> is another one than that of the layout it shows, it gets the new one from <code>GET /dashboards/my-panel-1/layout</code>; 0 means its own. A layout is any JSON object up to 256 KB in the form of its <code>app</code>; one of another app is refused (<code>409 other_app</code>). <code>kind</code> is <code>phone</code>, <code>tablet</code>, <code>computer</code> or <code>other</code>.</p>
+<p>SC Monitor sends every dashboard an event with each change of what the player does: <code>on_foot</code>, <code>ship_pilot</code>, <code>ship_gunner</code>, <code>ship_crew</code>, <code>vehicle_driver</code>, <code>vehicle_gunner</code>, <code>vehicle_crew</code>. The present one is <code>travel</code> in <code>/player</code>. Compare the names only: later versions may send others.</p>
 
 <h2 id="values">Single values</h2>
 <p>For scripts that want numbers, not objects: a flat map of <code>resource/field</code> paths.</p>
@@ -158,9 +168,9 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
   <tr><td><code>session.read</code></td><td><code>session/*</code></td></tr>
   <tr><td><code>events.read</code></td><td><code>events</code>, event streams</td></tr>
   <tr><td><code>navigation.read / .write</code></td><td><code>navigation/heading-marker</code></td></tr>
-  <tr><td><code>system.read</code></td><td><code>system/status</code>, <code>system/client</code>, <code>system/forwarding</code>, the action lists</td></tr>
+  <tr><td><code>system.read</code></td><td><code>system/status</code>, <code>system/client</code>, <code>system/forwarding</code>, the action lists, <code>dashboards</code></td></tr>
   <tr><td><code>telemetry.raw.read</code></td><td><code>telemetry/raw</code></td></tr>
-  <tr><td><code>system.config.write</code></td><td><code>system/config</code> (only from this computer)</td></tr>
+  <tr><td><code>system.config.write</code></td><td><code>system/config</code> (only from this computer), sending a layout</td></tr>
 </table>
 <h3>Asking for a token (OAuth 2.0)</h3>
 <p>Programs ask with the authorization code flow and PKCE (S256); SC Monitor shows the request in its window, where the player approves it (and may turn scopes off) or denies it. Redirects go back to this computer only (<code>http://127.0.0.1:&lt;port&gt;/…</code>). Metadata: <code>/.well-known/oauth-authorization-server</code>.</p>

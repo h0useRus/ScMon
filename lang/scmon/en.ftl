@@ -106,6 +106,8 @@ osc-address = OSC address
 osc-add = Add value
 osc-received = Received
 
+general-copilot = Open Co-Pilot with the game
+general-copilot-hint = Opens when the game's telemetry comes, and closes by itself when you leave the game
 general-autostart = Start when you sign in (in the tray)
 general-language = Language
 general-units = Units
@@ -373,5 +375,5 @@ message-hydration-critical = Hydration is under this
 message-nutrition-low = Nutrition is under this
 message-nutrition-critical = Nutrition is under this
 message-radiation = More than 0.05 R/s around you; red from 0.5 R/s
-message-air-bad = The air around you cannot be breathed
-message-air-ok = The air around you can be breathed again
+message-air-bad = The air around you cannot be breathed (only a sound, no words)
+message-air-ok = The air around you can be breathed again (only a sound, no words)

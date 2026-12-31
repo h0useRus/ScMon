@@ -1,0 +1,824 @@
+//! A canvas: a screen of the user's on which elements lie freely, for a display of any shape (a
+//! wide touch screen under the monitor). Unlike the blocks of the other screens an element can be
+//! there more than once. Places are in the canvas's own points; the window shows it scaled.
+
+use serde::{Deserialize, Serialize};
+
+use crate::app::MfdPage;
+use crate::guides::{self, Guide, Hold};
+use crate::ship::MFD_BAR;
+
+/// The distance the template and the snapping leave between elements.
+pub const GAP: f32 = 10.0;
+/// The smallest and largest side of a canvas.
+pub const SIDES: (f32, f32) = (300.0, 8000.0);
+
+/// On a phone or tablet the button for the controls lies over the middle of the top edge.
+pub const HANDLE: [f32; 2] = [72.0, 24.0];
+
+/// A display.
+pub const MFD: &str = "mfd";
+
+/// The blocks of the other screens that can lie on a canvas, with their least and first size.
+const BLOCKS: [(&str, [f32; 2], [f32; 2]); 7] = [
+    ("warning-lamps", [100.0, 70.0], [190.0, 480.0]),
+    ("main-actions", [140.0, 100.0], [300.0, 480.0]),
+    ("character-actions", [300.0, 90.0], [640.0, 150.0]),
+    ("emotes", [420.0, 300.0], [660.0, 480.0]),
+    ("session-info", [420.0, 70.0], [760.0, 90.0]),
+    ("live-charts", [560.0, 260.0], [760.0, 340.0]),
+    ("shard-stats", [640.0, 240.0], [800.0, 340.0]),
+];
+
+/// The ship's switches as single buttons: the element's kind and its caption. Not the emergency
+/// actions: a computer does not ask ScMon for them.
+pub const SHIP: [(&str, &str); 13] = [
+    ("ship.flight-ready", "FLIGHT READY"),
+    ("ship.power", "POWER"),
+    ("ship.engines", "ENGINES"),
+    ("ship.shields", "SHIELDS"),
+    ("ship.weapons", "WEAPONS"),
+    ("ship.gear", "GEAR"),
+    ("ship.landing", "REQUEST LANDING"),
+    ("ship.docking", "REQUEST DOCKING"),
+    ("ship.lights", "LIGHTS"),
+    ("ship.quantum", "QUANTUM"),
+    ("ship.loading", "REQUEST LOADING"),
+    ("ship.doors", "DOORS"),
+    ("ship.locks", "DOOR LOCKS"),
+];
+
+/// Kinds that are one warning lamp or one live value with its chart: `lamp.<name>`,
+/// `chart.<name>`, in the order of `ship.rs`'s lamps and [crate::telemetry::METRICS].
+pub const LAMPS: [(&str, &str); 12] = [
+    ("lamp.misl", "MISL"),
+    ("lamp.hit", "HIT"),
+    ("lamp.prox", "PROX"),
+    ("lamp.pwr", "PWR"),
+    ("lamp.thr", "THR"),
+    ("lamp.shld", "SHLD"),
+    ("lamp.wpn", "WPN"),
+    ("lamp.cool", "COOL"),
+    ("lamp.radr", "RADR"),
+    ("lamp.qdrv", "QDRV"),
+    ("lamp.fuel", "FUEL"),
+    ("lamp.boost", "BOOST"),
+];
+pub const CHARTS: [(&str, &str); 8] = [
+    ("chart.fps", "FPS"),
+    ("chart.frame", "FRAME"),
+    ("chart.ping", "PING"),
+    ("chart.server-fps", "SERVER FPS"),
+    ("chart.inbound", "INBOUND"),
+    ("chart.outbound", "OUTBOUND"),
+    ("chart.loss", "PACKET LOSS"),
+    ("chart.vram", "VRAM"),
+];
+/// The clock, and the cards of the session strip one by one, in its order.
+pub const CLOCK: &str = "info.time";
+pub const INFO: [(&str, &str); 7] = [
+    (CLOCK, "TIME"),
+    ("info.game", "GAME"),
+    ("info.shard", "SHARD"),
+    ("info.mode", "MODE"),
+    ("info.player", "PLAYER"),
+    ("info.telemetry", "TELEMETRY"),
+    ("info.scmon", "SC MONITOR"),
+];
+/// The parts of the biometrics display one by one, in the order of [crate::bio::part].
+pub const BIO: [(&str, &str); 14] = [
+    ("bio.figure", "BODY"),
+    ("bio.health", "HEALTH"),
+    ("bio.pulse", "PULSE"),
+    ("bio.hydration", "HYDRATION"),
+    ("bio.nutrition", "NUTRITION"),
+    ("bio.temperature", "BODY TEMP"),
+    ("bio.oxygen", "OXYGEN"),
+    ("bio.radiation", "RADIATION"),
+    ("bio.intoxication", "INTOXICATION"),
+    ("bio.outside", "OUTSIDE TEMP"),
+    ("bio.gravity", "GRAVITY"),
+    ("bio.pressure", "PRESSURE"),
+    ("bio.locomotion", "ON FOOT / EVA / SEATED"),
+    ("bio.air", "AIR QUALITY"),
+];
+/// The parts of the PLAYER page one by one, in the order of [crate::playerview::part].
+pub const PLAYER: [(&str, &str); 6] = [
+    ("player.name", "NAME"),
+    ("player.crimestat", "CRIMESTAT"),
+    ("player.wallet", "WALLET"),
+    ("player.location", "LOCATION"),
+    ("player.contract", "CONTRACT"),
+    ("player.journal", "JOURNAL"),
+];
+/// The parts of the WEAPONS page one by one: its settings in the order of
+/// [crate::weaponsview::SETTINGS], then the rest in the order of `one_weapons`.
+pub const WEAPONS: [(&str, &str); 13] = [
+    ("weapons.gimbal-lock", "GIMBAL LOCK"),
+    ("weapons.stagger", "STAGGER"),
+    ("weapons.lag-pips", "LAG PIPS"),
+    ("weapons.single-pips", "SINGLE PIPS"),
+    ("weapons.fade-pips", "FADE PIPS"),
+    ("weapons.precision-lines", "PREC LINES"),
+    ("weapons.magnified-ui", "MAG UI"),
+    ("weapons.convergence", "CONVERGE"),
+    ("weapons.mode", "MASTER MODE"),
+    ("weapons.decoy", "DECOY"),
+    ("weapons.noise", "NOISE"),
+    ("weapons.preset", "PRESET"),
+    ("weapons.list", "WEAPONS LIST"),
+];
+
+/// Kinds that send one of the player's actions: `tap.<the game's action>`.
+pub const TAP: &str = "tap.";
+
+/// The blocks a canvas takes.
+pub fn blocks() -> impl Iterator<Item = &'static str> {
+    BLOCKS.iter().map(|(id, ..)| *id)
+}
+
+/// The least and the first size of an element; `None` for a kind there is not.
+pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
+    if kind == MFD {
+        return Some((
+            [200.0, 200.0 * (1.0 + MFD_BAR)],
+            [480.0, 480.0 * (1.0 + MFD_BAR)],
+        ));
+    }
+    if let Some((_, least, first)) = BLOCKS.iter().find(|(id, ..)| *id == kind) {
+        return Some((*least, *first));
+    }
+    if SHIP.iter().any(|(id, _)| *id == kind) {
+        return Some(([70.0, 40.0], [160.0, 80.0]));
+    }
+    if LAMPS.iter().any(|(id, _)| *id == kind) {
+        return Some(([60.0, 34.0], [120.0, 60.0]));
+    }
+    if CHARTS.iter().any(|(id, _)| *id == kind) {
+        return Some(([120.0, 60.0], [300.0, 160.0]));
+    }
+    if INFO.iter().any(|(id, _)| *id == kind) {
+        return Some(([90.0, 44.0], [200.0, 70.0]));
+    }
+    match BIO.iter().position(|(id, _)| *id == kind) {
+        Some(0) => return Some(([110.0, 170.0], [240.0, 360.0])),
+        Some(1..=8) => return Some(([70.0, 70.0], [140.0, 140.0])),
+        Some(_) => return Some(([80.0, 36.0], [150.0, 60.0])),
+        None => {}
+    }
+    match PLAYER.iter().position(|(id, _)| *id == kind) {
+        Some(0..=2) => return Some(([100.0, 40.0], [260.0, 70.0])),
+        Some(3 | 4) => return Some(([140.0, 80.0], [300.0, 150.0])),
+        Some(_) => return Some(([240.0, 120.0], [420.0, 300.0])),
+        None => {}
+    }
+    match WEAPONS.iter().position(|(id, _)| *id == kind) {
+        Some(0..=8) => return Some(([70.0, 40.0], [160.0, 80.0])),
+        Some(9 | 10) => return Some(([60.0, 50.0], [110.0, 100.0])),
+        Some(11) => return Some(([120.0, 44.0], [260.0, 80.0])),
+        Some(_) => return Some(([200.0, 90.0], [420.0, 240.0])),
+        None => {}
+    }
+    let action = kind.strip_prefix(TAP)?;
+    crate::interaction::item(action).map(|_| ([60.0, 50.0], [110.0, 100.0]))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Element {
+    /// Its number on this canvas.
+    pub id: u32,
+    /// [MFD], a block's id, one of [SHIP], [LAMPS], [CHARTS], [INFO], [BIO], [PLAYER]
+    /// or [WEAPONS], or [TAP] with an action.
+    pub kind: String,
+    /// The page an MFD starts on ([page_id]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub page: String,
+    /// x, y, width, height.
+    pub rect: [f32; 4],
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Canvas {
+    pub size: [f32; 2],
+    /// From the back to the front.
+    pub elements: Vec<Element>,
+}
+
+/// A change made in the editor.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// A new element of this kind, its middle here (or where there is room).
+    Add(String, Option<[f32; 2]>),
+    Place(u32, [f32; 4]),
+    Page(u32, MfdPage),
+    Copy(u32),
+    Front(u32),
+    Remove(u32),
+    Size([f32; 2]),
+}
+
+/// An MFD page as it is saved.
+pub fn page_id(p: MfdPage) -> &'static str {
+    match p {
+        MfdPage::Navigation => "navigation",
+        MfdPage::Status => "status",
+        MfdPage::Weapons => "weapons",
+        MfdPage::Ship => "ship",
+        MfdPage::Biometrics => "biometrics",
+        MfdPage::Player => "player",
+        MfdPage::Server => "server",
+    }
+}
+
+impl Element {
+    /// The page an MFD starts on.
+    pub fn page(&self) -> MfdPage {
+        MfdPage::ALL
+            .into_iter()
+            .find(|p| page_id(*p) == self.page)
+            .unwrap_or(MfdPage::Navigation)
+    }
+}
+
+/// `rect` as an element of this kind may have it: not under its least size, on the canvas, an
+/// MFD always the square display with the bar under it.
+pub fn fit(kind: &str, rect: [f32; 4], canvas: [f32; 2]) -> [f32; 4] {
+    let least = sizes(kind).map_or([40.0, 40.0], |s| s.0);
+    let [x, y, w, h] = rect.map(|v| if v.is_finite() { v } else { 0.0 });
+    let (w, h) = if kind == MFD {
+        let tall = 1.0 + MFD_BAR;
+        let w = w.max(least[0]).min(canvas[0]).min(canvas[1] / tall);
+        (w, w * tall)
+    } else {
+        (
+            w.max(least[0]).min(canvas[0]),
+            h.max(least[1]).min(canvas[1]),
+        )
+    };
+    // An MFD's height may come out a hair over the canvas's.
+    let x = x.clamp(0.0, (canvas[0] - w).max(0.0));
+    let y = y.clamp(0.0, (canvas[1] - h).max(0.0));
+    [x, y, w, h]
+}
+
+impl Canvas {
+    pub fn new(size: [f32; 2]) -> Self {
+        Self {
+            size: size.map(|v| v.clamp(SIDES.0, SIDES.1)),
+            elements: Vec::new(),
+        }
+    }
+
+    /// The template for a wide display: the ship's actions, then three MFDs with the warnings
+    /// after the first (fewer on a narrow one); what is left under them on a higher one takes
+    /// charts, shard and emotes, where they fit side by side.
+    pub fn wide(size: [f32; 2]) -> Self {
+        let mut c = Self::new(size);
+        let [w, h] = c.size;
+        let tall = 1.0 + MFD_BAR;
+        // The room beside `n` MFDs: the actions, the lamps, the gaps.
+        let free = |n: usize| w - (n + 3) as f32 * GAP;
+        let width = |n: usize| (free(n) - 330.0) / n as f32;
+        let Some(n) = (1..=3).rev().find(|n| width(*n) >= 200.0) else {
+            c.push(MFD, "navigation", [GAP, GAP, w, w * tall]);
+            return c;
+        };
+        let mfd = ((h - 2.0 * GAP) / tall).min(width(n)).floor();
+        let mh = mfd * tall;
+        let sides = free(n) - n as f32 * mfd;
+        let actions = (sides * 0.55).round();
+        let mut x = GAP;
+        for (kind, page, width) in [
+            ("main-actions", "", actions),
+            (MFD, "navigation", mfd),
+            ("warning-lamps", "", sides - actions),
+            (MFD, "status", mfd),
+            (MFD, "weapons", mfd),
+        ]
+        .into_iter()
+        .take(n + 2)
+        {
+            c.push(kind, page, [x, GAP, width, mh]);
+            x += width + GAP;
+        }
+        let rest = h - mh - 3.0 * GAP;
+        let lower = ["live-charts", "shard-stats", "emotes"];
+        let least = lower.map(|k| sizes(k).map_or(0.0, |s| s.0[0]));
+        // What each gets over its least width.
+        let more = (w - 4.0 * GAP - least.iter().sum::<f32>()) / 3.0;
+        if rest >= 300.0 && more >= 0.0 {
+            let mut x = GAP;
+            for (kind, least) in lower.into_iter().zip(least) {
+                c.push(kind, "", [x, mh + 2.0 * GAP, least + more, rest]);
+                x += least + more + GAP;
+            }
+        }
+        c
+    }
+
+    /// The template for a phone or tablet, as its own layout: two MFDs at the sides, the lamps
+    /// (on foot the actions) between them; the ship's buttons under those on a phone, in two rows
+    /// under the MFDs on a tablet. The middle of the top edge stays free for the controls.
+    pub fn device(size: [f32; 2], phone: bool, foot: bool) -> Self {
+        /// The least width between the MFDs; the room between small elements.
+        const MIDDLE: f32 = 170.0;
+        const SMALL: f32 = 6.0;
+        let mut c = Self::new(size);
+        let [w, h] = c.size;
+        let tall = 1.0 + MFD_BAR;
+        let rows = if phone { 0.0 } else { 2.0 };
+        let mfd = ((h - rows * (56.0 + SMALL)) / tall)
+            .min((w - MIDDLE) / 2.0 - SMALL)
+            .max(200.0)
+            .floor();
+        let mh = mfd * tall;
+        let row = ((h - mh) / 2.0 - SMALL).clamp(56.0, 150.0);
+        let used = mh + rows * (row + SMALL);
+        let top = ((h - used) / 2.0).max(0.0);
+        let pages = if foot {
+            ["biometrics", "player"]
+        } else {
+            ["navigation", "status"]
+        };
+        c.push(MFD, pages[0], [0.0, top, mfd, mh]);
+        c.push(MFD, pages[1], [w - mfd, top, mfd, mh]);
+        // Lays kinds out in a grid.
+        let mut grid = |kinds: &[String], columns: usize, [x, y, w, h]: [f32; 4]| {
+            let lines = kinds.len().div_ceil(columns) as f32;
+            let each = [
+                (w - (columns - 1) as f32 * SMALL) / columns as f32,
+                (h - (lines - 1.0) * SMALL) / lines,
+            ];
+            for (i, kind) in kinds.iter().enumerate() {
+                let at = [(i % columns) as f32, (i / columns) as f32];
+                let [ex, ey] = [0, 1].map(|k| [x, y][k] + at[k] * (each[k] + SMALL));
+                c.push(kind, "", [ex, ey, each[0], each[1]]);
+            }
+        };
+        let own = |list: &[(&str, &str)]| -> Vec<String> {
+            list.iter().map(|(id, _)| id.to_string()).collect()
+        };
+        let taps = |list: &[crate::interaction::Item]| -> Vec<String> {
+            list.iter().map(|(_, a, _)| format!("{TAP}{a}")).collect()
+        };
+        let x = mfd + SMALL;
+        // Under the controls.
+        let y = top.max(HANDLE[1]) + SMALL;
+        // A phone's middle is as high as the display.
+        let bottom = if phone { h } else { top + mh };
+        let middle = [x, y, w - 2.0 * x, bottom - y];
+        let emotes: Vec<_> = crate::interaction::EMOTES
+            .iter()
+            .flat_map(|(_, l)| l.iter().copied())
+            .collect();
+        match (phone, foot) {
+            (true, false) => {
+                let cut = (middle[3] * 0.46).round();
+                grid(&own(&LAMPS), 2, [x, y, middle[2], cut]);
+                let below = [x, y + cut + GAP, middle[2], middle[3] - cut - GAP];
+                grid(&own(&SHIP[..8]), 2, below);
+            }
+            (false, false) => grid(&own(&LAMPS), 2, middle),
+            (_, true) => grid(&taps(&crate::interaction::CHARACTER), 2, middle),
+        }
+        if !phone {
+            let lines = [0.0, 1.0].map(|n| [0.0, top + mh + SMALL + n * (row + SMALL), w, row]);
+            let kinds = if foot {
+                taps(&emotes[..emotes.len().min(16)])
+            } else {
+                own(&SHIP)
+            };
+            let half = kinds.len().div_ceil(2);
+            for (kinds, line) in kinds.chunks(half).zip(lines) {
+                grid(kinds, kinds.len(), line);
+            }
+        }
+        c
+    }
+
+    fn push(&mut self, kind: &str, page: &str, rect: [f32; 4]) -> u32 {
+        let id = self.elements.iter().map(|e| e.id).max().unwrap_or(0) + 1;
+        self.elements.push(Element {
+            id,
+            kind: kind.into(),
+            page: page.into(),
+            rect: fit(kind, rect, self.size),
+        });
+        id
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Element> {
+        self.elements.iter().find(|e| e.id == id)
+    }
+
+    /// As loaded: kinds there are not (any more) go, places and numbers are made good.
+    pub fn normalize(&mut self) {
+        let size = self
+            .size
+            .map(|v| if v.is_finite() { v } else { 0.0 })
+            .map(|v| v.clamp(SIDES.0, SIDES.1));
+        self.size = size;
+        self.elements.retain(|e| sizes(&e.kind).is_some());
+        let mut seen = std::collections::HashSet::new();
+        let mut next = self.elements.iter().map(|e| e.id).max().unwrap_or(0);
+        for e in &mut self.elements {
+            if !seen.insert(e.id) {
+                next = next.saturating_add(1);
+                e.id = next;
+                seen.insert(next);
+            }
+            e.rect = fit(&e.kind, e.rect, size);
+        }
+    }
+
+    /// Where a new element of this kind goes with its middle at `at`, snapped.
+    pub fn dropped(&self, kind: &str, at: [f32; 2]) -> [f32; 4] {
+        let [w, h] = sizes(kind).map_or([100.0, 100.0], |s| s.1);
+        let r = fit(kind, [at[0] - w / 2.0, at[1] - h / 2.0, w, h], self.size);
+        self.moved(kind, None, r, Hold::default())
+    }
+
+    /// The first free place for a new element, else a little off the last one.
+    fn room(&self, kind: &str) -> [f32; 4] {
+        let [w, h] = sizes(kind).map_or([100.0, 100.0], |s| s.1);
+        let [_, _, w, h] = fit(kind, [0.0, 0.0, w, h], self.size);
+        let hits = |x: f32, y: f32| {
+            self.elements.iter().any(|e| {
+                let [a, b, c, d] = e.rect;
+                x < a + c && a < x + w && y < b + d && b < y + h
+            })
+        };
+        let steps = |to: f32| {
+            (0..)
+                .map(|i| GAP + i as f32 * 2.0 * GAP)
+                .take_while(move |v| *v <= to)
+        };
+        for x in steps(self.size[0] - w) {
+            for y in steps(self.size[1] - h) {
+                if !hits(x, y) {
+                    return [x, y, w, h];
+                }
+            }
+        }
+        let n = (self.elements.len() % 8) as f32;
+        fit(kind, [GAP + n * 30.0, GAP + n * 30.0, w, h], self.size)
+    }
+
+    /// Where the others are.
+    fn others(&self, but: Option<u32>) -> Vec<[f32; 4]> {
+        let others = self.elements.iter().filter(|e| Some(e.id) != but);
+        others.map(|e| e.rect).collect()
+    }
+
+    /// What element `id` (`None`: a new one) lines up with at `r`; `sizing`: only by the edges
+    /// pulled.
+    pub fn guides(&self, id: Option<u32>, r: [f32; 4], sizing: bool) -> Vec<Guide> {
+        guides::of(&r, &self.others(id), self.size, sizing)
+    }
+
+    /// Element `id` (`None`: a new one) moved to `r`: snapped, or to whole points.
+    pub fn moved(&self, kind: &str, id: Option<u32>, r: [f32; 4], hold: Hold) -> [f32; 4] {
+        let [mut x, mut y, w, h] = r;
+        if hold.snap {
+            let others = self.others(id);
+            x += guides::moved(&r, &others, self.size[0], 0);
+            y += guides::moved(&[x, y, w, h], &others, self.size[1], 1);
+        } else {
+            (x, y) = (x.round(), y.round());
+        }
+        fit(kind, [x, y, w, h], self.size)
+    }
+
+    /// Element `id` with its lower right corner pulled so that it is `r`: snapped, its upper left
+    /// corner stays. It keeps its shape (an MFD always).
+    pub fn sized(&self, kind: &str, id: u32, r: [f32; 4], hold: Hold) -> [f32; 4] {
+        let [x, y, w, h] = r;
+        let old = self.get(id).map_or(r, |e| e.rect);
+        let others = self.others(Some(id));
+        // Only along the way it was pulled.
+        let along = |k: usize| {
+            if (r[k + 2] - old[k + 2]).abs() < 0.01 {
+                0.0
+            } else if hold.snap {
+                guides::pulled(&r, &others, self.size[k], k)
+            } else {
+                r[k + 2].round() - r[k + 2]
+            }
+        };
+        if hold.free && kind != MFD {
+            let (w, h) = (w + along(0), h + along(1));
+            let (right, bottom) = (self.size[0] - x, self.size[1] - y);
+            return fit(kind, [x, y, w.min(right), h.min(bottom)], self.size);
+        }
+        // The way that was pulled further leads.
+        let (by_w, by_h) = (w / old[2], h / old[3]);
+        let k = if (by_w - 1.0).abs() >= (by_h - 1.0).abs() {
+            (w + along(0)) / old[2]
+        } else {
+            (h + along(1)) / old[3]
+        };
+        self.scaled(kind, old, k)
+    }
+
+    /// An element `k` times as large, as far as its least size and the canvas let it, its upper
+    /// left corner where it was.
+    pub fn scaled(&self, kind: &str, r: [f32; 4], k: f32) -> [f32; 4] {
+        let [x, y, w, h] = r;
+        let least = sizes(kind).map_or([40.0, 40.0], |s| s.0);
+        let from = (least[0] / w).max(least[1] / h);
+        let to = ((self.size[0] - x) / w).min((self.size[1] - y) / h);
+        let k = k.max(from).min(to.max(0.0));
+        fit(kind, [x, y, w * k, h * k], self.size)
+    }
+
+    pub fn apply(&mut self, edit: Edit) {
+        let size = self.size;
+        match edit {
+            Edit::Add(kind, at) => {
+                if sizes(&kind).is_some() {
+                    let r = at.map_or_else(|| self.room(&kind), |at| self.dropped(&kind, at));
+                    self.push(&kind, "", r);
+                }
+            }
+            Edit::Place(id, r) => {
+                if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                    e.rect = fit(&e.kind, r, size);
+                }
+            }
+            Edit::Page(id, p) => {
+                if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                    e.page = page_id(p).into();
+                }
+            }
+            Edit::Copy(id) => {
+                if let Some(e) = self.get(id).cloned() {
+                    let [x, y, w, h] = e.rect;
+                    let d = 2.0 * GAP;
+                    self.push(&e.kind, &e.page, [x + d, y + d, w, h]);
+                }
+            }
+            Edit::Front(id) => {
+                if let Some(i) = self.elements.iter().position(|e| e.id == id) {
+                    let e = self.elements.remove(i);
+                    self.elements.push(e);
+                }
+            }
+            Edit::Remove(id) => self.elements.retain(|e| e.id != id),
+            Edit::Size(to) => {
+                self.size = to;
+                self.normalize();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inside(c: &Canvas) {
+        for e in &c.elements {
+            let [x, y, w, h] = e.rect;
+            assert!(x >= 0.0 && y >= 0.0, "{e:?}");
+            assert!(
+                x + w <= c.size[0] + 0.01 && y + h <= c.size[1] + 0.01,
+                "{e:?}"
+            );
+            if e.kind == MFD {
+                assert!((h / w - 1.0 - MFD_BAR).abs() < 1e-3, "square: {e:?}");
+            }
+        }
+    }
+
+    fn apart(c: &Canvas) {
+        for (i, a) in c.elements.iter().enumerate() {
+            for b in &c.elements[i + 1..] {
+                let ([ax, ay, aw, ah], [bx, by, bw, bh]) = (a.rect, b.rect);
+                let hit = ax + 0.01 < bx + bw
+                    && bx + 0.01 < ax + aw
+                    && ay + 0.01 < by + bh
+                    && by + 0.01 < ay + ah;
+                assert!(!hit, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_wide_template_fills_wide_displays() {
+        for size in [
+            [2608.0, 720.0],
+            [1920.0, 480.0],
+            [2560.0, 720.0],
+            [3440.0, 1440.0],
+        ] {
+            let c = Canvas::wide(size);
+            assert_eq!(c.elements.iter().filter(|e| e.kind == MFD).count(), 3);
+            inside(&c);
+            apart(&c);
+            let mut n = c.clone();
+            n.normalize();
+            assert_eq!(n, c, "already normal");
+        }
+        assert_eq!(Canvas::wide([3440.0, 1440.0]).elements.len(), 8);
+        // Any display: all on it, none over another.
+        for w in (300..4000).step_by(37) {
+            for h in (300..2200).step_by(41) {
+                let c = Canvas::wide([w as f32, h as f32]);
+                inside(&c);
+                apart(&c);
+            }
+        }
+        for size in [[1920.0, 1080.0], [1366.0, 768.0], [320.0, 1480.0]] {
+            apart(&Canvas::wide(size));
+        }
+    }
+
+    #[test]
+    fn an_mfd_stays_square_however_it_is_pulled() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add(MFD.into(), None));
+        let id = c.elements[0].id;
+        for (w, h) in [(900.0, 100.0), (100.0, 650.0), (5000.0, 5000.0), (1.0, 1.0)] {
+            let [x, y, ..] = c.elements[0].rect;
+            let r = c.sized(MFD, id, [x, y, w, h], Hold::default());
+            let off = (r[0] - x).abs().max((r[1] - y).abs());
+            assert!(off < 0.01, "the corner stays: {r:?}");
+            c.apply(Edit::Place(id, r));
+            inside(&c);
+        }
+        c.apply(Edit::Place(id, [-50.0, 4000.0, 300.0, 9000.0]));
+        inside(&c);
+    }
+
+    #[test]
+    fn only_the_side_that_is_pulled_snaps() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 163.0, 83.0]));
+        let free = Hold {
+            snap: true,
+            free: true,
+        };
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 163.0, 83.0], free);
+        assert_eq!(r, [100.0, 100.0, 163.0, 83.0]);
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 204.0, 83.0], free);
+        assert_eq!(r, [100.0, 100.0, 200.0, 83.0]);
+        // An MFD gets smaller too when only its width is pulled.
+        c.apply(Edit::Add(MFD.into(), None));
+        let [x, y, w, h] = c.elements[1].rect;
+        assert!(c.sized(MFD, 2, [x, y, w - 100.0, h], free)[2] < w - 90.0);
+    }
+
+    #[test]
+    fn device_templates_fit() {
+        for (phone, size) in [
+            (true, [1281.0, 572.0]),
+            (true, [1072.0, 599.0]),
+            (false, [1172.0, 729.0]),
+            (false, [1172.0, 877.0]),
+        ] {
+            for foot in [false, true] {
+                let c = Canvas::device(size, phone, foot);
+                let mut same = c.clone();
+                same.normalize();
+                assert_eq!(same, c, "nothing to repair");
+                let mut all: Vec<[f32; 4]> = c.elements.iter().map(|e| e.rect).collect();
+                // The controls lie over nothing.
+                let [w, h] = HANDLE;
+                all.push([(size[0] - w) / 2.0, 0.0, w, h]);
+                for (i, a) in all.iter().enumerate() {
+                    for b in &all[i + 1..] {
+                        let apart = (0..2).any(|k| {
+                            a[k] + a[k + 2] <= b[k] + 0.1 || b[k] + b[k + 2] <= a[k] + 0.1
+                        });
+                        assert!(apart, "{size:?} {foot}: {a:?} {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_element_keeps_its_shape_when_pulled() {
+        let mut c = Canvas::new([1000.0, 700.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 160.0, 80.0]));
+        let pull = |w, h| c.sized("ship.gear", 1, [100.0, 100.0, w, h], Hold::default());
+        assert_eq!(pull(243.0, 85.0), [100.0, 100.0, 240.0, 120.0]);
+        assert_eq!(pull(165.0, 158.0), [100.0, 100.0, 320.0, 160.0]);
+        // Not under its least size, nor over the canvas.
+        for (w, h) in [(1.0, 1.0), (5000.0, 100.0), (100.0, 5000.0)] {
+            let [x, y, w, h] = pull(w, h);
+            assert!((w / h - 2.0).abs() < 1e-3, "{w} {h}");
+            assert!(w >= 70.0 && h >= 40.0 && x + w <= 1000.01 && y + h <= 700.01);
+        }
+        // Without snapping to the point.
+        let alone = Hold {
+            snap: false,
+            free: true,
+        };
+        let r = c.sized("ship.gear", 1, [100.0, 100.0, 203.4, 91.0], alone);
+        assert_eq!(r, [100.0, 100.0, 203.0, 91.0]);
+        let r = c.moved("ship.gear", Some(1), [103.3, 98.8, 160.0, 80.0], alone);
+        assert_eq!(r, [103.0, 99.0, 160.0, 80.0]);
+    }
+
+    #[test]
+    fn edges_snap_to_their_neighbours() {
+        let mut c = Canvas::new([1000.0, 700.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Place(1, [103.0, 57.0, 160.0, 80.0]));
+        // The usual gap beside it, and level with it.
+        let r = c.moved(
+            "ship.power",
+            None,
+            [269.0, 61.0, 160.0, 80.0],
+            Hold::default(),
+        );
+        assert_eq!(r, [273.0, 57.0, 160.0, 80.0]);
+        // Far from all: the grid.
+        let r = c.moved(
+            "ship.power",
+            None,
+            [514.0, 404.0, 163.0, 83.0],
+            Hold::default(),
+        );
+        assert_eq!(r, [510.0, 400.0, 163.0, 83.0]);
+        // Never to itself.
+        let r = c.moved(
+            "ship.gear",
+            Some(1),
+            [106.0, 284.0, 160.0, 80.0],
+            Hold::default(),
+        );
+        assert_eq!([r[0], r[1]], [110.0, 280.0]);
+    }
+
+    #[test]
+    fn elements_can_be_there_twice() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        for _ in 0..4 {
+            c.apply(Edit::Add(MFD.into(), None));
+        }
+        c.apply(Edit::Add("tap.emote_wave".into(), Some([2500.0, 700.0])));
+        c.apply(Edit::Add("nonsense".into(), None));
+        assert_eq!(c.elements.len(), 5);
+        apart(&c);
+        inside(&c);
+        c.apply(Edit::Page(2, MfdPage::Weapons));
+        c.apply(Edit::Copy(2));
+        let copy = c.elements.last().unwrap();
+        assert_eq!((copy.id, copy.page()), (6, MfdPage::Weapons));
+        c.apply(Edit::Front(1));
+        assert_eq!(c.elements.last().unwrap().id, 1);
+        c.apply(Edit::Remove(1));
+        assert!(c.get(1).is_none());
+    }
+
+    #[test]
+    fn an_mfd_as_high_as_any_canvas() {
+        for h in 300..2000 {
+            let size = [2600.0, h as f32];
+            let r = fit(MFD, [0.0, 0.0, 5000.0, 5000.0], size);
+            assert!(r[1] == 0.0 && r[3] <= size[1] + 0.01, "{h}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn a_smaller_canvas_keeps_its_elements() {
+        let mut c = Canvas::wide([2608.0, 720.0]);
+        c.apply(Edit::Size([1000.0, 500.0]));
+        assert_eq!(c.elements.len(), 5);
+        inside(&c);
+    }
+
+    #[test]
+    fn normalize_repairs() {
+        let mut c = Canvas {
+            size: [f32::NAN, 720.0],
+            elements: vec![
+                Element {
+                    id: 1,
+                    kind: "gone".into(),
+                    ..Default::default()
+                },
+                Element {
+                    id: 2,
+                    kind: MFD.into(),
+                    rect: [f32::INFINITY, 0.0, 300.0, 300.0],
+                    ..Default::default()
+                },
+                Element {
+                    id: 2,
+                    kind: "tap.mobiglas".into(),
+                    ..Default::default()
+                },
+            ],
+        };
+        c.normalize();
+        assert_eq!(c.elements.iter().map(|e| e.id).collect::<Vec<_>>(), [2, 3]);
+        inside(&c);
+    }
+}

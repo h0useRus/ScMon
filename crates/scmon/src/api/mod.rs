@@ -3,6 +3,7 @@
 //! the scopes of its access token, or without one on this computer the local access level;
 //! other addresses are only served with "allow LAN" on and a token.
 
+mod dashboards;
 mod oauth;
 mod read;
 mod stream;
@@ -87,6 +88,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = ApiDoc::openapi();
     doc.merge(read::ReadDoc::openapi());
     doc.merge(write::WriteDoc::openapi());
+    doc.merge(dashboards::DashboardsDoc::openapi());
     doc.merge(stream::StreamDoc::openapi());
     doc
 }
@@ -95,6 +97,7 @@ fn router(ctx: Ctx) -> Router {
     let api = Router::new()
         .merge(read::routes())
         .merge(write::routes())
+        .merge(dashboards::routes())
         .merge(stream::routes());
     Router::new()
         .nest("/api/v1", api)
@@ -216,6 +219,8 @@ fn refused(status: u16, code: &'static str, message: &str) -> Response {
 
 /// The recordings of the messages, served to whoever may read those.
 const CLIPS: &str = "vehicle/messages/clips/";
+/// The dashboards, by their ids.
+const DASHBOARDS: &str = "dashboards/";
 /// The views of the vehicles, served to whoever may read the vehicle.
 const PICTURES: &str = "vehicle/model/images/";
 
@@ -231,6 +236,7 @@ fn needed(method: &axum::http::Method, path: &str) -> Option<&'static str> {
             "telemetry/raw" => "telemetry.raw.read",
             "actions" | "vehicle/actions" | "player/actions" => "system.read",
             "system/config" => CONFIG,
+            r if r == "dashboards" || r.starts_with(DASHBOARDS) => "system.read",
             "stream" | "values" | "ws" => return None,
             r if r.starts_with(CLIPS) => read_scope("vehicle/messages"),
             r if r == "vehicle/model" || r.starts_with(PICTURES) => read_scope("vehicle"),
@@ -240,6 +246,13 @@ fn needed(method: &axum::http::Method, path: &str) -> Option<&'static str> {
                 _ => CONFIG,
             },
         });
+    }
+    // A dashboard that says it is there changes nothing; its layout is a setting.
+    if *method == Method::PUT
+        && p.strip_prefix(DASHBOARDS)
+            .is_some_and(|id| !id.contains('/'))
+    {
+        return Some("system.read");
     }
     let by_name = ["actions/", "vehicle/actions/", "player/actions/"];
     if *method == Method::POST && by_name.iter().any(|b| p.starts_with(b)) {
@@ -403,6 +416,15 @@ mod tests {
                 n(Method::GET, &format!("/api/v1/vehicle/{p}")),
                 Some("vehicle.status.read")
             );
+        }
+        for (m, p, scope) in [
+            (Method::GET, "dashboards", "system.read"),
+            (Method::GET, "dashboards/x/layout", "system.read"),
+            (Method::PUT, "dashboards/x", "system.read"),
+            (Method::PUT, "dashboards/x/layout", CONFIG),
+            (Method::DELETE, "dashboards/x/layout", CONFIG),
+        ] {
+            assert_eq!(n(m, &format!("/api/v1/{p}")), Some(scope), "{p}");
         }
         assert_eq!(n(Method::GET, "/api/v1/nonsense"), Some(CONFIG));
         assert_eq!(

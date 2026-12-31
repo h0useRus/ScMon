@@ -1,5 +1,7 @@
 //! `/player/*`, `/wallet`, `/contracts/tracked`.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Gauge, Place};
@@ -44,11 +46,74 @@ pub enum OperatorMode {
     Salvage,
 }
 
+/// Where the player is and what they do there: `on_foot` (EVA too), `ship_pilot`, `ship_gunner`,
+/// `ship_crew`, `vehicle_driver`, `vehicle_gunner` or `vehicle_crew` (on wheels, gravlev or a boat).
+/// Crew is everybody else in a seat: co-pilots, engineers, and passengers, whom the game gives no
+/// role. An event of this name comes with each change. Later versions may send others: a dashboard
+/// only compares the name with those its layout has.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "openapi", schema(value_type = String))]
+#[serde(from = "String")]
+pub struct Travel(Cow<'static, str>);
+
+impl Travel {
+    pub const FOOT: Self = Self(Cow::Borrowed("on_foot"));
+    pub const SHIP_PILOT: Self = Self(Cow::Borrowed("ship_pilot"));
+    pub const SHIP_GUNNER: Self = Self(Cow::Borrowed("ship_gunner"));
+    pub const SHIP_CREW: Self = Self(Cow::Borrowed("ship_crew"));
+    pub const VEHICLE_DRIVER: Self = Self(Cow::Borrowed("vehicle_driver"));
+    pub const VEHICLE_GUNNER: Self = Self(Cow::Borrowed("vehicle_gunner"));
+    pub const VEHICLE_CREW: Self = Self(Cow::Borrowed("vehicle_crew"));
+    /// Those that this version sends.
+    pub const ALL: [Self; 7] = [
+        Self::FOOT,
+        Self::SHIP_PILOT,
+        Self::SHIP_GUNNER,
+        Self::SHIP_CREW,
+        Self::VEHICLE_DRIVER,
+        Self::VEHICLE_GUNNER,
+        Self::VEHICLE_CREW,
+    ];
+    /// Those who control the ship or vehicle or its guns: one screen in the first layouts.
+    pub const AT_CONTROLS: [Self; 4] = [
+        Self::SHIP_PILOT,
+        Self::SHIP_GUNNER,
+        Self::VEHICLE_DRIVER,
+        Self::VEHICLE_GUNNER,
+    ];
+    /// The others: the other one.
+    pub const FREE: [Self; 3] = [Self::FOOT, Self::SHIP_CREW, Self::VEHICLE_CREW];
+
+    pub fn new(name: impl Into<String>) -> Self {
+        let name = name.into();
+        // As the first alphas with it called them.
+        match name.as_str() {
+            "foot" => Self::FOOT,
+            "ship" => Self::SHIP_PILOT,
+            "ground" => Self::VEHICLE_DRIVER,
+            _ => Self(Cow::Owned(name)),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for Travel {
+    fn from(name: String) -> Self {
+        Self::new(name)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Player {
     pub name: Option<String>,
     pub locomotion: Locomotion,
+    /// Null while the game does not say (menus, loading, a seat of no known vehicle).
+    pub travel: Option<Travel>,
     pub crew_role: CrewRole,
     pub seat: Option<String>,
     pub operator_mode: Option<OperatorMode>,
@@ -160,6 +225,21 @@ pub struct Environment {
     pub external_temperature_c: f32,
     pub radiation_rate: f32,
     pub breathable: bool,
+    /// What the air is like; none from a ScMon that does not say.
+    #[serde(default)]
+    pub air: Option<Air>,
+}
+
+/// The air around the player, as far as the game tells: no figures of what is in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Air {
+    Breathable,
+    /// There is some, but not to breathe.
+    Unbreathable,
+    /// Next to none.
+    Vacuum,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -188,6 +268,11 @@ pub struct Contract {
     pub objectives_total: u32,
     pub progress_ratio: Option<f32>,
     pub ends_at_unix_ms: Option<i64>,
+    /// Seconds until it ends, by the clock of the game's computer; 0 once over, none without
+    /// an end. It counts down, so a stream with `changes_only` sends the contract every
+    /// second: compare `revision` to see whether the contract itself changed.
+    #[serde(default)]
+    pub seconds_left: Option<u64>,
     /// Bumped by the game whenever the contract changes.
     pub revision: u32,
 }

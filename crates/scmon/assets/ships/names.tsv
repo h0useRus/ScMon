@@ -62,11 +62,13 @@ Anvil F8C Lightning Executive Edition	anvl_lightning_f8c
 Anvil F8C Lightning Wikelo Sneak Special	anvl_lightning_f8c
 Anvil F8C Lightning Wikelo War Special	anvl_lightning_f8c
 Anvil Gladiator	anvl_gladiator
+Anvil HM6 Auxilia	anvl_auxilia
 Anvil HM6 Ballista	anvl_ballista
 Anvil HM6 Centurion	anvl_centurion
 Anvil HM6 Spartan	anvl_spartan
 Anvil Hawk	anvl_hawk
 Anvil Hurricane	anvl_hurricane
+Anvil Liberator	anvl_liberator
 Anvil Paladin	anvl_paladin
 Anvil Spartan	anvl_spartan
 Anvil Terrapin	anvl_terrapin
@@ -78,6 +80,10 @@ Aopoa Nox	xian_nox
 Aopoa Nox Kue	xian_nox_kue
 Aopoa Nox Wikelo Special	xian_nox
 Aopoa San'tok.yāi	xnaa_santokyai
+Argo ATLS	argo_atls
+Argo ATLS GEO	argo_atls_geo
+Argo ATLS GEO IKTI	argo_atls_geo_ikti
+Argo ATLS IKTI	argo_atls_ikti
 Argo CSV-SM	argo_csv_cargo
 Argo MOLE	argo_mole
 Argo MOTH	argo_moth
@@ -135,6 +141,7 @@ Drake Ironclad	drak_ironclad
 Drake Ironclad Assault	drak_ironclad_assault
 Drake Ironclad Assault Wikelo War Special	drak_ironclad_assault
 Drake Ironclad Wikelo Work Special	drak_ironclad
+Drake Marauder	drak_marauder
 Drake Mule	drak_mule
 Drake Pitbull	drak_pitbull
 Drake Pitbull Wikelo Sneak Special	drak_pitbull
@@ -147,12 +154,14 @@ Esperia Prowler Utility Wikelo Work Special	espr_prowler_utility
 Esperia Stinger	vncl_stinger
 Esperia Talon	espr_talon
 Esperia Talon Shrike	espr_talon_shrike
+Gatac Hyun	gama_hyun
 Gatac Railen	gama_railen
 Gatac Syulen	gama_syulen
 Gatac Tyilui	gama_tyilui
 Grey's Basher	glsn_basher
 Grey's Shiv	glsn_shiv
 Greycat MDC	grin_mdc
+Greycat MFC	grin_mfc
 Greycat MTC	grin_mtc
 Greycat PTV	grin_ptv
 Greycat ROC	grin_roc
@@ -177,9 +186,11 @@ MISC Freelancer MIS	misc_freelancer_mis
 MISC Hull A	misc_hull_a
 MISC Hull B	misc_hull_b
 MISC Hull C	misc_hull_c
+MISC PELICAN	misc_raptor_cargo
 MISC Prospector	misc_prospector
 MISC Prospector Alliance	misc_prospector
 MISC Prospector Wikelo Work Special	misc_prospector
+MISC RAPTOR	misc_raptor
 MISC Reliant Kore	misc_reliant
 MISC Reliant Mako	misc_reliant_mako
 MISC Reliant Sen	misc_reliant_sen
@@ -221,6 +232,7 @@ Origin 600i Touring	orig_600i_touring
 Origin 85X Limited	orig_85x
 Origin 890 Jump	orig_890jump
 Origin M50 Interceptor	orig_m50
+Origin M60	orig_m60
 Origin M80	orig_m80
 Origin M80 Wikelo Sneak Special	orig_m80
 Origin X1	orig_x1
@@ -242,6 +254,7 @@ RSI Constellation Mk IV Phoenix	rsi_constellation_phoenix
 RSI Constellation Mk IV Taurus	rsi_constellation_taurus
 RSI Constellation Mk IV Taurus Wikelo War Special	rsi_constellation_taurus_gs_military
 RSI Constellation Mk V Centaurus	rsi_constellation_mk5_centaurus
+RSI Galaxy	rsi_galaxy
 RSI Hermes	rsi_hermes
 RSI Lynx	rsi_lynx
 RSI Mantis	rsi_mantis

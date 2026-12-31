@@ -141,7 +141,11 @@ impl Monitor {
             found.push(f);
         }
         let air = self.air.update(t, around.map(|e| e.breathable));
-        found.extend(air.map(Found::new));
+        let vacuum = around.is_some_and(|e| e.air == Some(scmon_model::Air::Vacuum));
+        found.extend(air.map(|m| Found {
+            detail: (vacuum && m == Message::AirBad).then(|| "VACUUM".into()),
+            ..Found::new(m)
+        }));
         found
     }
 }
@@ -240,6 +244,24 @@ mod tests {
         assert_eq!(at(39.0, 3.0), Some((MessageStyle::Warning, 2)));
         assert_eq!(at(42.0, 0.0), None);
         assert_eq!(at(44.0, 3.0), Some((MessageStyle::Warning, 1)));
+    }
+
+    #[test]
+    fn a_vacuum_is_named() {
+        use scmon_model::Air;
+        for (air, detail) in [(Air::Vacuum, Some("VACUUM")), (Air::Unbreathable, None)] {
+            let around = Environment {
+                air: Some(air),
+                ..Default::default()
+            };
+            let mut m = Monitor::default();
+            let s = MessageSettings::default();
+            let mut at = |t| m.update(t, Some(Locomotion::Eva), None, Some(&around), &s);
+            assert!(at(0.0).is_empty());
+            let found = at(1.5);
+            assert_eq!(found[0].message, Message::AirBad);
+            assert_eq!(found[0].detail.as_deref(), detail);
+        }
     }
 
     #[test]

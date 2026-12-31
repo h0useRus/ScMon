@@ -9,6 +9,8 @@ use crate::map;
 
 /// One consistent copy of what the resources are built from.
 pub struct View {
+    /// Where the dashboards were told the player is.
+    place: Option<Travel>,
     pub snap: Snapshot,
     pub writable: bool,
     pub status: SystemStatus,
@@ -33,6 +35,7 @@ impl View {
         let name = id.and_then(|id| hub.shards.name(id));
         Self {
             snap,
+            place: hub.place(),
             shard: (logged, name),
             writable: hub.writable(),
             status: hub.status.borrow().clone(),
@@ -121,7 +124,20 @@ impl View {
     // ---------------------------------------------------------------- player
 
     pub fn player(&self) -> Envelope<Player> {
-        self.sec(&self.snap.actor, map::player)
+        self.sec(&self.snap.actor, |a| {
+            let mut p = map::player(a)?;
+            p.travel = self.place_now().and(self.place.clone());
+            Some(p)
+        })
+    }
+    /// Where the player is in this very frame ([`Hub::place`]: once it stays so).
+    pub fn place_now(&self) -> Option<Travel> {
+        let actor = &self.snap.actor.as_ref()?.value;
+        let player = map::player(actor)?;
+        // Of some vehicles the game sends nothing (RSI Ursa Medivac, 5.0): the seat's name tells.
+        let kind = self.vehicle().data.map(|v| v.kind);
+        let kind = kind.or_else(|| crate::ships::kind_by_seat(&actor.state.as_ref()?.seat_name));
+        map::travel(&player, kind)
     }
     pub fn player_vitals(&self) -> Envelope<Vitals> {
         self.sec(&self.snap.actor, map::vitals)
@@ -333,6 +349,29 @@ mod tests {
         );
         assert_eq!(split_path("wallet"), Some(("wallet", "")));
         assert_eq!(split_path("vehicles"), None);
+    }
+
+    #[test]
+    fn a_vehicle_the_game_sends_nothing_of_has_a_place() {
+        let hub = Hub::new(Settings::default());
+        let seated = |seat: &str| crate::pb::TelemetryStreamResponse {
+            actor: Some(crate::pb::ActorFrame {
+                state: Some(crate::pb::ActorState {
+                    player_name: "Pilot".into(),
+                    locomotion: crate::pb::ActorLocomotionState::Seated as i32,
+                    crew_role: crate::pb::ActorCrewRole::Pilot as i32,
+                    seat_name: seat.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        hub.push_frame(seated("Seat_Bar_Stool_1072280396234"));
+        assert_eq!(View::new(&hub).player().data.unwrap().travel, None);
+        hub.push_frame(seated("RSI_Ursa_Rover_SCItem_Seat_Pilot_1072280396234"));
+        let player = View::new(&hub).player().data.unwrap();
+        assert_eq!(player.travel, Some(Travel::VEHICLE_DRIVER));
     }
 
     #[test]

@@ -106,6 +106,8 @@ osc-address = OSC-адрес
 osc-add = Добавить значение
 osc-received = Принято
 
+general-copilot = Открывать Co-Pilot вместе с игрой
+general-copilot-hint = Открывается, когда появляется телеметрия игры, и закрывается сам, когда вы выходите из игры
 general-autostart = Запускать при входе в систему (в трее)
 general-language = Язык
 general-units = Единицы
@@ -373,5 +375,5 @@ message-hydration-critical = Уровень воды ниже этого
 message-nutrition-low = Сытость ниже этого
 message-nutrition-critical = Сытость ниже этого
 message-radiation = Вокруг больше 0,05 Р/с; красное от 0,5 Р/с
-message-air-bad = Воздухом вокруг нельзя дышать
-message-air-ok = Воздухом вокруг снова можно дышать
+message-air-bad = Воздухом вокруг нельзя дышать (только звук, без слов)
+message-air-ok = Воздухом вокруг снова можно дышать (только звук, без слов)

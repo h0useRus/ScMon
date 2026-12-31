@@ -27,6 +27,30 @@ pub enum EventKind {
     MasterModeChanged,
     TelemetryConnected,
     TelemetryLost,
+    /// Where the player is now, as `travel` in the player's data.
+    OnFoot,
+    ShipPilot,
+    ShipGunner,
+    ShipCrew,
+    VehicleDriver,
+    VehicleGunner,
+    VehicleCrew,
+}
+
+impl EventKind {
+    /// Whether it only says where the player is.
+    pub fn is_place(self) -> bool {
+        matches!(
+            self,
+            Self::OnFoot
+                | Self::ShipPilot
+                | Self::ShipGunner
+                | Self::VehicleDriver
+                | Self::VehicleGunner
+                | Self::ShipCrew
+                | Self::VehicleCrew
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

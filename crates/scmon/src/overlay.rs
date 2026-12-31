@@ -260,7 +260,7 @@ impl Overlay {
                 ctx.request_repaint_of(element.viewport());
             }
             let builder = egui::ViewportBuilder::default()
-                .with_title("ScMon overlay")
+                .with_title(platform::OVERLAY_TITLE)
                 .with_decorations(false)
                 .with_transparent(true)
                 .with_resizable(false)

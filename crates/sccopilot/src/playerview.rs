@@ -1,4 +1,4 @@
-//! The PLAYER display: takes the MFD's STATUS page on foot or in EVA. Top down: the name and
+//! The PLAYER display: an MFD page, in a seat too. Top down: the name and
 //! the CrimeStat, the wallet, the location and the tracked contract side by side, the journal;
 //! the session along the bottom (shard, FPS, ping, server FPS).
 
@@ -34,6 +34,8 @@ pub struct ContractData<'a> {
     pub done: u32,
     pub total: u32,
     pub progress: Option<f32>,
+    /// Until it ends, where it has an end.
+    pub left: Option<String>,
 }
 
 /// The CrimeStat's colour: cyan when clean, amber for 1 and 2, red from 3.
@@ -193,30 +195,16 @@ pub fn server_fps_color(fps: f32) -> Color32 {
     }
 }
 
-/// Draws the page in `r`; `fs` the MFD's text size. Returns the room left for the journal.
-pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
-    let p = &p.with_clip_rect(r);
-    let x = r.center().x;
-    let w = r.width();
+/// Draws `g` at `y` and moves on by it and `after`.
+fn put(p: &Painter, y: &mut f32, g: Arc<Galley>, x: f32, color: Color32, after: f32) {
+    let h = g.size().y;
+    p.galley(pos2(x, *y), g, color);
+    *y += h + after;
+}
 
-    // Name.
-    let mut y = r.top() + fs * 0.2;
-    y = centred(
-        p,
-        line(
-            p,
-            &d.name.unwrap_or("—").to_uppercase(),
-            fs * 2.1,
-            col::text(),
-            w,
-        ),
-        x,
-        y,
-    );
-
-    // CrimeStat in a shield as in the game's visor, its colour by the level; the armistice
-    // zone mark beside it while in one.
-    y += fs * 0.5;
+/// The CrimeStat in a shield as in the game's visor, its colour by the level, centred at `x`; the
+/// armistice zone mark beside it while in one. Returns the bottom.
+fn crime_row(p: &Painter, x: f32, y: f32, d: &PlayerData, fs: f32) -> f32 {
     let bh = fs * 3.0;
     let cs = d.crime_stat;
     let color = cs_color(cs);
@@ -239,10 +227,21 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
         let c = pos2(tx + g.size().x + gap * 2.0 + bh / 2.0, mid);
         armistice_mark(p, c, bh * 0.46, col::glow());
     }
-    y += bh;
+    y + bh
+}
 
-    // Wallet.
-    y += fs * 0.8;
+/// The balance, centred at `x`; returns its bottom and how far it reaches from `x`. The change
+/// is beside it; where it would leave `place` it is smaller, or with `under` below the balance
+/// (not counted in the bottom).
+fn wallet_row(
+    p: &Painter,
+    place: Rect,
+    y: f32,
+    d: &PlayerData,
+    fs: f32,
+    under: bool,
+) -> (f32, f32) {
+    let x = place.center().x;
     let mut job = egui::text::LayoutJob::default();
     job.append(
         d.balance.as_deref().unwrap_or("—"),
@@ -256,17 +255,229 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
     );
     let g = p.layout_job(job);
     let (right, top, h) = (x + g.size().x / 2.0, y, g.size().y);
-    y = centred(p, g, x, y);
+    let bottom = centred(p, g, x, y);
     // The change beside it while it counts, not moving the balance.
     if let Some((text, color)) = &d.balance_change {
-        p.text(
-            pos2(right + fs * 0.8, top + h / 2.0),
-            Align2::LEFT_CENTER,
-            text,
-            FontId::proportional(fs * 1.2),
-            *color,
-        );
+        let change = |k: f32| {
+            let size = (fs * 1.2 * k.min(1.0)).max(SMALLEST);
+            p.layout_no_wrap(text.clone(), FontId::proportional(size), *color)
+        };
+        let g = change(1.0);
+        let left = right + fs * 0.8;
+        let beside = (place.right() - left) / g.size().x;
+        if beside < 1.0 && under {
+            let k = ((place.bottom() - bottom) / g.size().y).min(place.width() / g.size().x);
+            centred(p, change(k), x, bottom);
+        } else {
+            let g = change(beside);
+            p.galley(pos2(left, top + (h - g.size().y) / 2.0), g, *color);
+        }
     }
+    (bottom, right - x)
+}
+
+/// The narrowest place large, the way there small above it; returns the bottom.
+fn location(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> f32 {
+    let (left, cw) = (r, r.width());
+    let mut y = r.top();
+    match d.places.split_last() {
+        Some((here, up)) => {
+            if !up.is_empty() {
+                let g = lines(p, &up.join(" › "), fs * 1.2, col::muted(), cw, 2);
+                put(p, &mut y, g, left.left(), col::muted(), fs * 0.15);
+            }
+            let g = lines(
+                p,
+                &format!("{}  {here}", icon::MAP_PIN),
+                fs * 1.65,
+                col::text(),
+                cw,
+                2,
+            );
+            put(p, &mut y, g, left.left(), col::text(), fs * 0.3);
+            if let Some(j) = d.jurisdiction {
+                let g = line(p, j, fs * 1.2, col::muted(), cw);
+                put(p, &mut y, g, left.left(), col::muted(), fs * 0.15);
+            }
+            if d.armistice {
+                let g = line(
+                    p,
+                    &format!("{} ARMISTICE ZONE", icon::SHIELD_CHECK),
+                    fs * 1.2,
+                    col::ok(),
+                    cw,
+                );
+                put(p, &mut y, g, left.left(), col::ok(), fs * 0.15);
+            }
+        }
+        None => {
+            let g = line(p, "NO LOCATION", fs * 1.35, col::muted(), cw);
+            put(p, &mut y, g, left.left(), col::muted(), 0.0);
+        }
+    }
+    y
+}
+
+/// The tracked contract; returns the bottom.
+fn contract(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> f32 {
+    let (right, x, cw) = (r, r.left(), r.width());
+    let mut y = r.top();
+    match &d.contract {
+        Some(c) => {
+            for (text, size, color, rows) in [
+                (c.title, 1.25, col::text(), 3),
+                (c.giver, 1.05, col::muted(), 1),
+            ] {
+                if !text.is_empty() {
+                    let g = lines(p, text, fs * size, color, cw, rows);
+                    put(p, &mut y, g, x, color, fs * 0.15);
+                }
+            }
+            if let Some(o) = c.objective {
+                y += fs * 0.2;
+                let g = lines(
+                    p,
+                    &format!("{}  {o}", icon::CROSSHAIR),
+                    fs * 1.1,
+                    col::glow(),
+                    cw,
+                    2,
+                );
+                put(p, &mut y, g, x, col::glow(), fs * 0.4);
+            }
+            if c.total > 0 {
+                let count = format!("{}/{}", c.done, c.total);
+                let g = p.layout_no_wrap(count, FontId::proportional(fs * 1.05), col::text());
+                let bar = Rect::from_min_max(
+                    pos2(x, y),
+                    pos2(right.right() - g.size().x - fs * 0.6, y + fs * 0.7),
+                );
+                p.galley(
+                    pos2(
+                        right.right() - g.size().x,
+                        bar.center().y - g.size().y / 2.0,
+                    ),
+                    g,
+                    col::text(),
+                );
+                let ratio = c
+                    .progress
+                    .unwrap_or(c.done as f32 / c.total as f32)
+                    .clamp(0.0, 1.0);
+                p.rect_filled(bar, 1.0, col::line());
+                let mut fill = bar;
+                fill.set_width(bar.width() * ratio);
+                p.rect_filled(fill, 1.0, col::ok());
+                y = bar.bottom();
+            }
+            if let Some(left) = &c.left {
+                y += fs * 0.4;
+                let text = format!("{}  {left} LEFT", icon::TIMER);
+                let g = line(p, &text, fs * 1.1, col::text(), cw);
+                put(p, &mut y, g, x, col::text(), 0.0);
+            }
+        }
+        None => {
+            let g = line(p, "NO TRACKED CONTRACT", fs * 1.2, col::muted(), cw);
+            put(p, &mut y, g, x, col::muted(), 0.0);
+        }
+    }
+    y
+}
+
+/// The largest text size up to `fs` that `fits`, tried in small steps down to the smallest.
+fn largest(mut fs: f32, fits: impl Fn(f32) -> bool) -> f32 {
+    while fs > SMALLEST && !fits(fs) {
+        fs = (fs * 0.94).max(SMALLEST);
+    }
+    fs
+}
+
+/// The smallest text of a part on a canvas.
+const SMALLEST: f32 = 6.0;
+
+/// One part of the page alone in `r`, by its place in [crate::canvas::PLAYER]; returns the room
+/// for the journal, which the caller draws, and its text size.
+pub fn part(p: &Painter, r: Rect, d: &PlayerData, i: usize) -> Option<(Rect, f32)> {
+    crate::telemetry::card_frame(p, r);
+    let p = &p.with_clip_rect(r.shrink(1.0).intersect(p.clip_rect()));
+    let (c, w, h) = (r.center(), r.width(), r.height());
+    // Parts of the page's text size, for a row `rows` high and `cols` wide.
+    let size = |rows: f32, cols: f32| (h / rows).min(w / cols).max(SMALLEST);
+    // Lays out only: how long a text runs is known then.
+    let mut dry = p.clone();
+    dry.set_invisible();
+    let column = |p: &Painter, title: &str, fs: f32| {
+        let inner = r.shrink(fs * 0.8);
+        let top = caption(p, inner, inner.top(), title, fs) + fs * 0.4;
+        Rect::from_min_max(pos2(inner.left(), top), inner.max)
+    };
+    match i {
+        0 => {
+            let name = d.name.unwrap_or("—").to_uppercase();
+            let g = p.layout_no_wrap(name.clone(), FontId::proportional(h * 0.5), col::text());
+            let k = ((w - h * 0.4) / g.size().x.max(1.0)).min(1.0);
+            let g = line(p, &name, (h * 0.5 * k).max(8.0), col::text(), w - 8.0);
+            centred(p, g.clone(), c.x, c.y - g.size().y / 2.0);
+        }
+        1 => {
+            let fs = size(4.4, if d.armistice { 16.0 } else { 12.0 });
+            crime_row(p, c.x, c.y - fs * 1.5, d, fs);
+        }
+        2 => {
+            // By the balance alone, which stays as it is while a change is shown.
+            let inner = r.shrink(2.0);
+            let fs = largest(size(5.4, 24.0), |fs| {
+                wallet_row(&dry, inner, c.y, d, fs, true).1 <= w / 2.0 - fs * 0.4
+            });
+            wallet_row(p, inner, c.y - fs * 1.6, d, fs, true);
+        }
+        3 => {
+            let fs = largest(size(10.0, 16.0).min(30.0), |fs| {
+                let inner = column(&dry, "location", fs);
+                location(&dry, inner, d, fs) <= inner.bottom()
+            });
+            location(p, column(p, "location", fs), d, fs);
+        }
+        4 => {
+            let fs = largest(size(12.0, 18.0).min(30.0), |fs| {
+                let inner = column(&dry, "contract", fs);
+                contract(&dry, inner, d, fs) <= inner.bottom()
+            });
+            contract(p, column(p, "contract", fs), d, fs);
+        }
+        _ => {
+            let fs = (w / 34.0).clamp(10.0, 20.0);
+            return Some((r.shrink(fs * 0.7), fs));
+        }
+    }
+    None
+}
+
+/// Draws the page in `r`; `fs` the MFD's text size. Returns the room left for the journal.
+pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
+    let p = &p.with_clip_rect(r);
+    let x = r.center().x;
+    let w = r.width();
+
+    // Name.
+    let mut y = r.top() + fs * 0.2;
+    y = centred(
+        p,
+        line(
+            p,
+            &d.name.unwrap_or("—").to_uppercase(),
+            fs * 2.1,
+            col::text(),
+            w,
+        ),
+        x,
+        y,
+    );
+
+    // CrimeStat, wallet.
+    y = crime_row(p, x, y + fs * 0.5, d, fs) + fs * 0.8;
+    y = wallet_row(p, r, y, d, fs, false).0;
 
     // The session along the bottom: four cells.
     let cell_h = fs * 3.4;
@@ -336,105 +547,17 @@ pub fn player_page(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> Rect {
 
     // Location: the narrowest place large, the way there small above it.
     let mut y = caption(p, left, left.top(), "location", fs) + fs * 0.4;
-    let text_at = |y: &mut f32, g: Arc<Galley>, x: f32, color: Color32, after: f32| {
-        let h = g.size().y;
-        p.galley(pos2(x, *y), g, color);
-        *y += h + fs * after;
-    };
-    match d.places.split_last() {
-        Some((here, up)) => {
-            if !up.is_empty() {
-                let g = lines(p, &up.join(" › "), fs * 1.2, col::muted(), cw, 2);
-                text_at(&mut y, g, left.left(), col::muted(), 0.15);
-            }
-            let g = lines(
-                p,
-                &format!("{}  {here}", icon::MAP_PIN),
-                fs * 1.65,
-                col::text(),
-                cw,
-                2,
-            );
-            text_at(&mut y, g, left.left(), col::text(), 0.3);
-            if let Some(j) = d.jurisdiction {
-                let g = line(p, j, fs * 1.2, col::muted(), cw);
-                text_at(&mut y, g, left.left(), col::muted(), 0.15);
-            }
-            if d.armistice {
-                let g = line(
-                    p,
-                    &format!("{} ARMISTICE ZONE", icon::SHIELD_CHECK),
-                    fs * 1.2,
-                    col::ok(),
-                    cw,
-                );
-                text_at(&mut y, g, left.left(), col::ok(), 0.15);
-            }
-        }
-        None => {
-            let g = line(p, "NO LOCATION", fs * 1.35, col::muted(), cw);
-            text_at(&mut y, g, left.left(), col::muted(), 0.0);
-        }
-    }
+    y = location(p, Rect::from_min_max(pos2(left.left(), y), left.max), d, fs);
     bottom = bottom.max(y);
 
     // Contract.
-    let x = right.left();
     let mut y = caption(p, right, right.top(), "contract", fs) + fs * 0.4;
-    match &d.contract {
-        Some(c) => {
-            for (text, size, color, rows) in [
-                (c.title, 1.25, col::text(), 3),
-                (c.giver, 1.05, col::muted(), 1),
-            ] {
-                if !text.is_empty() {
-                    let g = lines(p, text, fs * size, color, cw, rows);
-                    text_at(&mut y, g, x, color, 0.15);
-                }
-            }
-            if let Some(o) = c.objective {
-                y += fs * 0.2;
-                let g = lines(
-                    p,
-                    &format!("{}  {o}", icon::CROSSHAIR),
-                    fs * 1.1,
-                    col::glow(),
-                    cw,
-                    2,
-                );
-                text_at(&mut y, g, x, col::glow(), 0.4);
-            }
-            if c.total > 0 {
-                let count = format!("{}/{}", c.done, c.total);
-                let g = p.layout_no_wrap(count, FontId::proportional(fs * 1.05), col::text());
-                let bar = Rect::from_min_max(
-                    pos2(x, y),
-                    pos2(right.right() - g.size().x - fs * 0.6, y + fs * 0.7),
-                );
-                p.galley(
-                    pos2(
-                        right.right() - g.size().x,
-                        bar.center().y - g.size().y / 2.0,
-                    ),
-                    g,
-                    col::text(),
-                );
-                let ratio = c
-                    .progress
-                    .unwrap_or(c.done as f32 / c.total as f32)
-                    .clamp(0.0, 1.0);
-                p.rect_filled(bar, 1.0, col::line());
-                let mut fill = bar;
-                fill.set_width(bar.width() * ratio);
-                p.rect_filled(fill, 1.0, col::ok());
-                y = bar.bottom();
-            }
-        }
-        None => {
-            let g = line(p, "NO TRACKED CONTRACT", fs * 1.2, col::muted(), cw);
-            text_at(&mut y, g, x, col::muted(), 0.0);
-        }
-    }
+    y = contract(
+        p,
+        Rect::from_min_max(pos2(right.left(), y), right.max),
+        d,
+        fs,
+    );
     bottom = bottom.max(y);
 
     Rect::from_min_max(
@@ -453,6 +576,14 @@ mod tests {
         assert_eq!(cs_color(Some(0)), col::mode());
         assert_eq!(cs_color(Some(2)), col::warn());
         assert_eq!(cs_color(Some(5)), col::bad());
+    }
+
+    #[test]
+    fn largest_text_that_fits() {
+        assert_eq!(largest(20.0, |_| true), 20.0);
+        let fs = largest(20.0, |fs| fs <= 10.0);
+        assert!((9.4..=10.0).contains(&fs), "{fs}");
+        assert_eq!(largest(20.0, |_| false), SMALLEST);
     }
 
     #[test]
