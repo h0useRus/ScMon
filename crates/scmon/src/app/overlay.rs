@@ -14,7 +14,7 @@ use scmon_model::{
 use super::{BAD, MUTED, Page, ScMonApp};
 use crate::hub::Hub;
 use crate::overlay::{self, Content, Element, Overlay};
-use crate::platform::{self, Screen};
+use crate::platform::{self, Seen};
 use crate::resources::View;
 use crate::scan::{Reading, Target};
 
@@ -25,7 +25,7 @@ const WINDOW_LATE: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unseen {
     Hidden,
-    NotInFront,
+    NotSeen,
     NoWindow,
 }
 
@@ -34,6 +34,8 @@ enum Unseen {
 #[derive(Default)]
 pub(super) struct Watch {
     told: Option<Unseen>,
+    /// It was found behind the game's window once.
+    raised: bool,
     /// Since when a message waits for its window.
     waiting: Option<Instant>,
 }
@@ -44,9 +46,9 @@ impl Watch {
         let why = if hidden {
             Unseen::Hidden
         } else if !in_front {
-            Unseen::NotInFront
+            Unseen::NotSeen
         } else if open {
-            *self = Self::default();
+            (self.told, self.waiting) = (None, None);
             return None;
         } else {
             let since = *self.waiting.get_or_insert(now);
@@ -256,11 +258,19 @@ impl ScMonApp {
         let simulated = saved.game.assume_running && saved.general.developer;
         let hidden = self.overlay.hidden();
         let notice = saved.overlay.enabled && self.overlay.notice();
-        let screen = if editing || testing || notice || (saved.overlay.enabled && !hidden) {
+        let seen = if editing || testing || notice || (saved.overlay.enabled && !hidden) {
             self.overlay_screen(editing || testing, simulated)
         } else {
             None
         };
+        let screen = seen.map(|s| s.picture);
+        if screen.is_some()
+            && let Some(pid) = self.game_pid()
+            && platform::raise_overlays(pid)
+            && !std::mem::replace(&mut self.overlay_watch.raised, true)
+        {
+            log::info!("overlay: it was behind the game's window and is on top again");
+        }
         if screen.is_some() {
             self.overlay_skin(ctx, editing);
         }
@@ -272,7 +282,10 @@ impl ScMonApp {
             picture,
             zone: overlay::scan_zone(&look.scan, look.scan_area, picture),
         });
-        self.hub.scan.look_at(target.filter(|_| scanning));
+        let in_front = seen.is_some_and(|s| s.in_front);
+        self.hub
+            .scan
+            .look_at(target.filter(|_| scanning && in_front));
         let i18n = &self.i18n;
         let content = |e: Element| {
             if samples {
@@ -315,8 +328,8 @@ impl ScMonApp {
                         "overlay: a message is not shown, the key combination has hidden it"
                     );
                 }
-                Some(Unseen::NotInFront) => {
-                    log::debug!("overlay: a message is not shown, the game is not in front");
+                Some(Unseen::NotSeen) => {
+                    log::debug!("overlay: a message is not shown, the game is not to be seen");
                 }
                 Some(Unseen::NoWindow) => {
                     log::warn!("overlay: a message is not shown, its window did not open");
@@ -358,21 +371,25 @@ impl ScMonApp {
         self.overlay.skin = self.overlay_look.shown(now);
     }
 
-    /// Where to draw: the game's picture, all of its screen when it is borderless, while it is in
-    /// front. While editing that too if the game runs, else the screen with this window, as with
+    /// Where to draw: the game's picture, all of its screen when it is borderless, while it is to
+    /// be seen, also when a window beside it has the focus. While editing that too if the game
+    /// runs, else the screen with this window, as with
     /// the simulated game.
-    fn overlay_screen(&self, editing: bool, simulated: bool) -> Option<Screen> {
+    fn overlay_screen(&self, editing: bool, simulated: bool) -> Option<Seen> {
+        let whole = |picture| Seen {
+            picture,
+            in_front: true,
+        };
         let here = || self.window.and_then(platform::window_screen);
         if simulated {
-            return here();
+            return here().map(whole);
         }
         let pid = self.game_pid();
         if editing {
-            return pid.and_then(platform::process_picture).or_else(here);
+            let game = pid.and_then(platform::process_picture);
+            return game.or_else(here).map(whole);
         }
-        platform::front_window()
-            .filter(|(front, _)| Some(*front) == pid)
-            .map(|(_, picture)| picture)
+        platform::window_seen(pid?)
     }
 }
 
@@ -578,7 +595,7 @@ mod tests {
         assert_eq!(w.look(late, true, true, false), None, "told already");
         assert_eq!(w.look(t, false, true, false), None, "it may still open");
         assert_eq!(w.look(late, false, true, false), Some(Unseen::NoWindow));
-        assert_eq!(w.look(late, false, false, false), Some(Unseen::NotInFront));
+        assert_eq!(w.look(late, false, false, false), Some(Unseen::NotSeen));
         assert_eq!(w.look(late, false, true, true), None, "seen");
         assert_eq!(w.look(late, true, true, false), Some(Unseen::Hidden));
     }

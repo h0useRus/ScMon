@@ -218,6 +218,105 @@ pub fn front_window() -> Option<(u32, super::Screen)> {
     (pid != 0).then(|| Some((pid, inside_of(hwnd)?)))?
 }
 
+/// The program's window, when it is to be seen: in front, or with no other window over a part of
+/// it that matters (another one, on the next display, has the focus).
+pub fn window_seen(pid: u32) -> Option<super::Seen> {
+    if let Some((front, picture)) = front_window()
+        && front == pid
+    {
+        return Some(super::Seen {
+            picture,
+            in_front: true,
+        });
+    }
+    let hwnd = largest_window(pid)?;
+    let picture = inside_of(hwnd)?;
+    let above = windows_above(hwnd);
+    let free = !above.iter().any(|(_, r)| picture.covered_by(r));
+    free.then_some(super::Seen {
+        picture,
+        in_front: false,
+    })
+}
+
+/// The overlay's windows over the program's, where they are not (any more): Windows may take a
+/// window off the ones on top. Returns whether one was not.
+pub fn raise_overlays(pid: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
+    };
+    let mut raised = false;
+    for (hwnd, _) in own_overlays() {
+        // SAFETY: a query of our own window.
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+        let on_top = style & WS_EX_TOPMOST.0 != 0;
+        if on_top && !windows_above(hwnd).iter().any(|(p, _)| *p == pid) {
+            continue;
+        }
+        raised = true;
+        // SAFETY: our own window; neither its place nor the focus changes.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+            )
+        };
+    }
+    raised
+}
+
+/// The windows to be seen over this one, with their programs: not ours, none a click goes
+/// through (other overlays).
+fn windows_above(hwnd: HWND) -> Vec<(u32, super::Screen)> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_TRANSPARENT,
+    };
+    let mut found = Vec::new();
+    let mut at = hwnd;
+    // The order may change meanwhile: never without an end.
+    for _ in 0..2000 {
+        // SAFETY: queries; a window that is gone by now ends the walk.
+        unsafe {
+            let Ok(above) = GetWindow(at, GW_HWNDPREV) else {
+                break;
+            };
+            at = above;
+            if !IsWindowVisible(at).as_bool() || IsIconic(at).as_bool() {
+                continue;
+            }
+            // Store apps in the background and other desktops.
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(at, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            let style = GetWindowLongPtrW(at, GWL_EXSTYLE) as u32;
+            let (mut pid, mut r) = (0, RECT::default());
+            GetWindowThreadProcessId(at, Some(&mut pid));
+            if cloaked == 0
+                && style & WS_EX_TRANSPARENT.0 == 0
+                && pid != std::process::id()
+                && GetWindowRect(at, &mut r).is_ok()
+            {
+                let area = super::Screen {
+                    x: r.left,
+                    y: r.top,
+                    width: r.right - r.left,
+                    height: r.bottom - r.top,
+                };
+                found.push((pid, area));
+            }
+        }
+    }
+    found
+}
+
 /// The picture in `area` of the desktop, without what this program itself shows on top there.
 pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
     use windows::Win32::Graphics::Gdi::{
@@ -297,12 +396,12 @@ pub fn capture(area: super::Screen) -> Option<crate::scan::Picture> {
     })
 }
 
-/// This program's windows on top of everything, the overlay's, and where they are.
+/// The overlay's windows and where they are, whether or not they are on top now.
 fn own_overlays() -> Vec<(HWND, windows::Win32::Foundation::RECT)> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-        IsWindowVisible, WS_EX_TOPMOST,
+        EnumWindows, GetWindowRect, GetWindowThreadProcessId, InternalGetWindowText,
+        IsWindowVisible,
     };
     unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
         // SAFETY: `found` is the vector below, alive during EnumWindows and used by nothing
@@ -310,10 +409,15 @@ fn own_overlays() -> Vec<(HWND, windows::Win32::Foundation::RECT)> {
         unsafe {
             let (mut pid, mut r) = (0, RECT::default());
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            let on_top = || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+            let named = || {
+                let mut title = [0u16; 32];
+                // Asked from the scan's thread too: this one never waits for the window's.
+                let n = InternalGetWindowText(hwnd, &mut title).max(0) as usize;
+                String::from_utf16_lossy(&title[..n]) == super::OVERLAY_TITLE
+            };
             if pid == std::process::id()
                 && IsWindowVisible(hwnd).as_bool()
-                && on_top()
+                && named()
                 && GetWindowRect(hwnd, &mut r).is_ok()
             {
                 (*(found.0 as *mut Vec<(HWND, RECT)>)).push((hwnd, r));
@@ -358,6 +462,10 @@ pub fn plain_overlays() {
 
 /// The inside of the process's window (its largest visible one).
 pub fn process_picture(pid: u32) -> Option<super::Screen> {
+    inside_of(largest_window(pid)?)
+}
+
+fn largest_window(pid: u32) -> Option<HWND> {
     use windows::Win32::Foundation::{LPARAM, RECT, TRUE};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -389,7 +497,7 @@ pub fn process_picture(pid: u32) -> Option<super::Screen> {
     let mut search = Search { pid, best: None };
     // SAFETY: the callback only runs during this call, with the pointer to `search`.
     let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
-    inside_of(search.best?.1)
+    Some(search.best?.1)
 }
 
 pub fn window_screen(window: Window) -> Option<super::Screen> {
@@ -865,4 +973,45 @@ pub fn stick_axis(id: u32, axis: crate::sticks::Axis) -> Option<f32> {
     };
     let span = max.checked_sub(min).filter(|s| *s > 0)?;
     Some((v as f32 - min as f32) / span as f32 * 2.0 - 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    };
+    use windows::core::{HSTRING, w};
+
+    #[test]
+    fn an_overlay_window_comes_back_on_top() {
+        let title = HSTRING::from(super::super::OVERLAY_TITLE);
+        // SAFETY: a small window of a system class far outside the screens, gone at the end.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                &title,
+                WS_POPUP | WS_VISIBLE,
+                -30000,
+                -30000,
+                8,
+                8,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let on_top = || GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+            assert!(on_top() && !raise_overlays(0), "nothing to do");
+            let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, keep).unwrap();
+            assert!(!on_top());
+            assert!(raise_overlays(0) && on_top(), "back on top");
+            DestroyWindow(hwnd).unwrap();
+        }
+    }
 }
