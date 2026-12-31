@@ -184,6 +184,10 @@ pub struct CoPilot {
     pub editing: bool,
     /// The editor is open; the main window's screen of before.
     edited: Option<Option<String>>,
+    /// The screen edited last, until the game says where the player is: its display shows it.
+    left: Option<String>,
+    /// The windows of the screens.
+    pub(crate) windows: crate::screens::Windows,
     /// The screen whose window is held by hand (dragged or resized), and where it was then.
     pub by_hand: Option<(String, Option<[f32; 4]>)>,
     /// The canvas editor ([crate::canvasview]).
@@ -338,6 +342,8 @@ impl CoPilot {
             screen,
             editing: cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_EDIT").is_some(),
             edited: None,
+            left: None,
+            windows: Default::default(),
             by_hand: None,
             editor: Default::default(),
             bare: false,
@@ -767,6 +773,8 @@ impl CoPilot {
         if !self.editing {
             let before = self.edited.take().flatten();
             self.editor.canvas = screens.get(self.screen).map(|s| s.id.clone());
+            let known = self.travel_now().is_some();
+            self.left = self.editor.canvas.clone().filter(|_| !known);
             if let Some(si) = before.as_ref().and_then(find) {
                 self.turn(si);
             }
@@ -777,6 +785,11 @@ impl CoPilot {
         let now = now.or_else(|| (0..screens.len()).find(docked));
         let canvas = |si: &usize| screens[*si].canvas.is_some();
         let open = self.settings.layout.windows(self.travel.as_ref(), None);
+        // `SCCOPILOT_EDIT=screen-2`: opened with that one.
+        #[cfg(debug_assertions)]
+        if self.editor.canvas.is_none() {
+            self.editor.canvas = std::env::var("SCCOPILOT_EDIT").ok();
+        }
         let last = self.editor.canvas.as_ref().and_then(find);
         let to = last
             .or(now.filter(canvas))
@@ -787,6 +800,18 @@ impl CoPilot {
         }
     }
 
+    /// Which screens in windows of their own are open now.
+    pub(crate) fn open_windows(&self) -> Vec<bool> {
+        let layout = &self.settings.layout;
+        let first = if self.editing {
+            self.shown_screen()
+        } else {
+            let left = self.left.as_ref();
+            left.and_then(|id| layout.screens.iter().position(|s| s.id == *id))
+        };
+        layout.windows(self.travel.as_ref(), first)
+    }
+
     fn turn(&mut self, si: usize) {
         let Some(s) = self.settings.layout.screens.get(si) else {
             return;
@@ -795,15 +820,21 @@ impl CoPilot {
         self.screen = si;
     }
 
+    /// Where the game says the player is; `None` without it.
+    fn travel_now(&self) -> Option<Travel> {
+        let player = self.live.get::<Player>("player");
+        player.data.filter(|_| !player.meta.stale)?.travel
+    }
+
     /// Got in or out: the main window turns to a screen for it.
     pub(crate) fn follow_travel(&mut self) {
-        let player = self.live.get::<Player>("player");
-        let Some(travel) = player.data.filter(|_| !player.meta.stale) else {
+        let Some(travel) = self.travel_now() else {
             return;
         };
-        let Some(travel) = travel.travel.filter(|t| self.travel.as_ref() != Some(t)) else {
+        self.left = None;
+        if self.travel.as_ref() == Some(&travel) {
             return;
-        };
+        }
         // Back there later: the screen that is shown now, chosen by a click or not.
         if let Some(before) = self.travel.clone().filter(|_| !self.editing)
             && let Some(si) = self.shown_screen()
@@ -874,6 +905,7 @@ impl CoPilot {
         }
         self.editing = false;
         self.edited = None;
+        self.left = None;
         self.editor.name = None;
         self.rename = None;
         self.menu_tab = None;
@@ -1293,11 +1325,12 @@ impl CoPilot {
                 caption = format!("{caption}  {}", icon::ARROW_SQUARE_OUT);
             }
             let resp = self.tab(ui, shown == Some(si), glyph, &caption);
-            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &sid));
             if resp.clicked() {
                 if detached && !self.editing {
-                    ui.ctx()
-                        .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+                    if let Some(vid) = self.windows.of(&sid) {
+                        ui.ctx()
+                            .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+                    }
                 } else {
                     self.select_screen(si);
                 }
@@ -2079,6 +2112,8 @@ impl eframe::App for CoPilot {
             crate::fade::draw(ui, veil);
         });
         self.apply_ops(ops);
+        // Opened or closed just now: the windows are drawn as they will stay.
+        self.follow_editing();
         if !offline {
             self.detached_windows(&ctx);
             self.floating_windows(&ctx);

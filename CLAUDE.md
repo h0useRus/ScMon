@@ -102,7 +102,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   `Screen.places` = when a screen is shown (names of ScMon's `Player.travel`; none = always); app.rs `follow_travel` turns to it,
   fade.rs fades from one to the other.
   The editor always works in the main window (`shown_screen`; a detached screen's own window shows it live), app.rs `place_table` = when each is shown;
-  a display that windows fill shows one of them at a time (`Layout::windows`, a tick goes over by `take_place`, `Places::nowhere` = without any).
+  a display that windows fill shows one of them at a time (`Layout::windows`, a tick goes over by `take_place`, `Places::nowhere` = without any), in one window (screens.rs `Windows`: another one would flash);
+  without the game the one edited last.
   profiles.rs the profiles: each a whole `Layout` in a file of the folder `profiles` next to the settings, which no longer hold it.
   devices.rs layouts for other screens: the dialog "Other screens", a layout in a phone's or tablet's size (`Layout.device`:
   only canvases, `Canvas::device`, open here only while edited), sending it by ScMon; each ScCoPilot says hello and takes
