@@ -1,7 +1,7 @@
 //! What is known of each vehicle's model, and its views (holograms, assets/ships): for every
 //! display, which only shows what it gets from here (`/vehicle/model`).
 
-use scmon_model::{ModelImages, VehicleModel};
+use scmon_model::{ModelImages, VehicleKind, VehicleModel};
 use sha2::{Digest as _, Sha256};
 
 include!(concat!(env!("OUT_DIR"), "/ships.rs"));
@@ -100,6 +100,41 @@ fn find(class: &str, name: &str) -> Option<(&'static str, bool)> {
         .or(sibling.map(|s| (s, false)))
 }
 
+/// The models that do not fly, by how their ids begin, and those that hover. All others are ships.
+const GROUND: &[&str] = &[
+    "anvl_ballista",
+    "anvl_centurion",
+    "anvl_spartan",
+    "argo_atls",
+    "argo_csv",
+    "drak_mule",
+    "grin_",
+    "rsi_lynx",
+    "rsi_ursa",
+    "tmbl_",
+];
+const GRAVLEV: &[&str] = &[
+    "cnou_hoverquad",
+    "drak_dragonfly",
+    "mrai_pulse",
+    "orig_x1",
+    "xian_nox",
+];
+
+/// What the player sits in, by the entity name of the seat (`RSI_Ursa_Rover_SCItem_Seat_Pilot_1072280396234`).
+/// `None` for a seat of no vehicle that we know.
+pub fn kind_by_seat(seat: &str) -> Option<VehicleKind> {
+    let (id, _) = find(seat, "")?;
+    let one_of = |all: &[&str]| all.iter().any(|s| id.starts_with(s));
+    Some(if one_of(GROUND) {
+        VehicleKind::Ground
+    } else if one_of(GRAVLEV) {
+        VehicleKind::Gravlev
+    } else {
+        VehicleKind::Spaceship
+    })
+}
+
 fn by_name(name: &str) -> Option<&'static str> {
     let name = name.trim();
     if name.is_empty() {
@@ -141,6 +176,38 @@ fn known(stem: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_seat_tells_what_it_is_in() {
+        use VehicleKind as K;
+        // As the game sent it (5.0), without any vehicle section.
+        let ursa = "RSI_Ursa_Rover_SCItem_Seat_Pilot_1072280396234";
+        assert_eq!(kind_by_seat(ursa), Some(K::Ground));
+        let corsair = "DRAK_Corsair_Seat_Pilot_932094968980";
+        assert_eq!(kind_by_seat(corsair), Some(K::Spaceship));
+        for (seat, kind) in [
+            ("TMBL_Cyclone_RN_Seat_Driver_1072280396234", K::Ground),
+            ("GRIN_ROC_SCItem_Seat_Driver_1072280396234", K::Ground),
+            ("DRAK_Dragonfly_Seat_Pilot_1072280396234", K::Gravlev),
+            ("XIAN_Nox_SCItem_Seat_Pilot_1072280396234", K::Gravlev),
+            ("ORIG_100i_Seat_Pilot_1072280396234", K::Spaceship),
+        ] {
+            assert_eq!(kind_by_seat(seat), Some(kind), "{seat}");
+        }
+        // A chair somewhere.
+        for seat in [
+            "",
+            "Driver",
+            "Seat_Bar_Stool_1072280396234",
+            "RSI_Chair_Seat_1",
+        ] {
+            assert_eq!(kind_by_seat(seat), None, "{seat}");
+        }
+        // Each name of the lists is one of a model.
+        for start in GROUND.iter().chain(GRAVLEV) {
+            assert!(INFO.lines().any(|l| l.starts_with(start)), "{start}");
+        }
+    }
 
     #[test]
     fn images_found_by_class_and_name() {
