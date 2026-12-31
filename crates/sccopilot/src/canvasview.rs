@@ -39,7 +39,7 @@ pub struct Editor {
     /// when let go too.
     place: Option<(String, u32, [f32; 4])>,
     /// The name being typed, and its screen.
-    name: Option<(String, String)>,
+    pub name: Option<(String, String)>,
     /// The button that removes the screen was pressed once.
     remove: Option<String>,
 }
@@ -498,7 +498,36 @@ impl CoPilot {
         let own = format!("{sid}.");
         self.mfd_pages.retain(|k, _| !k.starts_with(&own));
         self.foot_pages.retain(|k, _| !k.starts_with(&own));
-        self.editor = Editor::default();
+        // A name typed for another one is still to be applied ([Self::settle_name]).
+        self.editor = Editor {
+            name: self.editor.name.take(),
+            ..Default::default()
+        };
+    }
+
+    /// A name still being typed when the editor went on to another screen or was closed.
+    pub fn settle_name(&mut self) {
+        let screens = &self.settings.layout.screens;
+        let edited = self.edited_canvas().map(|si| &screens[si].id);
+        if self
+            .editor
+            .name
+            .as_ref()
+            .is_some_and(|n| edited != Some(&n.0))
+        {
+            self.apply_name();
+        }
+    }
+
+    /// The name being typed becomes that of its screen.
+    pub fn apply_name(&mut self) {
+        let screens = &self.settings.layout.screens;
+        if let Some((sid, name)) = self.editor.name.take()
+            && let Some(si) = screens.iter().position(|s| s.id == sid)
+            && name.trim() != self.screen_name(si)
+        {
+            self.apply_ops(vec![Op::Rename(si, name)]);
+        }
     }
 
     /// The canvas the editor works on.
@@ -766,13 +795,14 @@ impl CoPilot {
     /// The canvas's name, and the button that removes it (pressed twice).
     fn canvas_name(&mut self, ui: &mut egui::Ui, si: usize, sid: &str, ops: &mut Vec<Op>) {
         let now = self.screen_name(si);
-        let typed = self.editor.name.take().filter(|n| n.0 == sid);
+        // One typed for another canvas waits for [Self::settle_name].
+        let typed = self.editor.name.take_if(|n| n.0 == sid);
         let mut name = typed.map_or_else(|| now.clone(), |n| n.1);
         let sure = self.editor.remove.as_deref() == Some(sid);
         let last = self.settings.layout.screens.len() == 1;
         ui.horizontal(|ui| {
             let r = ui.add(sc_ui::text_field(&mut name).desired_width(150.0));
-            if r.has_focus() {
+            if r.has_focus() && self.editor.name.is_none() {
                 self.editor.name = Some((sid.to_string(), name));
             } else if r.lost_focus() && name.trim() != now {
                 ops.push(Op::Rename(si, name));

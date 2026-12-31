@@ -758,7 +758,7 @@ impl CoPilot {
 
     /// The editor opens with the screen last edited or chosen, else with the canvas that is to
     /// be seen now; closed, the main window has its screen of before again.
-    fn follow_editing(&mut self) {
+    pub(crate) fn follow_editing(&mut self) {
         if crate::MOBILE || self.editing == self.edited.is_some() {
             return;
         }
@@ -830,6 +830,7 @@ impl CoPilot {
     /// Changes to another profile; the present one is saved. One for a phone or tablet opens in
     /// the editor.
     pub fn use_profile(&mut self, name: &str) {
+        self.apply_name();
         settings::save(&self.settings);
         let read = crate::profiles::folder().and_then(|d| crate::profiles::read(&d, name));
         let Some(layout) = read else {
@@ -872,6 +873,8 @@ impl CoPilot {
             self.forget_canvas(&s.id);
         }
         self.editing = false;
+        self.edited = None;
+        self.editor.name = None;
         self.rename = None;
         self.menu_tab = None;
         self.by_hand = None;
@@ -1976,6 +1979,7 @@ impl eframe::App for CoPilot {
         self.follow_seat();
         self.follow_travel();
         self.follow_editing();
+        self.settle_name();
         self.keep_screen();
         self.keep_presence(ctx);
         self.leave_device_layout();

@@ -127,6 +127,11 @@ impl Places {
         self.all() || self.0.contains(t)
     }
 
+    /// Shown nowhere: the last tick was taken away.
+    pub fn none(&self) -> bool {
+        !self.all() && self.names().next().is_none()
+    }
+
     /// The names it has.
     pub fn names(&self) -> impl Iterator<Item = &Travel> {
         self.0.iter().filter(|t| t.name() != NOWHERE)
@@ -631,6 +636,26 @@ impl Layout {
         }
     }
 
+    /// Screen `s` was put somewhere by the player. Shown nowhere until then, it gets the events
+    /// that are free there, else all of them; on a display that it fills the others give way.
+    fn settle(&mut self, s: usize) {
+        if s >= self.screens.len() {
+            return;
+        }
+        let all = Travel::ALL;
+        if self.screens[s].places.none() {
+            let others = |o: &usize| *o != s && self.same_display(s, *o);
+            let others: Vec<usize> = (0..self.screens.len()).filter(others).collect();
+            let free = |t: &Travel| !others.iter().any(|o| self.screens[*o].places.has(t));
+            let free: Vec<Travel> = all.iter().filter(|t| free(t)).cloned().collect();
+            // None free is an empty list: everywhere.
+            self.screens[s].places = Places::of(free, &all);
+        }
+        let own = &self.screens[s].places;
+        let own: Vec<Travel> = all.iter().filter(|t| own.has(t)).cloned().collect();
+        self.take_place(s, &own, &all);
+    }
+
     /// `name`, or with a number when a screen has it.
     fn free_name(&self, name: &str) -> String {
         let taken = |n: &String| self.screens.iter().any(|s| s.name == *n);
@@ -727,6 +752,7 @@ impl Layout {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.detached = on;
                 }
+                self.settle(s);
             }
             Op::Float(id, on) => {
                 if !on {
@@ -744,6 +770,7 @@ impl Layout {
                     // With its title bar it does not fill it any more.
                     sc.display = sc.display.filter(|_| on);
                 }
+                self.settle(s);
             }
             Op::BlockOnTop(id, on) => {
                 if let Some(f) = self.floating.iter_mut().find(|f| f.id == id) {
@@ -764,13 +791,16 @@ impl Layout {
                             (old.on_top, old.window, old.display);
                     }
                     let there = |s: &&Screen| {
-                        s.canvas.is_some() && (s.detached, s.display) == (new.detached, new.display)
+                        // One in the main window may still have the display of before.
+                        s.canvas.is_some()
+                            && s.detached == new.detached
+                            && (!new.detached || s.display == new.display)
                     };
                     let there: Vec<&Screen> = self.screens.iter().filter(there).collect();
                     let free = |t: &Travel| !there.iter().any(|s| s.places.has(t));
                     let free: Vec<Travel> = Travel::ALL.into_iter().filter(free).collect();
                     if !free.is_empty() {
-                        new.places = Places::only(&free);
+                        new.places = Places::of(free, &Travel::ALL);
                     } else if new.detached {
                         new.places = Places::nowhere();
                     }
@@ -807,6 +837,7 @@ impl Layout {
                 if let Some(sc) = self.screens.get_mut(s) {
                     sc.display = None;
                 }
+                self.settle(s);
             }
             Op::Fill(s, at, pixels) => {
                 if let Some(sc) = self.screens.get_mut(s) {
@@ -814,12 +845,9 @@ impl Layout {
                     sc.on_top = Some(true);
                     sc.window = Some(at);
                     sc.display = Some(pixels);
-                    // What was shown there gives way to it.
-                    let all = Travel::ALL;
-                    let own = sc.places.clone();
-                    let own: Vec<Travel> = all.iter().filter(|t| own.has(t)).cloned().collect();
-                    self.take_place(s, &own, &all);
                 }
+                // What was shown there gives way to it.
+                self.settle(s);
             }
         }
         // A block that left every screen (its screen removed, swapped out to the tray) stops
@@ -1145,6 +1173,41 @@ mod tests {
         assert_eq!(back, l);
         l.apply(Op::Show(b, Travel::FOOT, true, all));
         assert_eq!(l.screens[b].places, Places::only(&[Travel::FOOT]));
+    }
+
+    #[test]
+    fn a_canvas_put_somewhere_is_shown_there() {
+        let (one, two) = ([0.0, 0.0, 1920.0, 720.0], [0.0, 720.0, 1920.0, 720.0]);
+        let canvas = || Canvas::new([1920.0, 720.0]);
+        let shown = |l: &Layout, s: usize| Travel::ALL.iter().all(|t| l.shown_at(s, t));
+        let mut l = Layout::default();
+        l.apply(Op::AddCanvas("A".into(), canvas(), None));
+        let a = l.screens.len() - 1;
+        let b = a + 1;
+        // Beside one in an ordinary window: for everywhere, made for no place.
+        l.apply(Op::Detach(a, true));
+        l.apply(Op::AddCanvas("B".into(), canvas(), Some(a)));
+        assert!(l.screens[b].places.all() && !l.screens[b].detached);
+        assert_eq!(l.turn_to(&Travel::SHIP_PILOT, None, 0), Some(0));
+        l.screens.pop();
+        // A copy on a display where all is taken waits; on another display it is shown.
+        l.apply(Op::Fill(a, one, one));
+        l.apply(Op::AddCanvas("B".into(), canvas(), Some(a)));
+        assert!(l.screens[b].places.none());
+        let waiting = l.clone();
+        l.apply(Op::Fill(b, two, two));
+        assert!(shown(&l, a) && shown(&l, b));
+        for op in [Op::Free(b), Op::Detach(b, false), Op::ScreenOnTop(b, false)] {
+            let mut l = waiting.clone();
+            l.apply(op);
+            assert!(shown(&l, a) && shown(&l, b));
+        }
+        // Back in its window on the display that another one has filled meanwhile.
+        l.apply(Op::Detach(a, false));
+        l.apply(Op::Fill(b, one, one));
+        assert!(shown(&l, b));
+        l.apply(Op::Detach(a, true));
+        assert!(shown(&l, a) && l.screens[b].places.none());
     }
 
     #[test]
