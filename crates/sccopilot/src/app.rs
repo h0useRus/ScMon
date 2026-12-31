@@ -773,7 +773,8 @@ impl CoPilot {
         if !self.editing {
             let before = self.edited.take().flatten();
             self.editor.canvas = screens.get(self.screen).map(|s| s.id.clone());
-            self.left = self.editor.canvas.clone();
+            let known = self.travel_now().is_some();
+            self.left = self.editor.canvas.clone().filter(|_| !known);
             if let Some(si) = before.as_ref().and_then(find) {
                 self.turn(si);
             }
@@ -819,13 +820,15 @@ impl CoPilot {
         self.screen = si;
     }
 
+    /// Where the game says the player is; `None` without it.
+    fn travel_now(&self) -> Option<Travel> {
+        let player = self.live.get::<Player>("player");
+        player.data.filter(|_| !player.meta.stale)?.travel
+    }
+
     /// Got in or out: the main window turns to a screen for it.
     pub(crate) fn follow_travel(&mut self) {
-        let player = self.live.get::<Player>("player");
-        let Some(travel) = player.data.filter(|_| !player.meta.stale) else {
-            return;
-        };
-        let Some(travel) = travel.travel else {
+        let Some(travel) = self.travel_now() else {
             return;
         };
         self.left = None;
@@ -1322,11 +1325,12 @@ impl CoPilot {
                 caption = format!("{caption}  {}", icon::ARROW_SQUARE_OUT);
             }
             let resp = self.tab(ui, shown == Some(si), glyph, &caption);
-            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", &sid));
             if resp.clicked() {
                 if detached && !self.editing {
-                    ui.ctx()
-                        .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+                    if let Some(vid) = self.windows.of(&sid) {
+                        ui.ctx()
+                            .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+                    }
                 } else {
                     self.select_screen(si);
                 }
@@ -2108,6 +2112,8 @@ impl eframe::App for CoPilot {
             crate::fade::draw(ui, veil);
         });
         self.apply_ops(ops);
+        // Opened or closed just now: the windows are drawn as they will stay.
+        self.follow_editing();
         if !offline {
             self.detached_windows(&ctx);
             self.floating_windows(&ctx);

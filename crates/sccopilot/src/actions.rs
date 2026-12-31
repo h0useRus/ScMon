@@ -237,6 +237,13 @@ mod tests {
         app.live.values.insert("player".into(), player);
         app.follow_travel();
         assert_eq!(app.open_windows()[si..], [true, false]);
+        // With the game its place counts at once.
+        app.editing = true;
+        app.follow_editing();
+        assert_eq!(app.open_windows()[si..], [false, true]);
+        app.editing = false;
+        app.follow_editing();
+        assert_eq!(app.open_windows()[si..], [true, false]);
 
         // Another profile while the editor is open: nothing of the screen of before.
         app.editing = true;

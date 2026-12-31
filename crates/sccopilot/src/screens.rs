@@ -58,8 +58,10 @@ impl Windows {
         }
     }
 
-    fn of(&self, id: &str) -> u64 {
-        self.open.get(id).map_or(0, |o| o.0)
+    /// The window of an open screen.
+    pub fn of(&self, id: &str) -> Option<egui::ViewportId> {
+        let n = self.open.get(id)?.0;
+        Some(egui::ViewportId::from_hash_of(("sccopilot-screen", n)))
     }
 }
 
@@ -696,7 +698,9 @@ impl CoPilot {
             if !open[si] {
                 continue;
             }
-            let vid = egui::ViewportId::from_hash_of(("sccopilot-screen", self.windows.of(&s.id)));
+            let Some(vid) = self.windows.of(&s.id) else {
+                continue;
+            };
             let title = format!("SC Co-Pilot · {}", names[si]);
             // A canvas may fill a small display.
             let least = if s.canvas.is_some() {
@@ -817,7 +821,10 @@ impl CoPilot {
         let passive = on_top;
         let told = self.passive.get(title);
         if told.is_none_or(|(p, at)| *p != passive || at.elapsed().as_millis() > 500) {
-            crate::platform::passive(title, passive);
+            // A window taken over has its new title from the next frame on.
+            if !crate::platform::passive(title, passive) {
+                return;
+            }
             // One that is switched off is waited for.
             if let Some(at) = display
                 && crate::platform::monitors().iter().any(|m| m.rect == at)

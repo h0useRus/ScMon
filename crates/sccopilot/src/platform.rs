@@ -226,9 +226,10 @@ pub fn borderless(_title: &str, _on: bool) -> bool {
 }
 
 /// The window of ours with this title does not become the active one when it is clicked or
-/// tapped (`on`), so the game keeps the keyboard; or it does again.
+/// tapped (`on`), so the game keeps the keyboard; or it does again. Returns whether the window
+/// was found.
 #[cfg(windows)]
-pub fn passive(title: &str, on: bool) {
+pub fn passive(title: &str, on: bool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         FindWindowW, GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_APPWINDOW,
         WS_EX_NOACTIVATE,
@@ -238,7 +239,7 @@ pub fn passive(title: &str, on: bool) {
     // SAFETY: the title lives here; the window is found by it and only its style changed.
     unsafe {
         let Ok(hwnd) = FindWindowW(PCWSTR::null(), PCWSTR(wide.as_ptr())) else {
-            return;
+            return false;
         };
         let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         // Such a window would leave the taskbar without the second style.
@@ -252,10 +253,13 @@ pub fn passive(title: &str, on: bool) {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
         }
     }
+    true
 }
 
 #[cfg(not(windows))]
-pub fn passive(_title: &str, _on: bool) {}
+pub fn passive(_title: &str, _on: bool) -> bool {
+    true
+}
 
 /// The window of ours with this title to this place (x, y, width, height in pixels), if it is
 /// not there.
