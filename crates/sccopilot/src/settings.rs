@@ -208,6 +208,10 @@ fn parse(text: &str) -> Option<Settings> {
 }
 
 pub fn save(s: &Settings) {
+    // A test must never touch the settings of whoever runs it.
+    if cfg!(test) {
+        return;
+    }
     let Some(p) = path() else { return };
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
