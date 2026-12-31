@@ -109,6 +109,13 @@ impl CoPilot {
             if matches!(op, Op::Show(..)) {
                 self.tabs.clear();
             }
+            // A window opened from the main one: it is to be seen, whatever was chosen for the
+            // game.
+            if self.only_with_game()
+                && matches!(op, Op::Detach(_, true) | Op::Float(_, true) | Op::Fill(..))
+            {
+                self.presence.called = true;
+            }
             changed |= self.settings.layout.apply(op);
             if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
                 self.forget_canvas(&id);
@@ -842,7 +849,11 @@ impl CoPilot {
         let mut moved: Vec<(String, [f32; 4])> = Vec::new();
         let main = self.tr("main-window");
         let mut todo = Vec::new();
+        let chosen = self.only_with_game();
         for f in self.settings.layout.floating.clone() {
+            if chosen && !self.floats_with_game(&f.id) {
+                continue;
+            }
             // Not "ScCoPilot · <name>" like a screen's window: a block and a screen may share a
             // name (Session), and the border is found by the window's title.
             let title = format!("{} · SC Co-Pilot", self.block_name(&f.id));

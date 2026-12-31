@@ -177,6 +177,10 @@ pub struct Screen {
     /// to it where the displays have different scales.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display: Option<[f32; 4]>,
+    /// Its window is shown when ScMon starts the app with the game, and only the windows of such
+    /// screens then ([crate::presence]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub with_game: bool,
     /// Shown only while the player is there.
     #[serde(skip_serializing_if = "Places::all")]
     pub places: Places,
@@ -367,6 +371,8 @@ pub enum Op {
     Fill(usize, [f32; 4], [f32; 4]),
     /// Screen `s`'s window moved or resized by hand: it no longer fills a display.
     Free(usize),
+    /// The screen's window is one of those shown when the app starts with the game, or not.
+    WithGame(usize, bool),
     /// Shows a screen at a place or not, of the places known; on a display that others fill too
     /// the tick goes over from them.
     Show(usize, Travel, bool, Vec<Travel>),
@@ -589,11 +595,21 @@ impl Layout {
     /// Which screens in windows of their own are open. A display that a window fills shows one of
     /// its screens: the one `edited`, else one made for the place before one for everywhere.
     pub fn windows(&self, travel: Option<&Travel>, edited: Option<usize>) -> Vec<bool> {
+        self.windows_of(travel, edited, |_| true)
+    }
+
+    /// The same of some of them, as if the others were not there.
+    pub fn windows_of(
+        &self,
+        travel: Option<&Travel>,
+        edited: Option<usize>,
+        counts: impl Fn(&Screen) -> bool,
+    ) -> Vec<bool> {
         let rank = |si: usize| {
             let s = &self.screens[si];
             let there = s.detached && travel.is_none_or(|t| s.places.has(t));
             match edited == Some(si) {
-                _ if !s.detached => None,
+                _ if !s.detached || !counts(s) => None,
                 true => Some(0),
                 false if !there => None,
                 false => Some(if s.places.all() { 2 } else { 1 }),
@@ -789,6 +805,7 @@ impl Layout {
                         new.detached = true;
                         (new.on_top, new.window, new.display) =
                             (old.on_top, old.window, old.display);
+                        new.with_game = old.with_game;
                     }
                     let there = |s: &&Screen| {
                         // One in the main window may still have the display of before.
@@ -831,6 +848,11 @@ impl Layout {
                     if on {
                         self.take_place(s, &[travel], &known);
                     }
+                }
+            }
+            Op::WithGame(s, on) => {
+                if let Some(sc) = self.screens.get_mut(s) {
+                    sc.with_game = on;
                 }
             }
             Op::Free(s) => {
