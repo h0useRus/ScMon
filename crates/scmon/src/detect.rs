@@ -6,7 +6,7 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -274,11 +274,14 @@ fn refresh_kind() -> ProcessRefreshKind {
     }
 }
 
-/// Polls every 2 s for the life of the app.
+/// Polls every 2 s for the life of the app, and faster for a while when the link breaks: the
+/// player may be leaving the game.
 pub async fn run(hub: Arc<Hub>) {
     let mut sys = System::new();
     let mut tail: Option<Tail> = None;
     let mut last_pid = None;
+    let mut linked = false;
+    let mut broke: Option<Instant> = None;
     loop {
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind());
         let game = hub.settings().game;
@@ -362,7 +365,15 @@ pub async fn run(hub: Arc<Hub>) {
                 });
             }
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        let hurry = broke.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
+        for _ in 0..if hurry && last_pid.is_some() { 1 } else { 5 } {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let now = hub.link().connected;
+            if std::mem::replace(&mut linked, now) && !now {
+                broke = Some(Instant::now());
+                break;
+            }
+        }
     }
 }
 
