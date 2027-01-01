@@ -540,6 +540,18 @@ fn cut_points(rect: Rect, cut: f32, diagonal: bool) -> Vec<Pos2> {
     ]
 }
 
+/// The outline of `rect` with the current skin's corners (`radius` as in [`fill_shape`]), for
+/// what is drawn up to its edges.
+pub fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
+    let corners = current().corners;
+    let (cut, diagonal) = match cut_of(corners, radius) {
+        Some(cut) => cut,
+        // Cut inside the rounding: too small to be told from it.
+        None => (radius_of(corners, radius) * 0.6, false),
+    };
+    cut_points(rect, cut, diagonal)
+}
+
 /// The cut in points and whether only a diagonal is cut; `None` for round and square corners.
 fn cut_of(corners: Corners, radius: f32) -> Option<(f32, bool)> {
     match corners {

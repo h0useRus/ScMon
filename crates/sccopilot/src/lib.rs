@@ -13,6 +13,7 @@ mod character;
 mod connect;
 mod crt;
 mod devices;
+mod emergency;
 mod fade;
 #[cfg(debug_assertions)]
 mod film;
