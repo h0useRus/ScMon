@@ -136,6 +136,7 @@ impl CoPilot {
 mod tests {
     use super::*;
     use crate::canvas::Canvas;
+    use crate::layout::Device;
 
     fn app() -> CoPilot {
         let ctx = egui::Context::default();
@@ -181,6 +182,23 @@ mod tests {
         // Another profile has none of them.
         app.take_layout(Layout::default());
         assert!(!app.changes.can(true) && !app.changes.can(false));
+    }
+
+    #[test]
+    fn the_device_goes_back_with_its_canvases() {
+        let mut app = app();
+        let device = |phone, size| Device {
+            phone,
+            size,
+            ..Default::default()
+        };
+        app.take_layout(Layout::for_device(device(true, [800.0, 360.0])));
+        let before = app.settings.layout.clone();
+        let tablet = device(false, [1200.0, 800.0]);
+        app.apply_ops(vec![Op::Device(tablet.clone())]);
+        assert_eq!(app.settings.layout.device, Some(tablet));
+        app.undo(true);
+        assert_eq!(app.settings.layout, before);
     }
 
     #[test]

@@ -909,11 +909,8 @@ impl CoPilot {
                     .color(col::muted())
                     .size(12.0),
             );
-            if let Some(size) = self.device_sizes(ui, c.size) {
-                // All its screens are shown on the same device.
-                for i in 0..self.settings.layout.screens.len() {
-                    ops.push(Op::Canvas(i, Edit::Size(size)));
-                }
+            if let Some(device) = self.device_sizes(ui, c.size) {
+                ops.push(Op::Device(device));
             }
             return;
         }

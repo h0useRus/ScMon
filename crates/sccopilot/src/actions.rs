@@ -256,12 +256,31 @@ mod tests {
             "meta": scmon_model::Meta::default(),
         });
         app.live.values.insert("system/status".into(), status);
-        assert!(app.screens_seen().iter().all(|s| *s));
+        app.follow_travel();
+        assert!(
+            app.travel.is_some(),
+            "a ScMon that starts looks for it first"
+        );
+        app.no_game = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(6));
+        app.follow_travel();
+        assert!(app.travel.is_none() && app.screens_seen().iter().all(|s| *s));
         app.show_instead(&foot);
         assert_eq!(app.open_windows()[si..], [false, true]);
         let ship = app.settings.layout.screens[si].id.clone();
         app.show_instead(&ship);
         assert_eq!(app.open_windows()[si..], [true, false]);
+        // Two on another display: each display keeps its own choice.
+        let there = [800.0, 0.0, 800.0, 600.0];
+        for (s, name) in [(si + 2, "C"), (si + 3, "D")] {
+            let canvas = crate::canvas::Canvas::new([800.0, 600.0]);
+            let l = &mut app.settings.layout;
+            l.apply(crate::layout::Op::AddCanvas(name.into(), canvas, None));
+            l.apply(crate::layout::Op::Fill(s, there, there));
+        }
+        let last = app.settings.layout.screens[si + 3].id.clone();
+        app.show_instead(&foot);
+        app.show_instead(&last);
+        assert_eq!(app.open_windows()[si..], [false, true, false, true]);
 
         // Another profile while the editor is open: nothing of the screen of before.
         app.editing = true;

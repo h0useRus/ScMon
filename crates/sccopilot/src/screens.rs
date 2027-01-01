@@ -169,9 +169,7 @@ impl CoPilot {
         let (before, part) = (self.settings.layout.clone(), Changes::part_of(&ops));
         // Asked for now, not when the player needs it. A phone asks for its own.
         let emergency = |op: &Op| matches!(op, Op::Canvas(_, Edit::Add(k, _)) if is_emergency(k));
-        if before.device.is_none() && ops.iter().any(emergency) && !self.may_emergency() {
-            self.ask_emergency();
-        }
+        let emergency = before.device.is_none() && ops.iter().any(emergency);
         for op in ops {
             let canvas = matches!(op, Op::AddCanvas(..));
             // Chosen anew where each is shown: what was used where before no longer counts.
@@ -195,6 +193,10 @@ impl CoPilot {
             if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
                 self.forget_canvas(&id);
             }
+        }
+        // The request looks for it in the layout.
+        if emergency && !self.may_emergency() {
+            self.ask_emergency();
         }
         if self.settings.layout != before {
             self.changes.keep(before, part, std::time::Instant::now());
