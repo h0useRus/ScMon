@@ -325,7 +325,8 @@ impl Finder {
                     .any(|d| d.and_then(|d| d.is_out()) == Some(true))
             }),
             landed: v.and_then(|v| v.is_landed).unwrap_or(false),
-            flying: f.is_some() && v.map(|v| v.kind) == Some(VehicleKind::Spaceship),
+            flying: f.is_some_and(gpws::over_ground)
+                && v.map(|v| v.kind) == Some(VehicleKind::Spaceship),
             terrain_m: s.threshold(Message::Terrain),
             too_low_m: s.threshold(Message::TooLowTerrain),
         });
