@@ -44,6 +44,7 @@ hint-enable-user-cfg = Telemetry is off. Add server.game.telemetry.enabled=1 to 
 hint-spawn-character = Waiting for telemetry: the game starts it once your character has spawned.
 hint-enable-actions = Game actions are off. Add server.game.telemetry.trigger.actions.enabled=1 to user.cfg.
 hint-enter-passphrase = The game refused the telemetry passphrase. Copy it from Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase and paste it on the Game page.
+hint-other-channel = The game runs, but not in the channel chosen on the Game page. Choose its channel there, or Auto.
 fix-user-cfg = Add the lines to user.cfg
 fix-passphrase = Enter the passphrase
 msg-cfg-set = user.cfg updated. Restart the game.

@@ -125,7 +125,7 @@ function setStatus(s) {
 
 function setClient(c) {
   const el = document.getElementById("client");
-  if (!c.running) { el.textContent = "Star Citizen is not running."; return; }
+  if (!c.running) { el.textContent = c.other_channel ? `Star Citizen runs in ${c.other_channel}, but SC Monitor is set to follow another channel.` : "Star Citizen is not running."; return; }
   const caps = c.capabilities.actions === true ? "read & control" : c.capabilities.actions === false ? "read-only (actions off)" : "probing";
   const hints = {
     enable_user_cfg: "Telemetry is off: add server.game.telemetry.enabled=1 to user.cfg of this channel (SC Monitor settings can do it).",

@@ -33,6 +33,13 @@ pub const OK: Color32 = Color32::from_rgb(0x3f, 0xd0, 0x7a);
 pub const WARN: Color32 = Color32::from_rgb(0xf2, 0xa9, 0x3b);
 /// Warning / emergency.
 pub const BAD: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
+/// How high a load is, from normal to critical: the same in every skin, as on any computer.
+pub const LOAD: [Color32; 4] = [
+    OK,
+    Color32::from_rgb(0xf5, 0xe0, 0x42),
+    Color32::from_rgb(0xff, 0x8f, 0x1f),
+    BAD,
+];
 pub const GRAY: Color32 = Color32::from_rgb(0x6b, 0x77, 0x85);
 /// Navigation markers the player sets (heading marker), purple like a mission marker.
 pub const MARKER: Color32 = Color32::from_rgb(0xb4, 0x6c, 0xff);

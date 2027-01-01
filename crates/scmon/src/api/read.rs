@@ -50,7 +50,7 @@ reads! {
     system_status: "/system/status", "System", SystemStatus, system_status,
         "Tray state (gray: game not running, blue: no telemetry, green: telemetry flows, red: error), frame rate, uptime.";
     system_client: "/system/client", "System", ClientInfo, system_client,
-        "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `enable_user_cfg` (Game Telemetry in the game's options, or server.game.telemetry.enabled=1 in user.cfg), `enter_passphrase` (5.0+: the game refused the passphrase; copy it from Options > Comms, FOIP, VR & Head Tracking into SC Monitor's Game settings), `spawn_character`, `enable_actions`.";
+        "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `enable_user_cfg` (Game Telemetry in the game's options, or server.game.telemetry.enabled=1 in user.cfg), `enter_passphrase` (5.0+: the game refused the passphrase; copy it from Options > Comms, FOIP, VR & Head Tracking into SC Monitor's Game settings), `spawn_character`, `enable_actions`, `other_channel` (a game runs in `other_channel`, but SC Monitor is set to follow another one, `follows`).";
     system_forwarding: "/system/forwarding", "System", ForwardingStatus, system_forwarding,
         "Forwarding to a remote site and OSC: counters and the last error.";
     session: "/session", "Session", Session, session, "Game state, menu, game mode, shard.";

@@ -39,6 +39,20 @@ pub struct SystemStatus {
     pub units: crate::Units,
 }
 
+/// How high a load or a temperature is, for a display to color: green, yellow, orange, red.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum UsageLevel {
+    Normal,
+    /// From 70 (percent, or °C).
+    Elevated,
+    /// From 80.
+    High,
+    /// From 90.
+    Critical,
+}
+
 /// `/system/usage`: what the computer SC Monitor runs on uses, and the game of it. Loads are of the
 /// whole: 1 is every core busy.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -50,8 +64,10 @@ pub struct SystemUsage {
     /// Since the system started.
     pub uptime_s: Option<u64>,
     pub cpu_ratio: Option<f32>,
+    pub cpu_level: Option<UsageLevel>,
     pub memory_used_mb: Option<u32>,
     pub memory_total_mb: Option<u32>,
+    pub memory_level: Option<UsageLevel>,
     pub gpu: GpuUsage,
     /// `null` while no game runs.
     pub game: Option<GameUsage>,
@@ -66,6 +82,7 @@ pub struct GpuUsage {
     pub memory_used_mb: Option<u32>,
     pub memory_total_mb: Option<u32>,
     pub temperature_c: Option<f32>,
+    pub temperature_level: Option<UsageLevel>,
     /// Of what the card may draw.
     pub power_ratio: Option<f32>,
     pub fan_rpm: Option<u32>,
@@ -76,8 +93,11 @@ pub struct GpuUsage {
 #[serde(default)]
 pub struct GameUsage {
     pub cpu_ratio: Option<f32>,
+    pub cpu_level: Option<UsageLevel>,
     /// The memory it holds in RAM.
     pub memory_mb: u32,
+    /// By its share of all the memory.
+    pub memory_level: Option<UsageLevel>,
     /// Windows only.
     pub gpu_ratio: Option<f32>,
     /// Since the game started.
@@ -102,6 +122,10 @@ pub struct ClientInfo {
     pub exe_path: Option<String>,
     /// LIVE, PTU, EPTU, TECH-PREVIEW, HOTFIX... (the install folder's name).
     pub channel: Option<String>,
+    /// Which client SC Monitor is set to follow.
+    pub follows: Option<crate::ChannelChoice>,
+    /// A game runs in this channel, but SC Monitor is set to follow another one.
+    pub other_channel: Option<String>,
     /// Game version from Game.log (`5.0.205`...).
     pub version: Option<String>,
     /// Build / changelist from Game.log.
