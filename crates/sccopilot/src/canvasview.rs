@@ -393,7 +393,7 @@ impl CoPilot {
             if resp.drag_stopped()
                 && let Some((_, id, _, now)) = self.editor.held.take()
             {
-                ops.push(Op::Canvas(si, Edit::Place(id, place(now))));
+                ops.push(Op::Canvas(si, Edit::Drop(id, place(now))));
             }
         }
         let chosen = self

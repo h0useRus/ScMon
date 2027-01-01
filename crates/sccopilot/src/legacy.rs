@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::canvas::{BUILT_IN, BUILT_IN_SIZE, Canvas, GAP, MFD};
+use crate::canvas::{BUILT_IN, BUILT_IN_SIZE, Canvas, GAP, MFD, SIDES, sizes};
 use crate::layout::{Layout, Screen};
 use crate::ship::MFD_BAR;
 
@@ -97,16 +97,8 @@ fn put(c: &mut Canvas, block: &str, [x, y, w, h]: [f32; 4]) {
     c.push(MFD, page, at);
 }
 
-/// The columns as a canvas: everything where it was.
-fn canvas(s: &Screen) -> Canvas {
-    let [w, h] = BUILT_IN_SIZE;
-    // A built-in one was always in this shape, another one filled its window.
-    let own = s.window.filter(|_| s.detached && was(&s.id).is_empty());
-    let w = match own {
-        Some([_, _, ww, wh]) if ww > 1.0 && wh > 1.0 => (h * ww / wh).clamp(600.0, 4000.0).round(),
-        _ => w,
-    };
-    let mut c = Canvas::new([w, h]);
+/// Where each block was on a screen of this size.
+fn cells(s: &Screen, [w, h]: [f32; 2]) -> Vec<(&String, [f32; 4])> {
     let mut at = Vec::new();
     let columns: f32 = s.columns.iter().map(|c| sane(c.width)).sum();
     let wide = w - GAP * (s.columns.len() + 1) as f32;
@@ -130,6 +122,35 @@ fn canvas(s: &Screen) -> Canvas {
         }
         x += cw + GAP;
     }
+    at
+}
+
+/// The columns as a canvas: everything where it was.
+fn canvas(s: &Screen) -> Canvas {
+    let [w, h] = BUILT_IN_SIZE;
+    // A built-in one was always in this shape, another one filled its window.
+    let own = s.window.filter(|_| s.detached && was(&s.id).is_empty());
+    let w = match own {
+        Some([_, _, ww, wh]) if ww > 1.0 && wh > 1.0 => (h * ww / wh).clamp(600.0, 4000.0).round(),
+        _ => w,
+    };
+    // As large as it takes for none to be under its least size, in the same shape.
+    let mut size = [w, h];
+    let mut at = cells(s, size);
+    for _ in 0..20 {
+        let short = |(b, r): &(&String, [f32; 4])| {
+            let kind = if b.starts_with("mfd-") { MFD } else { b };
+            let least = sizes(kind).map_or([0.0; 2], |s| s.0);
+            (least[0] / r[2].max(1.0)).max(least[1] / r[3].max(1.0))
+        };
+        let k = at.iter().map(short).fold(0.0, f32::max);
+        if k <= 1.0 || size[0].max(size[1]) * k > SIDES.1 {
+            break;
+        }
+        size = size.map(|v| (v * k).ceil());
+        at = cells(s, size);
+    }
+    let mut c = Canvas::new(size);
     // The MFDs first: they keep their numbers on the MFD screen.
     at.sort_by_key(|(b, _)| !b.starts_with("mfd-"));
     for (b, r) in at {
@@ -331,6 +352,37 @@ mod tests {
         assert_eq!(kinds(&l.screens[2]), ["shard-stats"]);
         assert_eq!(kinds(&l.screens[3]), ["emotes"]);
         assert!(kinds(&l.screens[4]).is_empty());
+    }
+
+    #[test]
+    fn narrow_columns_come_out_side_by_side() {
+        let column = |b: &str| {
+            format!(
+                "[[screens.columns]]\nwidth = 0.33\n\
+                 rows = [{{ height = 0.3, blocks = [\"{b}\"] }}, \
+                 {{ height = 0.7, blocks = [\"emotes\", \"mfd-1\"] }}]\n"
+            )
+        };
+        let l = read(&format!(
+            "[[screens]]\nid = \"screen-1\"\n{}{}{}",
+            column("live-charts"),
+            column("shard-stats"),
+            column("session-info")
+        ));
+        let c = &l
+            .screens
+            .iter()
+            .find(|s| s.id == "screen-1")
+            .unwrap()
+            .canvas;
+        assert_eq!(c.elements.len(), 9);
+        for (i, a) in c.elements.iter().enumerate() {
+            for b in &c.elements[i + 1..] {
+                let (a, b) = (a.rect, b.rect);
+                let hit = |k: usize| a[k] + 0.1 < b[k] + b[k + 2] && b[k] + 0.1 < a[k] + a[k + 2];
+                assert!(!(hit(0) && hit(1)), "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

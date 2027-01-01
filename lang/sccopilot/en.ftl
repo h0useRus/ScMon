@@ -122,6 +122,7 @@ no-vehicle = Not in a vehicle
 no-data = No data
 tel-shards-none = No shards yet: SC Monitor records them while you play.
 tel-shards-old = This SC Monitor does not record the shards yet: update it.
+tel-debug-off = Switch on Debug Info in the game: Options > Comms, FOIP, VR & Head Tracking
 tel-no-debug = No FPS, ping or network data from the game: switch on Debug Info in Options > Comms, FOIP, VR & Head Tracking (or add server.game.telemetry.debug.displayinfo = 1 to user.cfg).
 not-available = not available
 vehicle = Vehicle

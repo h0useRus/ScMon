@@ -289,6 +289,9 @@ pub struct Element {
     /// A panel's name; empty: none is shown.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// The panel it lies on and goes with; 0: none.
+    #[serde(skip_serializing_if = "none")]
+    pub on: u32,
     /// x, y, width, height.
     pub rect: [f32; 4],
 }
@@ -301,12 +304,18 @@ pub struct Canvas {
     pub elements: Vec<Element>,
 }
 
+fn none(on: &u32) -> bool {
+    *on == 0
+}
+
 /// A change made in the editor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
     /// A new element of this kind, its middle here (or where there is room).
     Add(String, Option<[f32; 2]>),
     Place(u32, [f32; 4]),
+    /// The same with the pointer: a panel takes what it is put under.
+    Drop(u32, [f32; 4]),
     Page(u32, MfdPage),
     FootPage(u32, MfdPage),
     /// A panel's name.
@@ -586,13 +595,16 @@ impl Canvas {
 
     pub(crate) fn push(&mut self, kind: &str, page: &str, rect: [f32; 4]) -> u32 {
         let title = if kind == PANEL { PANEL_TITLE } else { "" };
-        self.insert(Element {
+        let id = self.insert(Element {
             kind: kind.into(),
             page: page.into(),
             title: title.into(),
             rect: fit(kind, rect, self.size),
             ..Default::default()
-        })
+        });
+        self.settle(id);
+        self.claim(id);
+        id
     }
 
     /// Puts it in front with a number of its own, a panel in front of the panels.
@@ -607,20 +619,77 @@ impl Canvas {
         id
     }
 
-    /// What lies on panel `id` as a whole and goes with it, in order.
+    /// What lies on panel `id` and goes with it, in order.
     pub fn carried(&self, id: u32) -> Vec<u32> {
-        let Some(at) = self.elements.iter().position(|e| e.id == id) else {
-            return Vec::new();
+        let mut with = std::collections::HashSet::from([id]);
+        // Panels on panels: until none is added.
+        while self
+            .elements
+            .iter()
+            .any(|e| with.contains(&e.on) && with.insert(e.id))
+        {}
+        let all = self.elements.iter().map(|e| e.id);
+        all.filter(|e| *e != id && with.contains(e)).collect()
+    }
+
+    /// Element `id` belongs to the smallest panel it lies on as a whole; of two alike to the one
+    /// it was on.
+    fn settle(&mut self, id: u32) {
+        let Some(i) = self.elements.iter().position(|e| e.id == id) else {
+            return;
         };
-        let panel = &self.elements[at];
-        if panel.kind != PANEL {
-            return Vec::new();
+        let e = &self.elements[i];
+        let with = self.carried(id);
+        let area = |e: &Element| e.rect[2] * e.rect[3];
+        let under = |p: &&Element| {
+            let larger = e.kind != PANEL || p.id == e.on || area(p) > area(e) + 1.0;
+            p.kind == PANEL
+                && p.id != id
+                && larger
+                && !with.contains(&p.id)
+                && within(e.rect, p.rect)
+        };
+        // From the front: the first of several as small.
+        let on = self.elements.iter().rev().filter(under).min_by(|a, b| {
+            let by = area(a).total_cmp(&area(b));
+            by.then((a.id != e.on).cmp(&(b.id != e.on)))
+        });
+        self.elements[i].on = on.map_or(0, |p| p.id);
+    }
+
+    /// Panel `id`, new, sized or put somewhere: it takes what lies on it and is on no other
+    /// panel (but the one it is on itself), and leaves what does not.
+    fn claim(&mut self, id: u32) {
+        let Some(p) = self.get(id).filter(|p| p.kind == PANEL).cloned() else {
+            return;
+        };
+        let mut left = Vec::new();
+        for e in self.elements.iter_mut().filter(|e| e.id != id) {
+            let smaller = e.kind != PANEL || e.rect[2] * e.rect[3] + 1.0 < p.rect[2] * p.rect[3];
+            let inside = within(e.rect, p.rect);
+            if e.on == id && !inside {
+                left.push(e.id);
+            } else if e.on == p.on && smaller && inside {
+                e.on = id;
+            }
         }
-        let on = |(i, e): &(usize, &Element)| {
-            (e.kind != PANEL || *i > at) && e.id != id && within(e.rect, panel.rect)
-        };
-        let all = self.elements.iter().enumerate();
-        all.filter(on).map(|(_, e)| e.id).collect()
+        for e in left {
+            self.settle(e);
+        }
+    }
+
+    /// Panels under the rest, each followed by the panels on it.
+    fn arrange(&mut self) {
+        let old = std::mem::take(&mut self.elements);
+        let (panels, rest): (Vec<_>, Vec<_>) = old.into_iter().partition(|e| e.kind == PANEL);
+        let mut next: Vec<u32> = vec![0];
+        while let Some(on) = next.pop() {
+            self.elements
+                .extend(panels.iter().find(|p| p.id == on).cloned());
+            let there = panels.iter().rev().filter(|p| p.on == on);
+            next.extend(there.map(|p| p.id));
+        }
+        self.elements.extend(rest);
     }
 
     pub fn get(&self, id: u32) -> Option<&Element> {
@@ -635,7 +704,6 @@ impl Canvas {
             .map(|v| v.clamp(SIDES.0, SIDES.1));
         self.size = size;
         self.elements.retain(|e| sizes(&e.kind).is_some());
-        self.elements.sort_by_key(|e| e.kind != PANEL);
         let mut seen = std::collections::HashSet::new();
         let mut next = self.elements.iter().map(|e| e.id).max().unwrap_or(0);
         for e in &mut self.elements {
@@ -646,6 +714,28 @@ impl Canvas {
             }
             e.rect = fit(&e.kind, e.rect, size);
         }
+        // Only panels that are there, and none on itself by way of others.
+        let on: std::collections::HashMap<u32, u32> = self
+            .elements
+            .iter()
+            .filter(|e| e.kind == PANEL)
+            .map(|e| (e.id, e.on))
+            .collect();
+        for e in &mut self.elements {
+            let mut up = e.on;
+            let mut steps = 0;
+            while up != 0 && steps <= on.len() {
+                match on.get(&up) {
+                    Some(next) => up = *next,
+                    None => break,
+                }
+                steps += 1;
+            }
+            if up != 0 {
+                e.on = 0;
+            }
+        }
+        self.arrange();
     }
 
     /// Where a new element of this kind goes with its middle at `at`, snapped.
@@ -764,6 +854,10 @@ impl Canvas {
                     self.push(&kind, "", r);
                 }
             }
+            Edit::Drop(id, r) => {
+                self.apply(Edit::Place(id, r));
+                self.claim(id);
+            }
             Edit::Place(id, r) => {
                 let Some(i) = self.elements.iter().position(|e| e.id == id) else {
                     return;
@@ -771,7 +865,8 @@ impl Canvas {
                 let old = self.elements[i].rect;
                 let new = fit(&self.elements[i].kind, r, size);
                 // Moved, not sized: what lies on a panel goes with it.
-                if (2..4).all(|k| (old[k] - new[k]).abs() < 0.01) {
+                let moved = (2..4).all(|k| (old[k] - new[k]).abs() < 0.01);
+                if moved {
                     let with = self.carried(id);
                     for e in self.elements.iter_mut().filter(|e| with.contains(&e.id)) {
                         e.rect[0] += new[0] - old[0];
@@ -779,6 +874,10 @@ impl Canvas {
                     }
                 }
                 self.elements[i].rect = new;
+                self.settle(id);
+                if !moved {
+                    self.claim(id);
+                }
             }
             Edit::Title(id, title) => {
                 if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
@@ -804,29 +903,49 @@ impl Canvas {
                 let d = 2.0 * GAP;
                 e.rect = fit(&e.kind, [x + d, y + d, w, h], size);
                 let (dx, dy) = (e.rect[0] - x, e.rect[1] - y);
-                self.insert(e);
+                let copy = self.insert(e);
+                // Each on the copy of its own panel: panels come first.
+                let mut copies = std::collections::HashMap::from([(id, copy)]);
                 for id in with {
                     if let Some(mut e) = self.get(id).cloned() {
                         e.rect[0] += dx;
                         e.rect[1] += dy;
-                        self.insert(e);
+                        e.on = copies.get(&e.on).copied().unwrap_or(copy);
+                        copies.insert(id, self.insert(e));
                     }
                 }
+                self.settle(copy);
             }
             Edit::Front(id) => {
                 if let Some(i) = self.elements.iter().position(|e| e.id == id) {
                     let e = self.elements.remove(i);
                     self.elements.push(e);
-                    // Panels stay under the rest.
-                    self.elements.sort_by_key(|e| e.kind != PANEL);
                 }
             }
-            Edit::Remove(id) => self.elements.retain(|e| e.id != id),
+            Edit::Remove(id) => {
+                let on = self.get(id).map_or(0, |e| e.on);
+                self.elements.retain(|e| e.id != id);
+                for e in self.elements.iter_mut().filter(|e| e.on == id) {
+                    e.on = on;
+                }
+            }
             Edit::Size(to) => {
+                // Too small for what is on it: all of it smaller, so that nothing comes to lie
+                // over another.
+                let k = (0..2).fold(1.0_f32, |k, i| {
+                    let ends = self.elements.iter().map(|e| e.rect[i] + e.rect[i + 2]);
+                    k.min(to[i].max(SIDES.0) / ends.fold(1.0, f32::max))
+                });
+                if k < 0.9999 {
+                    for e in &mut self.elements {
+                        e.rect = e.rect.map(|v| v * k);
+                    }
+                }
                 self.size = to;
                 self.normalize();
             }
         }
+        self.arrange();
     }
 }
 
@@ -969,6 +1088,82 @@ mod tests {
         c.apply(Edit::Add(PANEL.into(), None));
         c.apply(Edit::Add("ship.gear".into(), None));
         assert_eq!(c.carried(1), [2]);
+    }
+
+    #[test]
+    fn an_element_belongs_to_one_panel() {
+        let at = |c: &Canvas, id| c.get(id).unwrap().rect;
+        // The copy of a panel lies over what is on the first one, and leaves it there.
+        let mut c = Canvas::built_in("mfds").unwrap();
+        let panel = c.elements.iter().find(|e| e.kind == PANEL).unwrap().id;
+        let first = c.carried(panel);
+        assert_eq!(first.len(), 16);
+        c.apply(Edit::Copy(panel));
+        let copy = c.elements.iter().rfind(|e| e.kind == PANEL).unwrap().id;
+        assert!(copy != panel && c.carried(copy).len() == 16);
+        let before: Vec<_> = first.iter().map(|id| at(&c, *id)).collect();
+        let [x, y, w, h] = at(&c, copy);
+        c.apply(Edit::Drop(copy, [x, y - 300.0, w, h]));
+        let after: Vec<_> = first.iter().map(|id| at(&c, *id)).collect();
+        assert_eq!(before, after);
+        assert_eq!(c.carried(panel), first);
+
+        // With the keys it goes past a button; put over it, it takes it.
+        let mut c = Canvas::new([1000.0, 700.0]);
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Add(PANEL.into(), None));
+        c.apply(Edit::Place(1, [500.0, 300.0, 160.0, 80.0]));
+        c.apply(Edit::Place(2, [0.0, 200.0, 420.0, 240.0]));
+        for x in 0..50 {
+            c.apply(Edit::Place(2, [x as f32 * 10.0, 200.0, 420.0, 240.0]));
+        }
+        assert_eq!(at(&c, 1), [500.0, 300.0, 160.0, 80.0]);
+        c.apply(Edit::Drop(2, [400.0, 200.0, 420.0, 240.0]));
+        assert_eq!(c.carried(2), [1]);
+    }
+
+    #[test]
+    fn a_panel_on_a_panel_stays_over_it() {
+        let mut c = Canvas::new([1000.0, 700.0]);
+        c.apply(Edit::Add(PANEL.into(), None));
+        c.apply(Edit::Place(1, [50.0, 50.0, 200.0, 150.0]));
+        c.apply(Edit::Add("ship.gear".into(), None));
+        c.apply(Edit::Drop(2, [60.0, 90.0, 160.0, 80.0]));
+        // A large one put under it.
+        c.apply(Edit::Add(PANEL.into(), None));
+        c.apply(Edit::Drop(3, [10.0, 10.0, 600.0, 500.0]));
+        let ids = |c: &Canvas| c.elements.iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!((ids(&c), c.carried(3)), (vec![3, 1, 2], vec![1, 2]));
+        assert_eq!(c.carried(1), [2]);
+        c.apply(Edit::Front(3));
+        assert_eq!(ids(&c), [3, 1, 2]);
+        c.apply(Edit::Copy(3));
+        assert_eq!(ids(&c), [3, 1, 4, 5, 2, 6]);
+        assert_eq!((c.carried(4), c.carried(5)), (vec![5, 6], vec![6]));
+        let mut same = c.clone();
+        same.normalize();
+        assert_eq!(same, c);
+        // Without the small one the button is on the large one.
+        c.apply(Edit::Remove(1));
+        assert_eq!(c.carried(3), [2]);
+        // Saved wrongly: a panel on itself, one that is gone.
+        c.elements[0].on = c.elements[0].id;
+        c.elements.last_mut().unwrap().on = 77;
+        let n = c.elements.len();
+        c.normalize();
+        assert!(c.elements.len() == n && c.elements[0].on == 0);
+        assert_eq!(c.elements.last().unwrap().on, 0);
+    }
+
+    #[test]
+    fn a_built_in_screen_on_a_low_display() {
+        for id in BUILT_IN {
+            let mut c = Canvas::built_in(id).unwrap();
+            c.apply(Edit::Size([2560.0, 720.0]));
+            inside(&c);
+            c.elements.retain(|e| e.kind != PANEL);
+            apart(&c);
+        }
     }
 
     #[test]
