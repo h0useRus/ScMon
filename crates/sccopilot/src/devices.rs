@@ -385,7 +385,8 @@ impl CoPilot {
 
     /// The sizes of the known devices and the common ones, for the canvas in the editor; the one
     /// chosen.
-    pub(crate) fn device_sizes(&self, ui: &mut egui::Ui, now: [f32; 2]) -> Option<Device> {
+    pub(crate) fn device_sizes(&self, ui: &mut egui::Ui) -> Option<Device> {
+        let now = self.settings.layout.device.as_ref().map(|d| d.size);
         let mut chosen = None;
         let own = self
             .devices
@@ -409,7 +410,10 @@ impl CoPilot {
         for (name, device) in own.chain(common).collect::<Vec<_>>() {
             let [w, h] = device.size;
             let text = format!("{}  {name}  {w:.0} × {h:.0}", glyph(device.phone));
-            if ui.selectable_label(now == device.size, text).clicked() {
+            if ui
+                .selectable_label(now == Some(device.size), text)
+                .clicked()
+            {
                 chosen = Some(device);
             }
         }
@@ -502,9 +506,6 @@ impl CoPilot {
         // Where the windows are on the other computer says nothing here.
         for s in &mut layout.screens {
             (s.window, s.display) = (None, None);
-        }
-        for f in &mut layout.floating {
-            f.window = None;
         }
         // The next version of one that came before takes its place.
         let name = self.settings.received.get(sent).cloned();

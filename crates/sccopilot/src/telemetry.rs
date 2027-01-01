@@ -690,6 +690,26 @@ impl CoPilot {
             (Rect::from_min_max(top, inner.max), KEEP)
         };
         chart(p, cr, s, slots, top_of(m, s, slots), color, !low);
+        // Why the game's own values are not there.
+        if i < LIVE && now.is_none() && !low && self.no_debug() {
+            let font = FontId::proportional((fs * 0.7).max(9.0));
+            let text = self.tr("tel-debug-off");
+            let text = p.layout(text, font, col::text(), cr.width() - 8.0);
+            let at = cr.center() - text.size() / 2.0;
+            p.with_clip_rect(cr.intersect(p.clip_rect()))
+                .galley(at, text, col::text());
+        }
+    }
+
+    /// The game sends its telemetry, but not what its Debug Info option adds.
+    fn no_debug(&self) -> bool {
+        let status = self.live.data::<SystemStatus>("system/status");
+        status.is_some_and(|s| s.telemetry_connected)
+            && self
+                .live
+                .data::<Performance>("session/performance")
+                .is_none()
+            && self.live.data::<Network>("session/network").is_none()
     }
 
     /// By how high ScMon says it is, else the metric's own; `now`: its value.
@@ -820,11 +840,7 @@ impl CoPilot {
     pub fn live_charts(&mut self, ui: &mut egui::Ui) {
         let perf = self.live.data::<Performance>("session/performance");
         let net = self.live.data::<Network>("session/network");
-        let linked = self
-            .live
-            .data::<SystemStatus>("system/status")
-            .is_some_and(|s| s.telemetry_connected);
-        let no_debug = (linked && perf.is_none() && net.is_none()).then(|| self.tr("tel-no-debug"));
+        let no_debug = self.no_debug().then(|| self.tr("tel-no-debug"));
         let mut chosen = self.chart.min(LIVE - 1);
         cell_card(ui, "LIVE", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();

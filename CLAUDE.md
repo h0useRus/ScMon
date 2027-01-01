@@ -98,10 +98,11 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
 - crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, INTERACTION, TELEMETRY; only blocks with
   real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
-  app.rs shell, layout.rs the user's screens (columns > rows > blocks, editor ops, saved in settings; blocks in a row
-  weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
-  viewports), widgets.rs painter widgets.
-  canvas.rs a canvas, a screen of the user's with elements placed freely (`Screen.canvas`): MFDs (always square, each its
+  app.rs shell, layout.rs the user's screens (every one a canvas, the built-in ones too; editor ops), screens.rs their changes,
+  the editor's bar and own windows (egui immediate viewports), widgets.rs painter widgets. legacy.rs takes over layouts
+  saved before that (columns > rows > blocks, hidden and floating blocks: only read; the profile's file is kept as `.toml.old`).
+  canvas.rs a canvas, elements placed freely (`Screen.canvas`), `built_in` = the three that come with the app, made of single
+  elements on panels (`PANEL`: a frame with the user's name for it, always under the others; what lies on it moves and is copied with it): MFDs (always square, each its
   own default page in a vehicle and on foot: `Element.page`, `foot_page`), the blocks, single buttons, lamps, charts, the same values as numbers only (`number.*`), the instruments (`flight.*`), the computer (usage.rs, asked only while shown), more times (`time.*`), the game's other actions (interaction.rs `MORE`, lit where the telemetry knows the switch), the clock, the cards of session-info and the parts of the BIOMETRICS, PLAYER and WEAPONS pages (bio.rs, playerview.rs `part`, weaponsview.rs `one_weapons`), each as often as wanted; snapping, the `wide` template;
   `Screen.places` = when a screen is shown (names of ScMon's `Player.travel`; none = always); app.rs `follow_travel` turns to it,
   fade.rs fades from one to the other.

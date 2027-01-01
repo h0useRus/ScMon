@@ -9,8 +9,8 @@ use crate::layout::{Layout, Op};
 
 /// As many steps back.
 const STEPS: usize = 100;
-/// Changes of one kind this soon after each other are one step: an arrow key held down, a gap
-/// being dragged.
+/// Changes of one kind this soon after each other are one step: an arrow key held down, a
+/// name being typed.
 const TOGETHER: Duration = Duration::from_millis(600);
 
 #[derive(Default)]
@@ -24,9 +24,8 @@ pub struct Changes {
 /// What a change that comes in many small parts is a part of.
 fn part(ops: &[Op]) -> Option<String> {
     match ops {
-        [Op::ResizeColumn(s, c, _)] => Some(format!("column {s} {c}")),
-        [Op::ResizeRow(s, c, r, _)] => Some(format!("row {s} {c} {r}")),
         [Op::Canvas(s, Edit::Place(id, _))] => Some(format!("place {s} {id}")),
+        [Op::Canvas(s, Edit::Title(id, _))] => Some(format!("title {s} {id}")),
         _ => None,
     }
 }
@@ -67,11 +66,6 @@ impl Changes {
             let same = now.screens.iter().find(|n| n.id == s.id);
             if let Some(n) = same.filter(|n| n.detached == s.detached && n.display == s.display) {
                 s.window = n.window;
-            }
-        }
-        for f in &mut l.floating {
-            if let Some(n) = now.floating.iter().find(|n| n.id == f.id) {
-                f.window = n.window;
             }
         }
         Some(l)
@@ -119,12 +113,12 @@ impl CoPilot {
             .iter()
             .filter(|n| {
                 let s = screens.iter().find(|s| s.id == n.id);
-                n.canvas.is_some() && s.is_none_or(|s| s.canvas != n.canvas)
+                s.is_none_or(|s| s.canvas != n.canvas)
             })
-            .map(|n| format!("{}.", n.id))
+            .map(|n| n.id.clone())
             .collect();
-        for pages in [&mut self.mfd_pages, &mut self.foot_pages] {
-            pages.retain(|k, _| !other.iter().any(|o| k.starts_with(o.as_str())));
+        for id in other {
+            self.forget_pages(&id);
         }
         self.tabs.clear();
         self.editor.let_go();

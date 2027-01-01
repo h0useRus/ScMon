@@ -66,11 +66,11 @@ impl Presence {
 }
 
 impl CoPilot {
-    /// Whether some screen or block has a window of its own, for wherever the player is.
+    /// Whether some screen has a window of its own, for wherever the player is.
     fn own_windows(&self) -> bool {
         let l = &self.settings.layout;
         let screen = |s: &Screen| s.detached && s.can_show() && self.screen_comes(s);
-        l.floating.iter().any(|f| self.block_comes(&f.id)) || l.screens.iter().any(screen)
+        l.screens.iter().any(screen)
     }
 
     /// Whether a screen's window may be there: with the game only those chosen for it, and what
@@ -79,16 +79,7 @@ impl CoPilot {
         !self.chosen_only() || s.with_game || self.presence.extra.contains(&s.id)
     }
 
-    /// The same of a block in a window of its own: it comes with its screen.
-    pub fn block_comes(&self, block: &str) -> bool {
-        let l = &self.settings.layout;
-        let screen = l.find(block).map(|at| &l.screens[at.0]);
-        !self.chosen_only()
-            || self.presence.extra.contains(block)
-            || screen.is_some_and(|s| s.with_game)
-    }
-
-    /// The player opens a screen's or a block's window from the main one: it is to be seen,
+    /// The player opens a screen's window from the main one: it is to be seen,
     /// whatever was chosen for the game, and the main window stays.
     pub fn open_too(&mut self, id: String) {
         if self.chosen_only() {
@@ -288,10 +279,6 @@ mod tests {
         assert!(app.main_wanted(none) && app.hides_instead(none));
         assert_eq!(app.open_windows(), [false, true, true]);
         app.presence.extra.clear();
-        // A block of it in a window of its own comes too, one of another screen not.
-        let block = |s: usize| app.settings.layout.screens[s].blocks().next().cloned();
-        let (own, other) = (block(1).unwrap(), block(0).unwrap());
-        assert!(app.block_comes(&own) && !app.block_comes(&other));
         // Closed: it is in the main window, the others stay away.
         app.apply_ops(vec![Op::Detach(1, false)]);
         assert!(app.main_wanted(none) && app.open_windows() == [false; 3]);

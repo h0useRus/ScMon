@@ -88,11 +88,20 @@ impl CoPilot {
     }
 
     fn mobile_page(&mut self, ui: &mut egui::Ui, si: usize) {
-        if self.settings.layout.screens[si].canvas.is_some() {
+        // The app's own screens are made for the device as it is, whatever its shape.
+        let blocks: &[(&str, f32)] = match self.settings.layout.screens[si].id.as_str() {
+            _ if self.settings.layout.device.is_some() => &[],
+            "mfds" => return self.mobile_mfds(ui),
+            "interaction" => &[("character-actions", 0.17), ("emotes", 0.83)],
+            "telemetry" => &[
+                ("session-info", 0.125),
+                ("live-charts", 0.41),
+                ("shard-stats", 0.465),
+            ],
+            _ => &[],
+        };
+        if blocks.is_empty() {
             return self.mobile_canvas(ui, si);
-        }
-        if self.settings.layout.screens[si].id == "mfds" {
-            return self.mobile_mfds(ui);
         }
         let all = ui.available_rect_before_wrap();
         let cut = all.right() - MIDDLE - 2.0 * f32::from(EDGE);
@@ -103,9 +112,15 @@ impl CoPilot {
         );
         side.spacing_mut().item_spacing = vec2(GAP, GAP);
         let panel = Rect::from_min_max(all.min, pos2(cut - GAP, all.bottom()));
-        let mut main = ui.new_child(UiBuilder::new().id_salt("mobile-panel").max_rect(panel));
-        self.screen_ui(&mut main, si, &mut Vec::new());
         let mut todo: Vec<Do> = Vec::new();
+        let high = panel.height() - 8.0 * (blocks.len() - 1) as f32;
+        let mut y = panel.top();
+        for (id, share) in blocks {
+            let size = vec2(panel.width(), high * share);
+            let r = Rect::from_min_size(pos2(panel.left(), y), size);
+            self.block(id, &mut part(ui, id, r), &mut todo);
+            y += size.y + 8.0;
+        }
         self.bare = true;
         // One panel of the console, framed as the ones beside it.
         let inner = side.available_size() - egui::Vec2::splat(2.0 * f32::from(EDGE));

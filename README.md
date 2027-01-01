@@ -79,10 +79,9 @@ lights, landing gear, power, IFCS assists, quantum drive.
     loss and VRAM over the last two minutes.
   - **INTERACTION**: mobiGlas, inventory, helmet, visor wipe, flashlight, starmap and every emote, one tap each.
 
-  Lay the panels out yourself (drag blocks, resize, hide, add screens) and open any of them in its own window.
-  On a canvas, a screen for a display of any shape, you place single elements freely: MFDs, ship buttons, warning lamps,
-  weapon settings, charts, the clock, the session, the biometrics and the player's data one by one, with guide lines that
-  help to align them.
+  Change these screens or make your own, for a display of any shape, and open any of them in its own window. You place
+  single elements freely and group them on panels you name: MFDs, ship buttons, warning lamps, weapon settings, charts,
+  the clock, the session, the biometrics and the player's data one by one, with guide lines that help to align them.
   Tick for each screen when it is shown: on foot, as pilot, gunner or crew of a ship, as driver, gunner or crew of a ground
   vehicle. On Windows it can keep the screen saver off.
 

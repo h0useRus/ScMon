@@ -24,6 +24,7 @@ mod globe;
 mod guides;
 mod interaction;
 mod layout;
+mod legacy;
 mod messages;
 mod mobile;
 mod pfd;

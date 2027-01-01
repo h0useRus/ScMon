@@ -13,8 +13,7 @@ use scmon_client::{Client, Live};
 use scmon_model::*;
 use serde_json::Value;
 
-use crate::layout::{Op, Target};
-use crate::screens::Dragged;
+use crate::layout::Op;
 use crate::settings::{self, Settings};
 
 /// How often ScCoPilot tries again to take its own token while ScMon cannot give one yet.
@@ -518,7 +517,7 @@ impl CoPilot {
     fn has_emergency(&self) -> bool {
         let screens = self.settings.layout.screens.iter();
         screens
-            .flat_map(|s| &s.canvas)
+            .map(|s| &s.canvas)
             .flat_map(|c| &c.elements)
             .any(|e| crate::canvas::is_emergency(&e.kind))
     }
@@ -848,7 +847,6 @@ impl CoPilot {
         let docked = |si: &usize| !screens[*si].detached;
         let now = Some(self.screen).filter(|si| *si < screens.len() && docked(si));
         let now = now.or_else(|| (0..screens.len()).find(docked));
-        let canvas = |si: &usize| screens[*si].canvas.is_some();
         let open = self.settings.layout.windows(self.travel.as_ref(), None);
         // `SCCOPILOT_EDIT=screen-2`: opened with that one.
         #[cfg(debug_assertions)]
@@ -857,8 +855,8 @@ impl CoPilot {
         }
         let last = self.editor.canvas.as_ref().and_then(find);
         let to = last
-            .or(now.filter(canvas))
-            .or_else(|| (0..screens.len()).find(|si| open[*si] && canvas(si)));
+            .or(now)
+            .or_else(|| (0..screens.len()).find(|si| open[*si]));
         self.edited = Some(now.map(|si| screens[si].id.clone()));
         if let Some(si) = to {
             self.screen = si;
@@ -987,7 +985,7 @@ impl CoPilot {
     /// Another layout in place of the present one: nothing of that one's state stays.
     pub(crate) fn take_layout(&mut self, layout: crate::layout::Layout) {
         let old = std::mem::replace(&mut self.settings.layout, layout);
-        for s in old.screens.iter().filter(|s| s.canvas.is_some()) {
+        for s in &old.screens {
             self.forget_canvas(&s.id);
         }
         self.editing = false;
@@ -1472,8 +1470,8 @@ impl CoPilot {
         self.show_settings = true;
     }
 
-    /// One tab per screen. A click shows it (or brings its window forward); dropping a dragged
-    /// block on a tab moves the block to that screen; right click: window, rename, delete.
+    /// One tab per screen. A click shows it (or brings its window forward); right click: window,
+    /// rename, delete.
     fn screen_tabs(&mut self, ui: &mut egui::Ui) {
         let mut ops = Vec::new();
         let shown = self.shown_screen();
@@ -1485,7 +1483,7 @@ impl CoPilot {
                 continue;
             }
             let glyph = self.screen_glyph(si);
-            let (detached, builtin, sid) = (s.detached, s.is_builtin(), s.id.clone());
+            let (detached, sid) = (s.detached, s.id.clone());
             let mut caption = names[si].clone();
             if detached {
                 caption = format!("{caption}  {}", icon::ARROW_SQUARE_OUT);
@@ -1504,20 +1502,6 @@ impl CoPilot {
                 } else {
                     self.select_screen(si);
                 }
-            }
-            if resp.dnd_hover_payload::<Dragged>().is_some() {
-                ui.painter().skin_frame(
-                    resp.rect.expand(2.0),
-                    4.0,
-                    Stroke::new(2.0, col::glow()),
-                    StrokeKind::Outside,
-                );
-                if !detached || self.editing {
-                    self.select_screen(si);
-                }
-            }
-            if let Some(d) = resp.dnd_release_payload::<Dragged>() {
-                ops.push(Op::Move(d.0.clone(), Target::Screen(si)));
             }
             // A click on a tick or in the name leaves it open.
             let menu = egui::Popup::context_menu(&resp)
@@ -1563,9 +1547,7 @@ impl CoPilot {
                         .size(11.0),
                 );
                 self.place_ticks(ui, si, &mut ops);
-                let layout = &self.settings.layout;
-                let last = layout.device.is_some() && layout.screens.len() == 1;
-                if !builtin && !last {
+                if self.settings.layout.screens.len() > 1 {
                     ui.separator();
                     if ui
                         .button(format!("{}  {}", icon::TRASH, self.tr("screen-delete")))
@@ -1580,20 +1562,6 @@ impl CoPilot {
                 self.menu_tab = Some(sid);
             } else if self.menu_tab.as_ref() == Some(&sid) {
                 self.menu_tab = None;
-            }
-        }
-        // Renaming a built-in screen to its own name keeps it translated.
-        for op in &mut ops {
-            if let Op::Rename(si, name) = op
-                && let Some(k) = self
-                    .settings
-                    .layout
-                    .screens
-                    .get(*si)
-                    .and_then(|s| s.builtin_key())
-                && *name == self.tr(k)
-            {
-                name.clear();
             }
         }
         if !ops.is_empty() {
@@ -2278,7 +2246,7 @@ impl eframe::App for CoPilot {
                 .inner_margin(egui::Margin::symmetric(10, 6));
             egui::Panel::bottom("tray")
                 .frame(tray)
-                .show(root, |ui| self.tray(ui, &mut ops));
+                .show(root, |ui| self.editor_bar(ui, &mut ops));
         }
         if let Some(si) = self.edited_canvas() {
             let tools = egui::Frame::new()
@@ -2298,7 +2266,7 @@ impl eframe::App for CoPilot {
             }
             let (shown, veil) = self.faded_screen();
             match shown {
-                Some(si) => self.screen_ui(ui, si, &mut ops),
+                Some(si) => self.canvas_ui(ui, si, &mut ops),
                 None => self.all_detached(ui, &mut ops),
             }
             crate::fade::draw(ui, veil);
@@ -2316,7 +2284,6 @@ impl eframe::App for CoPilot {
         self.follow_editing();
         if !offline {
             self.detached_windows(&ctx);
-            self.floating_windows(&ctx);
             let shown = std::mem::take(&mut self.windows_shown);
             self.borderless.retain(|t, _| shown.contains(t));
             self.passive.retain(|t, _| shown.contains(t));
