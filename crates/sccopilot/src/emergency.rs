@@ -133,6 +133,61 @@ fn lines<'a>(p: &Painter, text: &'a str, size: f32, room: Vec2) -> (Vec<&'a str>
     }
 }
 
+/// Below this size nobody reads a name: then the picture makes room for it.
+const LEAST: f32 = 7.5;
+
+/// What is on the plate, and where.
+struct Face<'a> {
+    /// The middle and the side of the picture.
+    picture: Option<(Pos2, f32)>,
+    place: Rect,
+    lines: Vec<&'a str>,
+    fs: f32,
+}
+
+fn face<'a>(p: &Painter, rect: Rect, caption: &'a str) -> Face<'a> {
+    let size = rect.size();
+    let inner = rect.shrink(border(size) + 2.0);
+    // The picture over the name, or before it where the button is low or wide.
+    let over = size.y >= 58.0 && size.x <= size.y * 1.5;
+    let (at, side, place) = if over {
+        let side = (inner.height() * 0.5).min(inner.width() * 0.7);
+        let top = inner.top() + inner.height() * 0.58;
+        (
+            pos2(inner.center().x, (inner.top() + top) / 2.0),
+            side,
+            Rect::from_min_max(pos2(inner.left(), top), inner.max),
+        )
+    } else {
+        let side = (inner.height() * 0.8).min(inner.width() * 0.3);
+        let x = inner.left() + 2.0 + side / 2.0;
+        (
+            pos2(x, inner.center().y),
+            side,
+            Rect::from_min_max(pos2(x + side / 2.0 + 3.0, inner.top()), inner.max),
+        )
+    };
+    let most = (size.y * if over { 0.13 } else { 0.18 }).clamp(11.0, 20.0);
+    let text = |place: Rect| lines(p, caption, most, place.size() - vec2(4.0, 0.0));
+    let (lines, fs) = text(place);
+    if fs >= LEAST {
+        let picture = Some((at, side));
+        return Face {
+            picture,
+            place,
+            lines,
+            fs,
+        };
+    }
+    let (lines, fs) = text(inner);
+    Face {
+        picture: None,
+        place: inner,
+        lines,
+        fs,
+    }
+}
+
 /// The button, `size` large.
 pub fn button(
     ui: &mut egui::Ui,
@@ -171,34 +226,18 @@ pub fn button(
         _ => (RED, YELLOW),
     };
     let caption = if armed { "TAP AGAIN" } else { label };
-    let inner = plate.shrink(2.0);
-    // The picture over the name, or before it where the button is low or wide.
-    let over = size.y >= 58.0 && size.x <= size.y * 1.5;
-    let (at, side, place) = if over {
-        let side = (inner.height() * 0.5).min(inner.width() * 0.7);
-        let top = inner.top() + inner.height() * 0.58;
-        (
-            pos2(inner.center().x, (inner.top() + top) / 2.0),
-            side,
-            Rect::from_min_max(pos2(inner.left(), top), inner.max),
-        )
-    } else {
-        let side = (inner.height() * 0.8).min(inner.width() * 0.3);
-        let x = inner.left() + 2.0 + side / 2.0;
-        (
-            pos2(x, inner.center().y),
-            side,
-            Rect::from_min_max(pos2(x + side / 2.0 + 3.0, inner.top()), inner.max),
-        )
-    };
+    let face = face(p, rect, caption);
     let middle = Align2::CENTER_CENTER;
-    if label == "EJECT" {
-        seat_icon(p, at, side * 1.08, picture);
-    } else if let Some(glyph) = glyph(label) {
-        p.text(at, middle, glyph, FontId::proportional(side), picture);
+    if let Some((at, side)) = face.picture {
+        if label == "EJECT" {
+            seat_icon(p, at, side * 1.08, picture);
+        } else if let Some(glyph) = glyph(label) {
+            p.text(at, middle, glyph, FontId::proportional(side), picture);
+        }
     }
-    let most = (size.y * if over { 0.13 } else { 0.18 }).clamp(11.0, 20.0);
-    let (lines, fs) = lines(p, caption, most, place.size() - vec2(4.0, 0.0));
+    let Face {
+        place, lines, fs, ..
+    } = face;
     for (i, line) in lines.iter().enumerate() {
         let y = (i as f32 - (lines.len() as f32 - 1.0) / 2.0) * fs * 1.1;
         let at = place.center() + vec2(0.0, y);
@@ -249,21 +288,30 @@ mod tests {
         assert_eq!(band(&corners, -5.0, 25.0), corners);
     }
 
-    /// The names fit on the plate at every size a canvas and a tablet have.
+    /// The names can be read and stay on the plate, down to the least size a canvas allows.
     #[test]
     fn names_fit() {
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(Default::default(), |ui| {
             let p = ui.painter();
-            for room in [vec2(55.0, 23.0), vec2(40.0, 40.0), vec2(100.0, 26.0)] {
+            let heights = [40.0, 45.0, 50.0, 57.0, 58.0, 65.0, 80.0, 120.0];
+            for (w, h) in (70..=130)
+                .step_by(10)
+                .flat_map(|w| heights.map(|h| (w as f32, h)))
+            {
+                let rect = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
                 for text in ["EMERGENCY EXIT", "SELF DESTRUCT", "EJECT", "TAP AGAIN"] {
-                    let (lines, size) = lines(p, text, 11.0, room);
-                    assert!(size > 6.5, "{text} in {room}: {size}");
-                    for l in &lines {
-                        assert!(width(p, l, size) <= room.x + 0.5, "{text} in {room}");
+                    let f = face(p, rect, text);
+                    assert!(f.fs >= LEAST - 0.01, "{text} in {w}x{h}: {}", f.fs);
+                    assert!(f.fs * 1.1 * f.lines.len() as f32 <= f.place.height());
+                    for l in &f.lines {
+                        assert!(width(p, l, f.fs) <= f.place.width(), "{text} in {w}x{h}");
                     }
                 }
             }
+            // With room enough the picture is there.
+            let usual = Rect::from_min_size(Pos2::ZERO, vec2(80.0, 80.0));
+            assert!(face(p, usual, "SELF DESTRUCT").picture.is_some());
         });
         out.textures_delta.clear();
     }
