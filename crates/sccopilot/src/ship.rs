@@ -776,7 +776,7 @@ impl CoPilot {
     }
 
     /// In a vehicle, as far as the game says: not on foot, and not while it loads.
-    fn aboard(&self) -> bool {
+    pub(crate) fn aboard(&self) -> bool {
         !self.on_foot() && !self.game_loading()
     }
 
@@ -914,8 +914,8 @@ const ARM_MIN: Duration = Duration::from_millis(400);
 const ARM_MAX: Duration = Duration::from_secs(4);
 
 /// What a dangerous button does `since` its first tap (`None`: not tapped yet).
-#[derive(Debug, PartialEq)]
-enum Danger {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Danger {
     /// A tap arms it.
     Safe,
     /// Armed just now: a tap does nothing yet.
@@ -933,6 +933,12 @@ fn danger(since: Option<Duration>) -> Danger {
 }
 
 impl CoPilot {
+    /// How far the two taps of `label` are ([Do::Arm]).
+    pub(crate) fn danger_of(&self, label: &str) -> Danger {
+        let armed = self.armed.filter(|(l, _)| *l == label);
+        danger(armed.map(|(_, at)| at.elapsed()))
+    }
+
     /// Sends the game's action `name`, if the game takes it now.
     fn post_action(&self, label: &'static str, name: &str, confirm: bool) -> Option<Do> {
         self.can(name).then(|| {

@@ -64,7 +64,7 @@ pub const LAMPS: [(&str, &str); 12] = [
     ("lamp.fuel", "FUEL"),
     ("lamp.boost", "BOOST"),
 ];
-pub const CHARTS: [(&str, &str); 8] = [
+pub const CHARTS: [(&str, &str); 22] = [
     ("chart.fps", "FPS"),
     ("chart.frame", "FRAME"),
     ("chart.ping", "PING"),
@@ -73,6 +73,67 @@ pub const CHARTS: [(&str, &str); 8] = [
     ("chart.outbound", "OUTBOUND"),
     ("chart.loss", "PACKET LOSS"),
     ("chart.vram", "VRAM"),
+    ("chart.main-thread", "MAIN THREAD"),
+    ("chart.render-thread", "RENDER THREAD"),
+    ("chart.gpu-time", "GPU TIME"),
+    ("chart.server-frame", "SERVER FRAME"),
+    ("chart.pc-cpu", "CPU"),
+    ("chart.game-cpu", "GAME CPU"),
+    ("chart.pc-ram", "RAM"),
+    ("chart.game-ram", "GAME RAM"),
+    ("chart.pc-gpu", "GPU"),
+    ("chart.game-gpu", "GAME GPU"),
+    ("chart.gpu-temp", "GPU TEMP"),
+    ("chart.gpu-power", "GPU POWER"),
+    ("chart.gpu-memory", "GPU MEMORY"),
+    ("chart.gpu-fan", "GPU FAN"),
+];
+/// The same values as numbers only, without the moving chart, in the same order.
+pub const NUMBERS: [(&str, &str); 22] = [
+    ("number.fps", "FPS"),
+    ("number.frame", "FRAME"),
+    ("number.ping", "PING"),
+    ("number.server-fps", "SERVER FPS"),
+    ("number.inbound", "INBOUND"),
+    ("number.outbound", "OUTBOUND"),
+    ("number.loss", "PACKET LOSS"),
+    ("number.vram", "VRAM"),
+    ("number.main-thread", "MAIN THREAD"),
+    ("number.render-thread", "RENDER THREAD"),
+    ("number.gpu-time", "GPU TIME"),
+    ("number.server-frame", "SERVER FRAME"),
+    ("number.pc-cpu", "CPU"),
+    ("number.game-cpu", "GAME CPU"),
+    ("number.pc-ram", "RAM"),
+    ("number.game-ram", "GAME RAM"),
+    ("number.pc-gpu", "GPU"),
+    ("number.game-gpu", "GAME GPU"),
+    ("number.gpu-temp", "GPU TEMP"),
+    ("number.gpu-power", "GPU POWER"),
+    ("number.gpu-memory", "GPU MEMORY"),
+    ("number.gpu-fan", "GPU FAN"),
+];
+/// The vehicle's instruments as numbers, in the order of `flight_value` (telemetry.rs).
+pub const FLIGHT: [(&str, &str); 12] = [
+    ("flight.speed", "SPEED"),
+    ("flight.altitude", "ALTITUDE"),
+    ("flight.radar-altitude", "RADAR ALT"),
+    ("flight.climb", "CLIMB"),
+    ("flight.heading", "HEADING"),
+    ("flight.g", "G LOAD"),
+    ("flight.air", "AIR DENSITY"),
+    ("flight.hydrogen", "HYDROGEN"),
+    ("flight.quantum-fuel", "QUANTUM FUEL"),
+    ("flight.boost", "BOOST"),
+    ("flight.shields", "SHIELDS"),
+    ("flight.hull", "HULL"),
+];
+/// More times beside [CLOCK], in the order of `one_time` (telemetry.rs).
+pub const TIMES: [(&str, &str); 4] = [
+    ("time.utc", "UTC TIME"),
+    ("time.universe", "UNIVERSE TIME"),
+    ("time.game", "GAME RUNNING"),
+    ("time.pc", "PC RUNNING"),
 ];
 /// The clock, and the cards of the session strip one by one, in its order.
 pub const CLOCK: &str = "info.time";
@@ -157,7 +218,10 @@ pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
     if CHARTS.iter().any(|(id, _)| *id == kind) {
         return Some(([120.0, 60.0], [300.0, 160.0]));
     }
-    if INFO.iter().any(|(id, _)| *id == kind) {
+    if NUMBERS.iter().chain(&FLIGHT).any(|(id, _)| *id == kind) {
+        return Some(([60.0, 34.0], [140.0, 70.0]));
+    }
+    if INFO.iter().chain(&TIMES).any(|(id, _)| *id == kind) {
         return Some(([90.0, 44.0], [200.0, 70.0]));
     }
     match BIO.iter().position(|(id, _)| *id == kind) {
@@ -188,12 +252,15 @@ pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
 pub struct Element {
     /// Its number on this canvas.
     pub id: u32,
-    /// [MFD], a block's id, one of [SHIP], [LAMPS], [CHARTS], [INFO], [BIO], [PLAYER]
+    /// [MFD], a block's id, one of [SHIP], [LAMPS], [CHARTS], [NUMBERS], [FLIGHT], [INFO], [TIMES], [BIO], [PLAYER]
     /// or [WEAPONS], or [TAP] with an action.
     pub kind: String,
     /// The page an MFD starts on ([page_id]).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub page: String,
+    /// The page it starts on when the player is on foot; empty: the one that goes with `page`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub foot_page: String,
     /// x, y, width, height.
     pub rect: [f32; 4],
 }
@@ -213,6 +280,7 @@ pub enum Edit {
     Add(String, Option<[f32; 2]>),
     Place(u32, [f32; 4]),
     Page(u32, MfdPage),
+    FootPage(u32, MfdPage),
     Copy(u32),
     Front(u32),
     Remove(u32),
@@ -239,6 +307,13 @@ impl Element {
             .into_iter()
             .find(|p| page_id(*p) == self.page)
             .unwrap_or(MfdPage::Navigation)
+    }
+
+    /// The page chosen for when the player is on foot.
+    pub fn foot_page(&self) -> Option<MfdPage> {
+        MfdPage::ON_FOOT
+            .into_iter()
+            .find(|p| page_id(*p) == self.foot_page)
     }
 }
 
@@ -404,6 +479,7 @@ impl Canvas {
             id,
             kind: kind.into(),
             page: page.into(),
+            foot_page: String::new(),
             rect: fit(kind, rect, self.size),
         });
         id
@@ -552,11 +628,19 @@ impl Canvas {
                     e.page = page_id(p).into();
                 }
             }
+            Edit::FootPage(id, p) => {
+                if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                    e.foot_page = page_id(p).into();
+                }
+            }
             Edit::Copy(id) => {
                 if let Some(e) = self.get(id).cloned() {
                     let [x, y, w, h] = e.rect;
                     let d = 2.0 * GAP;
                     self.push(&e.kind, &e.page, [x + d, y + d, w, h]);
+                    if let Some(copy) = self.elements.last_mut() {
+                        copy.foot_page = e.foot_page;
+                    }
                 }
             }
             Edit::Front(id) => {
@@ -768,9 +852,12 @@ mod tests {
         apart(&c);
         inside(&c);
         c.apply(Edit::Page(2, MfdPage::Weapons));
+        assert_eq!(c.get(2).unwrap().foot_page(), None);
+        c.apply(Edit::FootPage(2, MfdPage::Server));
         c.apply(Edit::Copy(2));
         let copy = c.elements.last().unwrap();
         assert_eq!((copy.id, copy.page()), (6, MfdPage::Weapons));
+        assert_eq!(copy.foot_page(), Some(MfdPage::Server));
         c.apply(Edit::Front(1));
         assert_eq!(c.elements.last().unwrap().id, 1);
         c.apply(Edit::Remove(1));

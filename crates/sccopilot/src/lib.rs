@@ -44,6 +44,7 @@ mod shots;
 mod skin;
 mod telemetry;
 mod units;
+mod usage;
 mod weaponsview;
 mod widgets;
 

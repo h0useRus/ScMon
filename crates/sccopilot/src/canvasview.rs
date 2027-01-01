@@ -11,11 +11,13 @@ use sc_ui::{col, icon};
 
 use crate::app::{CoPilot, MfdPage};
 use crate::canvas::{
-    self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, INFO, LAMPS, MFD, PLAYER, SHIP, TAP, WEAPONS,
+    self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, FLIGHT, INFO, LAMPS, MFD, NUMBERS, PLAYER,
+    SHIP, TAP, TIMES, WEAPONS,
 };
 use crate::guides::{Guide, Hold};
-use crate::interaction::{CHARACTER, EMOTES};
+use crate::interaction::{CHARACTER, EMOTES, MORE};
 use crate::layout::Op;
+use crate::telemetry;
 
 /// A new element dragged out of the list: its kind.
 #[derive(Clone)]
@@ -94,6 +96,9 @@ impl CoPilot {
             .iter()
             .chain(&LAMPS)
             .chain(&CHARTS)
+            .chain(&NUMBERS)
+            .chain(&FLIGHT)
+            .chain(&TIMES)
             .chain(&INFO)
             .chain(&BIO)
             .chain(&PLAYER)
@@ -169,6 +174,9 @@ impl CoPilot {
             let key = (e.kind == MFD).then(|| {
                 let key = mfd_key(&sid, e.id);
                 self.mfd_pages.entry(key).or_insert_with(|| e.page());
+                if let Some(p) = e.foot_page() {
+                    self.foot_pages.entry(key).or_insert(p);
+                }
                 key
             });
             self.element(&mut at, r, &e.kind, key, &mut shared, &mut todo);
@@ -219,6 +227,12 @@ impl CoPilot {
             self.ship_button(at, r.size(), &lamps[i], todo);
         } else if let Some(i) = CHARTS.iter().position(|(id, _)| *id == kind) {
             self.one_chart(at, r, i);
+        } else if let Some(i) = NUMBERS.iter().position(|(id, _)| *id == kind) {
+            self.one_number(at, r, i);
+        } else if let Some(i) = FLIGHT.iter().position(|(id, _)| *id == kind) {
+            self.one_flight(at, r, i);
+        } else if let Some(i) = TIMES.iter().position(|(id, _)| *id == kind) {
+            self.one_time(at, r, i);
         } else if let Some(i) = BIO.iter().position(|(id, _)| *id == kind) {
             let body = shared.body.get_or_insert_with(|| self.bio_data());
             self.one_bio(at, r, body, i);
@@ -591,9 +605,19 @@ impl CoPilot {
                 self.chips(ui, si, Some("canvas-weapons"), 3, weapons, &mut shared, ops);
                 let lamps = LAMPS.iter().map(|(id, _)| id.to_string());
                 self.chips(ui, si, Some("canvas-lamps"), 3, lamps, &mut shared, ops);
-                let charts = CHARTS.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-charts"), 3, charts, &mut shared, ops);
-                let info = INFO.iter().map(|(id, _)| id.to_string());
+                let flight = FLIGHT.iter().map(|(id, _)| id.to_string());
+                self.chips(ui, si, Some("canvas-flight"), 3, flight, &mut shared, ops);
+                let (game, pc) = (..telemetry::PC, telemetry::PC..);
+                for (title, list) in [
+                    ("canvas-charts", &CHARTS[game]),
+                    ("canvas-numbers", &NUMBERS[game]),
+                    ("canvas-pc-charts", &CHARTS[pc.clone()]),
+                    ("canvas-pc-numbers", &NUMBERS[pc]),
+                ] {
+                    let kinds = list.iter().map(|(id, _)| id.to_string());
+                    self.chips(ui, si, Some(title), 3, kinds, &mut shared, ops);
+                }
+                let info = INFO.iter().chain(&TIMES).map(|(id, _)| id.to_string());
                 self.chips(ui, si, Some("canvas-info"), 3, info, &mut shared, ops);
                 let bio = BIO.iter().map(|(id, _)| id.to_string());
                 self.chips(ui, si, Some("canvas-bio"), 3, bio, &mut shared, ops);
@@ -610,6 +634,10 @@ impl CoPilot {
                     &mut shared,
                     ops,
                 );
+                for (title, list) in MORE {
+                    let kinds = list.iter().map(tap);
+                    self.chips(ui, si, Some(title), 3, kinds, &mut shared, ops);
+                }
                 let emotes = EMOTES.iter().flat_map(|(_, l)| l.iter().map(tap));
                 self.chips(ui, si, Some("block-emotes"), 3, emotes, &mut shared, ops);
             });
@@ -732,16 +760,22 @@ impl CoPilot {
                     .color(col::muted())
                     .size(12.0),
             );
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for p in MfdPage::ALL {
-                    if ui.selectable_label(e.page() == p, p.label()).clicked() {
-                        self.mfd_pages.insert(mfd_key(sid, e.id), p);
-                        self.foot_pages.remove(mfd_key(sid, e.id));
-                        ops.push(Op::Canvas(si, Edit::Page(e.id, p)));
-                    }
-                }
-            });
+            if let Some(p) = page_buttons(ui, &MfdPage::ALL, e.page()) {
+                self.mfd_pages.insert(mfd_key(sid, e.id), p);
+                self.foot_pages.remove(mfd_key(sid, e.id));
+                ops.push(Op::Canvas(si, Edit::Page(e.id, p)));
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(self.tr("canvas-page-foot"))
+                    .color(col::muted())
+                    .size(12.0),
+            );
+            let foot = e.foot_page().unwrap_or_else(|| e.page().on_foot());
+            if let Some(p) = page_buttons(ui, &MfdPage::ON_FOOT, foot) {
+                self.foot_pages.insert(mfd_key(sid, e.id), p);
+                ops.push(Op::Canvas(si, Edit::FootPage(e.id, p)));
+            }
             ui.add_space(4.0);
         }
         let place = self.editor.place.take();
@@ -893,6 +927,20 @@ impl CoPilot {
             });
         }
     }
+}
+
+/// MFD pages to choose from, `now` the chosen one; the one clicked.
+fn page_buttons(ui: &mut egui::Ui, pages: &[MfdPage], now: MfdPage) -> Option<MfdPage> {
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        for p in pages {
+            if ui.selectable_label(now == *p, p.label()).clicked() {
+                clicked = Some(*p);
+            }
+        }
+    });
+    clicked
 }
 
 /// The button that opens the controls on a phone or tablet.
@@ -1127,6 +1175,9 @@ mod tests {
             .iter()
             .chain(&LAMPS)
             .chain(&CHARTS)
+            .chain(&NUMBERS)
+            .chain(&FLIGHT)
+            .chain(&TIMES)
             .chain(&INFO)
             .chain(&BIO)
             .chain(&PLAYER)
@@ -1144,6 +1195,25 @@ mod tests {
         assert_eq!(c.elements.len(), kinds.len());
         let d = Desk::new(c);
         assert!(kinds.iter().all(|k| d.app.element_name(k) != "Block"));
+    }
+
+    #[test]
+    fn an_mfd_starts_on_its_default_pages() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        for _ in 0..2 {
+            c.apply(Edit::Add(MFD.into(), None));
+        }
+        c.apply(Edit::Page(1, MfdPage::Weapons));
+        c.apply(Edit::FootPage(1, MfdPage::Server));
+        c.apply(Edit::Page(2, MfdPage::Status));
+        let mut d = Desk::new(c);
+        let sid = d.app.settings.layout.screens[d.si].id.clone();
+        let pages = |d: &Desk| [1, 2].map(|id| d.app.mfd_page(mfd_key(&sid, id)));
+        assert_eq!(pages(&d), [MfdPage::Weapons, MfdPage::Status]);
+        // On foot the one chosen for it, else the one that goes with the vehicle's.
+        d.app.left_seat = true;
+        d.frame(Vec::new());
+        assert_eq!(pages(&d), [MfdPage::Server, MfdPage::Player]);
     }
 
     #[test]
