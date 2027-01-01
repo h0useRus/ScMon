@@ -430,6 +430,26 @@ fn button_icon(text: &str, sub: &str) -> Option<&'static str> {
     })
 }
 
+/// `size`, or what makes `text` fit into `room`; below `least` nobody reads it.
+fn fitted(p: &egui::Painter, text: &str, size: f32, room: f32, least: f32) -> f32 {
+    let font = FontId::proportional(size);
+    let g = p.layout_no_wrap(text.to_owned(), font, col::text());
+    (size * (room.max(1.0) / g.size().x.max(1.0)).min(1.0)).max(least)
+}
+
+/// The size of the small label on a button of `size`, the same on every kind of button.
+pub fn label_size(p: &egui::Painter, size: Vec2, text: &str) -> f32 {
+    // Close to the sides, so that the longest ones are no smaller than the others.
+    fitted(p, text, (size.y * 0.12).clamp(9.5, 14.0), size.x - 2.0, 7.0)
+}
+
+/// How much larger than usual a button's main text is: a tablet's tall ones have larger text,
+/// narrow ones only what fits.
+fn caption_scale(p: &egui::Painter, size: Vec2, text: &str) -> f32 {
+    let tall = (size.y / 64.0).clamp(1.0, 1.5);
+    fitted(p, text, 12.5 * tall, size.x - 8.0, 7.5) / 12.5
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn annunciator(
     ui: &mut egui::Ui,
@@ -457,8 +477,8 @@ pub fn annunciator(
     } else {
         col::muted().gamma_multiply(0.7)
     };
-    // A tablet's tall tiles have larger text.
-    let k = (size.y / 64.0).clamp(1.0, 1.5);
+    let k = caption_scale(p, size, text);
+    let small = label_size(p, size, sub);
     let mut middle = rect.center();
     if let Some(glyph) = button_icon(text, sub) {
         let beside = size.y < 34.0 && size.x >= 110.0 && !sub.is_empty();
@@ -466,7 +486,7 @@ pub fn annunciator(
             let font = FontId::proportional(size);
             p.layout_no_wrap(text.to_owned(), font, tc).size().x
         };
-        let (main, more) = (width(text, 12.5 * k), width(sub, 9.5 * k));
+        let (main, more) = (width(text, 12.5 * k), width(sub, small));
         let wide = if beside {
             main + 6.0 + more
         } else {
@@ -537,7 +557,7 @@ pub fn annunciator(
             middle + vec2(0.0, 8.0 * k),
             Align2::CENTER_CENTER,
             sub,
-            FontId::proportional(9.5 * k),
+            FontId::proportional(small),
             tc.gamma_multiply(0.8),
         );
     }
@@ -555,6 +575,41 @@ pub fn annunciator(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captions_stay_inside_narrow_buttons() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let p = ui.painter();
+            let inside = |text: &str, size: f32, w: f32| {
+                let font = FontId::proportional(size);
+                let g = p.layout_no_wrap(text.into(), font, Color32::WHITE);
+                assert!(g.size().x <= w - 1.0, "{text} in {w}");
+            };
+            for (w, h) in [(80.0, 80.0), (70.0, 40.0), (80.0, 160.0)] {
+                for text in ["DOORS", "REQUEST", "QUANTUM"] {
+                    inside(text, 12.5 * caption_scale(p, vec2(w, h), text), w);
+                }
+                for text in ["LOCK / UNLOCK", "LANDING", "SALVAGE MODE"] {
+                    inside(text, label_size(p, vec2(w, h), text), w);
+                }
+            }
+            // All small labels of a button's usual size are alike.
+            for text in [
+                "LOCK / UNLOCK",
+                "OPEN / CLOSE",
+                "PORT LOCKS",
+                "QUANTUM MODE",
+            ] {
+                let size = label_size(p, vec2(80.0, 80.0), text);
+                assert!((size - 9.6).abs() < 0.01, "{text}: {size}");
+            }
+            // With room enough as before.
+            assert_eq!(caption_scale(p, vec2(160.0, 80.0), "REQUEST"), 1.25);
+            assert_eq!(caption_scale(p, vec2(160.0, 40.0), "REQUEST"), 1.0);
+        });
+        out.textures_delta.clear();
+    }
 
     #[test]
     fn every_part_has_one_zone() {

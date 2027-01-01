@@ -470,15 +470,12 @@ impl CoPilot {
                 col::text()
             }),
         );
+        let caption = if armed { "TAP AGAIN" } else { label };
         p.text(
             pos2(r.center().x, r.bottom() - r.height() * 0.17),
             Align2::CENTER_CENTER,
-            if armed { "TAP AGAIN" } else { label },
-            FontId::proportional(
-                (r.height() * 0.12)
-                    .min(r.width() / (label.chars().count() as f32 * 0.72))
-                    .clamp(7.0, 14.0),
-            ),
+            caption,
+            FontId::proportional(crate::widgets::label_size(p, r.size(), caption)),
             dim(if hot || lit {
                 col::text()
             } else {

@@ -30,9 +30,10 @@ const BLOCKS: [(&str, [f32; 2], [f32; 2]); 7] = [
     ("shard-stats", [640.0, 240.0], [800.0, 340.0]),
 ];
 
-/// The ship's switches as single buttons: the element's kind and its caption. Not the emergency
-/// actions: a computer does not ask ScMon for them.
-pub const SHIP: [(&str, &str); 13] = [
+/// The ship's switches as single buttons: the element's kind and its caption. The last
+/// [EMERGENCIES] are the emergency actions: a second tap sends them, and the player allows them in
+/// ScMon.
+pub const SHIP: [(&str, &str); 16] = [
     ("ship.flight-ready", "FLIGHT READY"),
     ("ship.power", "POWER"),
     ("ship.engines", "ENGINES"),
@@ -46,7 +47,16 @@ pub const SHIP: [(&str, &str); 13] = [
     ("ship.loading", "REQUEST LOADING"),
     ("ship.doors", "DOORS"),
     ("ship.locks", "DOOR LOCKS"),
+    ("ship.emergency-exit", "EMERGENCY EXIT"),
+    ("ship.eject", "EJECT"),
+    ("ship.self-destruct", "SELF DESTRUCT"),
 ];
+const EMERGENCIES: usize = 3;
+
+pub fn is_emergency(kind: &str) -> bool {
+    let last = &SHIP[SHIP.len() - EMERGENCIES..];
+    last.iter().any(|(id, _)| *id == kind)
+}
 
 /// Kinds that are one warning lamp or one live value with its chart: `lamp.<name>`,
 /// `chart.<name>`, in the order of `ship.rs`'s lamps and [crate::telemetry::METRICS].
@@ -463,7 +473,8 @@ impl Canvas {
             let kinds = if foot {
                 taps(&emotes[..emotes.len().min(16)])
             } else {
-                own(&SHIP)
+                // No emergency action without the player's wish.
+                own(&SHIP[..SHIP.len() - EMERGENCIES])
             };
             let half = kinds.len().div_ceil(2);
             for (kinds, line) in kinds.chunks(half).zip(lines) {

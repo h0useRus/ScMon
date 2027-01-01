@@ -245,6 +245,24 @@ mod tests {
         app.follow_editing();
         assert_eq!(app.open_windows()[si..], [true, false]);
 
+        // A click on the other one's tab: nothing while the game says where the player is.
+        let foot = app.settings.layout.screens[si + 1].id.clone();
+        app.show_instead(&foot);
+        assert_eq!(app.open_windows()[si..], [true, false]);
+        // Without the game all have their tabs, and the click turns the display to it.
+        app.live.values.remove("player");
+        let status = serde_json::json!({
+            "data": scmon_model::SystemStatus::default(),
+            "meta": scmon_model::Meta::default(),
+        });
+        app.live.values.insert("system/status".into(), status);
+        assert!(app.screens_seen().iter().all(|s| *s));
+        app.show_instead(&foot);
+        assert_eq!(app.open_windows()[si..], [false, true]);
+        let ship = app.settings.layout.screens[si].id.clone();
+        app.show_instead(&ship);
+        assert_eq!(app.open_windows()[si..], [true, false]);
+
         // Another profile while the editor is open: nothing of the screen of before.
         app.editing = true;
         app.follow_editing();

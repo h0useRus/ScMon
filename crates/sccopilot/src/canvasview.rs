@@ -46,6 +46,15 @@ pub struct Editor {
     remove: Option<String>,
 }
 
+impl Editor {
+    /// The layout is another one now: nothing of it is held or half typed.
+    pub fn let_go(&mut self) {
+        (self.held, self.size, self.place) = (None, None, None);
+        (self.name, self.remove) = (None, None);
+        self.guides.clear();
+    }
+}
+
 /// What several elements show, asked once a frame.
 #[derive(Default)]
 struct Shared {
@@ -159,6 +168,7 @@ impl CoPilot {
             self.editor.held = None;
         }
         let mut shared = Shared::default();
+        let mut tag = None;
         for e in &canvas.elements {
             let r = match &self.editor.held {
                 Some((s, id, _, now)) if *s == sid && *id == e.id => *now,
@@ -181,10 +191,19 @@ impl CoPilot {
             });
             self.element(&mut at, r, &e.kind, key, &mut shared, &mut todo);
             if self.editing {
-                self.element_editor(&mut child, si, &sid, &canvas, e, r, scale, ops);
+                let hot = self.element_editor(&mut child, si, &sid, &canvas, e, r, scale, ops);
+                let chosen = self.editor.chosen.as_ref();
+                // One at a time: of the one under the pointer, else of the chosen one.
+                if hot || tag.is_none() && chosen.is_some_and(|(s, id)| *s == sid && *id == e.id) {
+                    tag = Some((e, r));
+                }
             }
         }
         if self.editing {
+            // After all elements, or those drawn later would cover it.
+            if let Some((e, r)) = tag {
+                self.element_tag(child.painter(), &e.kind, r, size, scale);
+            }
             if self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
                 draw_guides(child.painter(), &self.editor.guides, scale);
             }
@@ -280,7 +299,20 @@ impl CoPilot {
         );
     }
 
-    /// Over one element in the editor: drag it, pull its corner.
+    /// The name and the size of the element in `r`.
+    fn element_tag(&self, p: &egui::Painter, kind: &str, r: Rect, canvas: Vec2, scale: f32) {
+        let name = self.element_name(kind);
+        let g = p.layout_no_wrap(
+            format!("{name}   {:.0} × {:.0}", r.width(), r.height()),
+            FontId::proportional(12.0 / scale),
+            col::text(),
+        );
+        let tag = tag_place(r, g.size() + vec2(12.0, 6.0) / scale, canvas);
+        p.rect_filled(tag, 0.0, col::deep());
+        p.galley(tag.min + vec2(6.0, 3.0) / scale, g, col::text());
+    }
+
+    /// Over one element in the editor: drag it, pull its corner. Whether the pointer is on it.
     #[allow(clippy::too_many_arguments)]
     fn element_editor(
         &mut self,
@@ -292,7 +324,7 @@ impl CoPilot {
         r: Rect,
         scale: f32,
         ops: &mut Vec<Op>,
-    ) {
+    ) -> bool {
         let body = ui
             .interact(
                 r,
@@ -360,7 +392,7 @@ impl CoPilot {
             StrokeKind::Inside,
         );
         if !(chosen || hot) {
-            return;
+            return hot;
         }
         for d in [0.35, 0.65, 0.95] {
             let d = grip.x * d;
@@ -372,19 +404,7 @@ impl CoPilot {
                 Stroke::new(2.0 / scale, color),
             );
         }
-        let g = p.layout_no_wrap(
-            format!(
-                "{}   {:.0} × {:.0}",
-                self.element_name(&e.kind),
-                r.width(),
-                r.height()
-            ),
-            FontId::proportional(12.0 / scale),
-            col::text(),
-        );
-        let tag = Rect::from_min_size(r.min, g.size() + vec2(12.0, 6.0) / scale);
-        p.rect_filled(tag, 0.0, col::deep());
-        p.galley(tag.min + vec2(6.0, 3.0) / scale, g, col::text());
+        hot
     }
 
     /// A new element over the canvas: where it would go, and let go there.
@@ -929,6 +949,20 @@ impl CoPilot {
     }
 }
 
+/// Where the tag of the element in `r` goes: over it, under it where there is no room, else into
+/// it; never beyond the canvas's sides.
+fn tag_place(r: Rect, size: Vec2, canvas: Vec2) -> Rect {
+    let y = if r.top() >= size.y {
+        r.top() - size.y
+    } else if r.bottom() + size.y <= canvas.y {
+        r.bottom()
+    } else {
+        r.top()
+    };
+    let x = r.left().min(canvas.x - size.x).max(0.0);
+    Rect::from_min_size(pos2(x, y), size)
+}
+
 /// MFD pages to choose from, `now` the chosen one; the one clicked.
 fn page_buttons(ui: &mut egui::Ui, pages: &[MfdPage], now: MfdPage) -> Option<MfdPage> {
     let mut clicked = None;
@@ -1164,6 +1198,19 @@ mod tests {
         d.app.editor.held = Some(("screen-1".into(), 1, place, place));
         d.frame(Vec::new());
         assert!(d.app.editor.held.is_none());
+    }
+
+    #[test]
+    fn the_tag_is_beside_its_element_and_on_the_canvas() {
+        let (size, canvas) = (vec2(200.0, 20.0), vec2(1000.0, 300.0));
+        let at = |x, y, h| {
+            let r = Rect::from_min_size(pos2(x, y), vec2(80.0, h));
+            tag_place(r, size, canvas).min
+        };
+        assert_eq!(at(100.0, 100.0, 80.0), pos2(100.0, 80.0));
+        assert_eq!(at(100.0, 10.0, 80.0), pos2(100.0, 90.0));
+        assert_eq!(at(100.0, 0.0, 300.0), pos2(100.0, 0.0));
+        assert_eq!(at(900.0, 100.0, 80.0), pos2(800.0, 80.0));
     }
 
     #[test]
