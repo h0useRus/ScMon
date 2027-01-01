@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 
-use scmon_model::{GameUsage, GpuUsage, SystemUsage};
+use scmon_model::{GameUsage, GpuUsage, SystemUsage, UsageLevel};
 
 use crate::hub::Hub;
 use crate::platform::{GameReading, PcProbe, PcReading};
@@ -95,6 +95,21 @@ fn share(part: Duration, whole: Duration) -> Option<f32> {
     (!whole.is_zero()).then(|| (part.as_secs_f64() / whole.as_secs_f64()).clamp(0.0, 1.0) as f32)
 }
 
+/// Of a percentage or a temperature in °C, as rounded as it is shown.
+fn level(v: f32) -> UsageLevel {
+    match v.round() {
+        v if v >= 90.0 => UsageLevel::Critical,
+        v if v >= 80.0 => UsageLevel::High,
+        v if v >= 70.0 => UsageLevel::Elevated,
+        _ => UsageLevel::Normal,
+    }
+}
+
+/// Of a share of the whole.
+fn share_level(ratio: f32) -> UsageLevel {
+    level(ratio * 100.0)
+}
+
 type Read = (Option<u32>, PcReading);
 
 fn usage(before: Option<&Read>, (pid, now): &Read) -> SystemUsage {
@@ -107,26 +122,40 @@ fn usage(before: Option<&Read>, (pid, now): &Read) -> SystemUsage {
     let same = before
         .filter(|(p, _)| p == pid)
         .and_then(|(_, r)| r.game.as_ref());
-    let game = |g: &GameReading| GameUsage {
-        cpu_ratio: same
-            .zip(spent)
-            .and_then(|(b, (_, all))| share(g.cpu_time.saturating_sub(b.cpu_time), all)),
-        memory_mb: mb(g.memory),
-        gpu_ratio: now.gpu.game_load,
-        running_s: g.running.as_secs(),
+    // Of `bytes` in all the memory.
+    let of_memory = |bytes: u64| {
+        let (_, total) = now.memory.filter(|m| m.1 > 0)?;
+        Some(share_level((bytes as f64 / total as f64) as f32))
     };
+    let game = |g: &GameReading| {
+        let cpu_ratio = same
+            .zip(spent)
+            .and_then(|(b, (_, all))| share(g.cpu_time.saturating_sub(b.cpu_time), all));
+        GameUsage {
+            cpu_ratio,
+            cpu_level: cpu_ratio.map(share_level),
+            memory_mb: mb(g.memory),
+            memory_level: of_memory(g.memory),
+            gpu_ratio: now.gpu.game_load,
+            running_s: g.running.as_secs(),
+        }
+    };
+    let cpu_ratio = spent.and_then(|(busy, all)| share(busy, all));
     let g = &now.gpu;
     SystemUsage {
         time_unix_ms: 0,
         uptime_s: now.uptime.map(|u| u.as_secs()),
-        cpu_ratio: spent.and_then(|(busy, all)| share(busy, all)),
+        cpu_ratio,
+        cpu_level: cpu_ratio.map(share_level),
         memory_used_mb: now.memory.map(|m| mb(m.0)),
         memory_total_mb: now.memory.map(|m| mb(m.1)),
+        memory_level: now.memory.and_then(|m| of_memory(m.0)),
         gpu: GpuUsage {
             load_ratio: g.load,
             memory_used_mb: g.memory_used.map(mb),
             memory_total_mb: g.memory_total.map(mb),
             temperature_c: g.temperature_c,
+            temperature_level: g.temperature_c.map(level),
             power_ratio: g.power,
             fan_rpm: g.fan_rpm,
         },
@@ -150,6 +179,33 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn levels_are_of_what_is_shown() {
+        use UsageLevel::*;
+        for (v, want) in [
+            (0.0, Normal),
+            (69.4, Normal),
+            (69.6, Elevated),
+            (79.0, Elevated),
+            (80.0, High),
+            (89.4, High),
+            (90.0, Critical),
+            (100.0, Critical),
+        ] {
+            assert_eq!(level(v), want, "{v}");
+        }
+        let mut r = at(0, 1000, 0);
+        r.gpu.temperature_c = Some(83.0);
+        r.memory = Some((15 << 30, 16 << 30));
+        let u = usage(Some(&(Some(7), at(0, 0, 0))), &(Some(7), r));
+        assert_eq!(
+            (u.cpu_level, u.memory_level),
+            (Some(Normal), Some(Critical))
+        );
+        assert_eq!(u.gpu.temperature_level, Some(High));
+        assert_eq!(u.game.unwrap().memory_level, Some(Normal));
     }
 
     #[test]

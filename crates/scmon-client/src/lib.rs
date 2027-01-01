@@ -8,7 +8,9 @@ mod oauth;
 mod quiet;
 
 pub use discover::{Found, discover};
-pub use oauth::{Granted, authorize, companion_token, is_local, random_id, token_expiry};
+pub use oauth::{
+    Granted, authorize, companion_token, is_local, random_id, token_expiry, token_scopes,
+};
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader};

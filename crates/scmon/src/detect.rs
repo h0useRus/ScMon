@@ -307,6 +307,11 @@ pub async fn run(hub: Arc<Hub>) {
                     .then(|| (p.pid().as_u32(), exe, ch))
             })
             .next();
+        // One that runs all the same, when it is not the one to follow.
+        let other = sys
+            .processes_by_exact_name(EXE.as_ref())
+            .filter(|_| !simulation && found.is_none())
+            .find_map(|p| channel_of(&game_exe(p)?).map(|c| c.0));
         match found {
             Some((pid, exe, ch)) => {
                 if last_pid != Some(pid) {
@@ -339,6 +344,8 @@ pub async fn run(hub: Arc<Hub>) {
                     c.pid = Some(pid);
                     c.exe_path = Some(exe.display().to_string());
                     c.channel = channel;
+                    c.follows = Some(choice);
+                    c.other_channel = None;
                     c.version = info.version.clone();
                     c.build = info.build.clone();
                     if !link.connected || c.grpc_port.is_none() {
@@ -360,6 +367,9 @@ pub async fn run(hub: Arc<Hub>) {
                     let caps = c.capabilities;
                     *c = scmon_model::ClientInfo {
                         running: false,
+                        follows: Some(choice),
+                        hint: other.as_ref().map(|_| "other_channel".into()),
+                        other_channel: other,
                         capabilities: if assume { caps } else { Default::default() },
                         grpc_port: if assume && connected {
                             c.grpc_port

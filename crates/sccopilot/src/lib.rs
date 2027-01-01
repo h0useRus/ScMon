@@ -43,6 +43,7 @@ mod shipview;
 mod shots;
 mod skin;
 mod telemetry;
+mod undo;
 mod units;
 mod usage;
 mod weaponsview;

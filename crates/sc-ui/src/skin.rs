@@ -507,6 +507,11 @@ pub mod col {
     }
     colors! { bg deep panel panel_2 line line_strong accent glow text muted ok warn bad gray
     marker mode selected }
+
+    /// One of [crate::LOAD], which no skin changes.
+    pub fn load(level: usize) -> Color32 {
+        crate::LOAD[level.min(crate::LOAD.len() - 1)]
+    }
 }
 
 /// The outline of `rect` with cut corners, clockwise from the top left.

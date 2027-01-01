@@ -21,6 +21,8 @@ pub(crate) enum Do {
     Post(&'static str, String, serde_json::Value),
     /// The first tap on a dangerous button: the second one sends it.
     Arm(&'static str),
+    /// An emergency action ScMon does not take from here yet: the player is asked to allow it.
+    AskEmergency,
     /// An action ([crate::actions]): an MFD's page.
     Action(Action),
     /// Journal entries closed (seq, time).
@@ -258,6 +260,7 @@ impl CoPilot {
                     self.cmd.post(label, path, body);
                 }
                 Do::Arm(label) => self.armed = Some((label, std::time::Instant::now())),
+                Do::AskEmergency => self.ask_emergency(),
                 Do::Action(a) => self.run_action(a),
                 Do::Dismiss(entries) => self.dismissed.extend(entries),
                 Do::ShowJournal(t, show) => {
@@ -726,8 +729,7 @@ impl CoPilot {
     /// The ship's switches as single buttons, in the order of [crate::canvas::SHIP].
     pub(crate) fn ship_tiles(&self, ctx: &egui::Context) -> Vec<Tile> {
         let mut tiles = self.main_tiles();
-        // Without the emergency actions after them.
-        tiles.extend(self.more_actions(ctx).into_iter().take(5));
+        tiles.extend(self.more_actions(ctx));
         tiles
     }
 
@@ -1039,6 +1041,9 @@ impl CoPilot {
                 .map(|(_, at)| at.elapsed());
             tiles.push(match (aboard(label, name, true), danger(since)) {
                 (None, _) => (a, b, Lamp::Off, false, None),
+                (Some(_), _) if !self.may_emergency() => {
+                    (a, b, Lamp::Danger, false, Some(Do::AskEmergency))
+                }
                 (Some(_), Danger::Safe) => (a, b, Lamp::Danger, false, Some(Do::Arm(label))),
                 (send, state) => {
                     ctx.request_repaint_after(Duration::from_millis(100));
@@ -1222,6 +1227,24 @@ mod tests {
         assert_eq!(time_left(3_909), "1:05:09");
         assert_eq!(time_left(270), "4:30");
         assert_eq!(time_left(0), "0:00");
+    }
+
+    #[test]
+    fn an_emergency_action_is_allowed_first() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = CoPilot::new(&cc, Default::default());
+        let tiles = app.ship_tiles(&ctx);
+        let names = crate::canvas::SHIP.map(|(_, n)| n);
+        assert_eq!(tiles.len(), names.len());
+        for (t, n) in tiles.iter().zip(names).skip(13) {
+            assert_eq!(format!("{} {}", t.0, t.1).trim(), n);
+        }
+        // The claims `{"scp":["vehicle.status.read"]}` and `{"scp":["vehicle.emergency.write"]}`.
+        app.settings.token = "h.eyJzY3AiOlsidmVoaWNsZS5zdGF0dXMucmVhZCJdfQ.s".into();
+        assert!(!app.may_emergency());
+        app.settings.token = "h.eyJzY3AiOlsidmVoaWNsZS5lbWVyZ2VuY3kud3JpdGUiXX0.s".into();
+        assert!(app.may_emergency());
     }
 
     #[test]

@@ -385,7 +385,7 @@ impl CoPilot {
 
     /// The sizes of the known devices and the common ones, for the canvas in the editor; the one
     /// chosen.
-    pub(crate) fn device_sizes(&mut self, ui: &mut egui::Ui, now: [f32; 2]) -> Option<[f32; 2]> {
+    pub(crate) fn device_sizes(&self, ui: &mut egui::Ui, now: [f32; 2]) -> Option<Device> {
         let mut chosen = None;
         let own = self
             .devices
@@ -410,8 +410,7 @@ impl CoPilot {
             let [w, h] = device.size;
             let text = format!("{}  {name}  {w:.0} × {h:.0}", glyph(device.phone));
             if ui.selectable_label(now == device.size, text).clicked() {
-                chosen = Some(device.size);
-                self.settings.layout.device = Some(device);
+                chosen = Some(device);
             }
         }
         chosen

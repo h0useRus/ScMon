@@ -44,6 +44,7 @@ hint-enable-user-cfg = Телеметрия выключена. Добавьте
 hint-spawn-character = Ждём телеметрию: игра включает её после появления персонажа.
 hint-enable-actions = Действия в игре выключены. Добавьте server.game.telemetry.trigger.actions.enabled=1 в user.cfg.
 hint-enter-passphrase = Игра не приняла пароль телеметрии. Скопируйте его в игре: Options > Comms, FOIP, VR & Head Tracking > Game Telemetry Passphrase — и вставьте на странице «Игра».
+hint-other-channel = Игра запущена, но не в канале, выбранном на странице «Игра». Выберите там её канал или «Авто».
 fix-user-cfg = Добавить строки в user.cfg
 fix-passphrase = Ввести пароль
 msg-cfg-set = user.cfg обновлён. Перезапустите игру.

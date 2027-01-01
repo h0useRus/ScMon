@@ -118,6 +118,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   since (`extra`): the main window, there or not, changes nothing of them. crt.rs the windows of screens go on with the
   game and off with it like an old television (`ends`), nowhere else: from one to the other they fade. `Screen.default` = the first one of its
   display, and where none is ticked; every display always has one (`one_default`). In tests `settings::save` writes nothing.
+  undo.rs undo and redo of the layout (every change goes through `apply_ops`, which keeps the layout before it; Z and Y, no Ctrl on
+  Windows, and two buttons; gone with another profile).
   guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the
   property `Gobloon.KeepScreenOn`.
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
@@ -165,8 +167,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   Android (phone and tablet; lib.rs holds the app, main.rs only starts it on the desktop): android.rs the activity
   (NativeActivity, no Java), `crate::MOBILE`, `platform::phone()` (under 600 dp). mobile.rs the layouts without bars and
   without the layout editor: MFDs at the sides, controls and lamps between them; the actions between them too (phone) or
-  in two rows under them (tablet; the red ones need a second tap, `Do::Arm`, and only the tablet asks ScMon for the
-  emergency scope). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
+  in two rows under them (tablet; the red ones need a second tap, `Do::Arm`, and only the tablet, and who puts one
+  of them on a canvas, asks ScMon for the emergency scope, `ask_emergency`: the companion grant never has it). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
   address that gave it (`Settings::use_scmon`; a computer's name can be claimed by anyone), earlier ones are kept, and only after ScMon proved itself:
   `/oauth/identity`, an HMAC with the token's `identity_key` over a nonce and the address reached; client identity.rs).
 - LAN discovery: UDP on the API port (scmon-model discovery.rs the datagram, scmon discovery.rs answers only with
@@ -179,7 +181,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - crates/sc-ui         gob-ui + the RSI launcher palette (`install`, colors, `card`) for both apps. skin.rs the skins:
   the default and one per vehicle manufacturer (colors, corners, title mark, backdrop; our own approximations). ScCoPilot
   draws only with `col::*()` and `Skinned` (`skin_fill`, `skin_frame`), never with the constants, which are the default
-  palette (ScMon's window always wears it; its overlay draws in the vehicle's, `skin::with`). switcher.rs which skin when
+  palette (`col::load`, the traffic light of the computer's loads by ScMon's `UsageLevel`, is the same in every skin)
+  (ScMon's window always wears it; its overlay draws in the vehicle's, `skin::with`). switcher.rs which skin when
   (`Switcher`, `choice` the setting), for ScCoPilot and the overlay (`overlay.skin`). The manufacturers' are nearly
   monochrome (`cockpit`: dark housing, lit screens, no green, the horizon's sky and ground by brightness; Drake's and Anvil's
   hues are from game screenshots). Its tests keep text readable and caution and warning apart

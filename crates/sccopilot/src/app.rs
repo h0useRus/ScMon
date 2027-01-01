@@ -23,6 +23,8 @@ const OWN_RETRY: Duration = Duration::from_secs(30);
 const OWN_AGAIN: Duration = Duration::from_secs(5);
 /// Its own token is renewed this long before it expires (seconds).
 const RENEW_BEFORE: i64 = 7 * 86_400;
+/// ScMon says for so long that no game runs: the player has left it.
+const NO_GAME: Duration = Duration::from_secs(5);
 
 /// The game's own frame rate (20 Hz): the flight display eases between frames.
 const STREAM_HZ: f32 = 20.0;
@@ -184,8 +186,11 @@ pub struct CoPilot {
     pub editing: bool,
     /// The editor is open; the main window's screen of before.
     edited: Option<Option<String>>,
-    /// The screen edited last, until the game says where the player is: its display shows it.
-    left: Option<String>,
+    /// The screens edited last or whose tabs were clicked, until the game says where the player
+    /// is: their displays show them, one each.
+    left: Vec<String>,
+    /// ScMon says since then that no game runs.
+    pub(crate) no_game: Option<Instant>,
     /// The windows of the screens.
     pub(crate) windows: crate::screens::Windows,
     /// The screen whose window is held by hand (dragged or resized), and where it was then.
@@ -225,6 +230,10 @@ pub struct CoPilot {
     pub chart: usize,
     /// The shards the player was on (TELEMETRY).
     pub shards: crate::shards::Shards,
+    /// What can be undone in the layout.
+    pub changes: crate::undo::Changes,
+    /// The game runs in a channel ScMon does not follow: told to the user.
+    told_channel: Option<String>,
     /// What the computer with the game uses.
     pub pc: crate::usage::PcUsage,
     pub ships: crate::ships::Ships,
@@ -344,7 +353,8 @@ impl CoPilot {
             screen,
             editing: cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_EDIT").is_some(),
             edited: None,
-            left: None,
+            left: Vec::new(),
+            no_game: None,
             windows: Default::default(),
             by_hand: None,
             editor: Default::default(),
@@ -375,6 +385,8 @@ impl CoPilot {
             history: Default::default(),
             chart: 0,
             shards: Default::default(),
+            changes: Default::default(),
+            told_channel: None,
             pc: Default::default(),
             ships: Default::default(),
             dismissed: HashSet::new(),
@@ -479,6 +491,9 @@ impl CoPilot {
             self.name_device();
         }
         let own = self.settings.device_id.clone();
+        // EJECT, SELF DESTRUCT and EMERGENCY EXIT: a tablet has them, else only who put them on a
+        // canvas asks for them. The player sees this right in ScMon's request.
+        let emergency = crate::MOBILE && !crate::platform::phone() || self.has_emergency();
         let (tx, rx) = mpsc::channel();
         let (base, cancel, ctx) = (
             self.settings.url.clone(),
@@ -488,9 +503,7 @@ impl CoPilot {
         std::thread::spawn(move || {
             // Everything the panels read and the buttons send, and the channel switch.
             let mut scopes = copilot_scopes();
-            // The tablet's EJECT, SELF DESTRUCT and EMERGENCY EXIT: the player sees this right
-            // in ScMon's request. The desktop has no such buttons and does not ask for it.
-            if crate::MOBILE && !crate::platform::phone() {
+            if emergency {
                 scopes.push(EMERGENCY);
             }
             let (id, name) = program(crate::platform::device(), &own);
@@ -499,6 +512,34 @@ impl CoPilot {
             ctx.request_repaint();
         });
         self.auth = Some(rx);
+    }
+
+    /// An emergency action is on one of the screens.
+    fn has_emergency(&self) -> bool {
+        let screens = self.settings.layout.screens.iter();
+        screens
+            .flat_map(|s| &s.canvas)
+            .flat_map(|c| &c.elements)
+            .any(|e| crate::canvas::is_emergency(&e.kind))
+    }
+
+    /// Whether ScMon takes the emergency actions from here, as far as the token says: the one
+    /// ScCoPilot gets by itself has no right to them.
+    pub(crate) fn may_emergency(&self) -> bool {
+        scmon_client::token_scopes(&self.settings.token)
+            .is_none_or(|l| l.iter().any(|s| s == EMERGENCY))
+    }
+
+    /// The token has more rights than ScCoPilot's own: the player gave it.
+    fn given(&self) -> bool {
+        scmon_client::token_scopes(&self.settings.token)
+            .is_some_and(|l| l.iter().any(|s| s == EMERGENCY))
+    }
+
+    /// Asks the player for that right, in ScMon's window.
+    pub(crate) fn ask_emergency(&mut self) {
+        self.ask_access();
+        self.toast = Some((self.tr("access-emergency"), col::warn(), Instant::now()));
     }
 
     /// Whether ScCoPilot may take its own token: from a ScMon on this computer that gives one.
@@ -548,8 +589,10 @@ impl CoPilot {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);
+        // One with more rights, given by the player, is used to its end: its own has fewer.
+        let before = if self.given() { 0 } else { RENEW_BEFORE };
         let wanted = token.is_empty()
-            || scmon_client::token_expiry(token).is_some_and(|e| e - now < RENEW_BEFORE)
+            || scmon_client::token_expiry(token).is_some_and(|e| e - now < before)
             || self.live.denied == Some(401)
             || self.refused;
         if !wanted {
@@ -613,6 +656,17 @@ impl CoPilot {
 
     fn poll(&mut self) {
         self.live.drain();
+        let client = self.live.data::<ClientInfo>("system/client");
+        let other = client.and_then(|c| c.other_channel);
+        if other != self.told_channel {
+            if let Some(c) = &other {
+                let text = self
+                    .i18n
+                    .trf("channel-other", &[("channel", c.clone().into())]);
+                self.toast = Some((text, col::warn(), Instant::now()));
+            }
+            self.told_channel = other;
+        }
         while let Ok((label, r)) = self.cmd.rx.try_recv() {
             let (text, color) = match r {
                 Ok(res) if res.sent.is_empty() => (
@@ -632,7 +686,9 @@ impl CoPilot {
                 Err(scmon_client::Error::Api { status, error })
                     if status == 401 || error.error == "insufficient_scope" =>
                 {
-                    self.refused = true;
+                    // A right the player left out of a token they gave is no reason for another
+                    // token: ScCoPilot's own would have it, and not the emergency actions.
+                    self.refused = status == 401 || !(self.given() && self.own_possible());
                     (
                         format!("{label}: {}", self.tr("toast-no-access")),
                         sc_ui::col::warn(),
@@ -748,7 +804,8 @@ impl CoPilot {
         });
     }
 
-    /// Which screens are to be seen: those for where the player is, all of them in the editor.
+    /// Which screens are to be seen: those for where the player is, all of them in the editor and
+    /// without the game.
     pub fn screens_seen(&self) -> Vec<bool> {
         let travel = self.travel.as_ref().filter(|_| !self.editing);
         self.settings.layout.seen(travel)
@@ -778,9 +835,13 @@ impl CoPilot {
             let before = self.edited.take().flatten();
             self.editor.canvas = screens.get(self.screen).map(|s| s.id.clone());
             let known = self.travel_now().is_some();
-            self.left = self.editor.canvas.clone().filter(|_| !known);
-            if let Some(si) = before.as_ref().and_then(find) {
+            let back = before.as_ref().and_then(find);
+            let last = self.editor.canvas.clone().filter(|_| !known);
+            if let Some(si) = back {
                 self.turn(si);
+            }
+            if let Some(id) = last {
+                self.show_instead(&id);
             }
             return;
         }
@@ -807,16 +868,15 @@ impl CoPilot {
     /// Which screens in windows of their own are open now.
     pub(crate) fn open_windows(&self) -> Vec<bool> {
         let layout = &self.settings.layout;
-        let first = if self.editing {
-            self.shown_screen()
-        } else {
-            let left = self.left.as_ref();
-            left.and_then(|id| layout.screens.iter().position(|s| s.id == *id))
+        let edited = self.shown_screen().filter(|_| self.editing);
+        let first: Vec<usize> = match self.editing {
+            true => edited.into_iter().collect(),
+            false => (0..layout.screens.len())
+                .filter(|si| self.left.contains(&layout.screens[*si].id))
+                .collect(),
         };
-        let edited = first
-            .filter(|_| self.editing)
-            .map(|si| &layout.screens[si].id);
-        layout.windows_of(self.travel.as_ref(), first, |s| {
+        let edited = edited.map(|si| &layout.screens[si].id);
+        layout.windows_of(self.travel.as_ref(), &first, |s| {
             self.screen_comes(s) || edited == Some(&s.id)
         })
     }
@@ -835,12 +895,30 @@ impl CoPilot {
         player.data.filter(|_| !player.meta.stale)?.travel
     }
 
+    /// The player has left the game: where they were counts no more, and the next time a screen is
+    /// turned to anew. Not at once, as a ScMon that starts looks for the game first, and not
+    /// while the app goes with the game.
+    fn forget_travel(&mut self, now: Instant) {
+        let status = self.live.data::<SystemStatus>("system/status");
+        if status.is_none_or(|s| s.game_running) {
+            self.no_game = None;
+            return;
+        }
+        let since = *self.no_game.get_or_insert(now);
+        let goes = self.presence.with_game && !self.editing;
+        if !goes && now.duration_since(since) >= NO_GAME {
+            self.travel = None;
+        }
+    }
+
     /// Got in or out: the main window turns to a screen for it.
     pub(crate) fn follow_travel(&mut self) {
         let Some(travel) = self.travel_now() else {
+            self.forget_travel(Instant::now());
             return;
         };
-        self.left = None;
+        self.no_game = None;
+        self.left.clear();
         if self.travel.as_ref() == Some(&travel) {
             return;
         }
@@ -914,11 +992,12 @@ impl CoPilot {
         }
         self.editing = false;
         self.edited = None;
-        self.left = None;
+        self.left.clear();
         self.editor.name = None;
         self.rename = None;
         self.menu_tab = None;
         self.by_hand = None;
+        self.changes = Default::default();
         self.presence.extra.clear();
         self.full_windows.clear();
         self.tabs.clear();
@@ -1351,6 +1430,21 @@ impl CoPilot {
         }
     }
 
+    /// The display that this screen fills shows it instead of another, as long as the game does
+    /// not say where the player is: then that decides.
+    pub(crate) fn show_instead(&mut self, sid: &str) {
+        let l = &self.settings.layout;
+        let find = |id: &str| l.screens.iter().position(|s| s.id == id);
+        let Some(si) = find(sid).filter(|_| self.travel_now().is_none()) else {
+            return;
+        };
+        // The other displays keep theirs.
+        let mut left = self.left.clone();
+        left.retain(|id| find(id).is_some_and(|o| !l.same_display(si, o)));
+        left.push(sid.to_string());
+        self.left = left;
+    }
+
     pub(crate) fn select_screen(&mut self, si: usize) {
         if let Some(t) = self.travel.clone().filter(|_| !self.editing) {
             self.tabs
@@ -1402,6 +1496,8 @@ impl CoPilot {
                     if let Some(vid) = self.windows.of(&sid) {
                         ui.ctx()
                             .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+                    } else {
+                        self.show_instead(&sid);
                     }
                     // One that did not come with the game comes now.
                     self.open_too(sid.clone());
@@ -1608,17 +1704,27 @@ impl CoPilot {
     pub(crate) fn channel_switch(&mut self, ui: &mut egui::Ui, width: f32) {
         let client = self.live.data::<ClientInfo>("system/client");
         let running = client.as_ref().and_then(|c| c.channel.clone());
+        let chosen = client.as_ref().and_then(|c| c.follows.clone());
+        let other = client.as_ref().and_then(|c| c.other_channel.clone());
         let bar = bar_box(ui, width).shrink(2.0);
         let segment = bar.width() / 3.0;
-        for (i, (label, choice)) in [("LIVE", "live"), ("PTU", "ptu"), ("AUTO", "auto")]
-            .into_iter()
-            .enumerate()
-        {
-            let active = match running.as_deref() {
-                Some(ch) if choice != "auto" => ch.eq_ignore_ascii_case(label),
-                None => choice == "auto",
+        let all = [
+            ("LIVE", "live", ChannelChoice::Live),
+            ("PTU", "ptu", ChannelChoice::Ptu),
+            ("AUTO", "auto", ChannelChoice::Auto),
+        ];
+        for (i, (label, choice, which)) in all.into_iter().enumerate() {
+            let active = match (&chosen, running.as_deref()) {
+                (Some(c), _) => *c == which,
+                // An older ScMon only says what runs.
+                (None, Some(ch)) if choice != "auto" => ch.eq_ignore_ascii_case(label),
+                (None, None) => choice == "auto",
                 _ => false,
             };
+            // The game runs there, and ScMon does not follow it.
+            let missed = other
+                .as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case(label));
             let rect = egui::Rect::from_min_size(
                 bar.min + vec2(i as f32 * segment, 0.0),
                 vec2(segment, bar.height()),
@@ -1638,9 +1744,21 @@ impl CoPilot {
                 Align2::CENTER_CENTER,
                 label,
                 FontId::proportional(12.0),
-                if active { col::text() } else { col::muted() },
+                if missed {
+                    col::warn()
+                } else if active {
+                    col::text()
+                } else {
+                    col::muted()
+                },
             );
-            if resp.on_hover_text(self.i18n.tr("channel-tip")).clicked() {
+            let tip = match &other {
+                Some(c) => self
+                    .i18n
+                    .trf("channel-other", &[("channel", c.clone().into())]),
+                None => self.i18n.tr("channel-tip"),
+            };
+            if resp.on_hover_text(tip).clicked() {
                 let body = serde_json::json!({ "game": { "channel": choice } });
                 let client = self.client.clone();
                 std::thread::spawn(move || {
@@ -2186,6 +2304,14 @@ impl eframe::App for CoPilot {
             crate::fade::draw(ui, veil);
         });
         self.apply_ops(ops);
+        // Not while a name or a number is typed, or something is dragged.
+        let busy = ctx.memory(|m| m.focused().is_some()) || ctx.input(|i| i.pointer.any_down());
+        if self.editing
+            && !busy
+            && let Some(back) = ctx.input(crate::undo::key)
+        {
+            self.undo(back);
+        }
         // Opened or closed just now: the windows are drawn as they will stay.
         self.follow_editing();
         if !offline {

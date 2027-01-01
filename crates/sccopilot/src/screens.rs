@@ -12,11 +12,12 @@ use egui::{
 use sc_ui::{Skinned as _, col, icon};
 
 use crate::app::CoPilot;
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, Edit, is_emergency};
 use crate::crt;
 use crate::layout::{self, Op, Target};
 use crate::settings;
 use crate::ship::Do;
+use crate::undo::Changes;
 
 const GAP: f32 = 8.0;
 
@@ -160,8 +161,15 @@ impl CoPilot {
             .screens
             .get(self.screen)
             .map(|s| s.id.clone());
+        if ops.is_empty() {
+            return;
+        }
         let mut changed = false;
         let count = self.settings.layout.screens.len();
+        let (before, part) = (self.settings.layout.clone(), Changes::part_of(&ops));
+        // Asked for now, not when the player needs it. A phone asks for its own.
+        let emergency = |op: &Op| matches!(op, Op::Canvas(_, Edit::Add(k, _)) if is_emergency(k));
+        let emergency = before.device.is_none() && ops.iter().any(emergency);
         for op in ops {
             let canvas = matches!(op, Op::AddCanvas(..));
             // Chosen anew where each is shown: what was used where before no longer counts.
@@ -185,6 +193,13 @@ impl CoPilot {
             if canvas && let Some(id) = self.settings.layout.screens.last().map(|s| s.id.clone()) {
                 self.forget_canvas(&id);
             }
+        }
+        // The request looks for it in the layout.
+        if emergency && !self.may_emergency() {
+            self.ask_emergency();
+        }
+        if self.settings.layout != before {
+            self.changes.keep(before, part, std::time::Instant::now());
         }
         // A new screen (the button, or a block dropped on it): show it.
         let shown_id = if self.settings.layout.screens.len() > count {
@@ -686,6 +701,16 @@ impl CoPilot {
                     {
                         self.editing = false;
                     }
+                    for (back, glyph, tip) in [
+                        (false, icon::ARROW_U_UP_RIGHT, "redo"),
+                        (true, icon::ARROW_U_UP_LEFT, "undo"),
+                    ] {
+                        let can = self.changes.can(back);
+                        let r = ui.add_enabled(can, egui::Button::new(glyph));
+                        if r.on_hover_text(self.tr(tip)).clicked() {
+                            self.undo(back);
+                        }
+                    }
                     // Not beside a canvas, which it leaves as it is.
                     if !canvas
                         && ui
@@ -696,7 +721,11 @@ impl CoPilot {
                             ))
                             .clicked()
                     {
+                        let before = self.settings.layout.clone();
                         self.settings.layout.reset();
+                        if self.settings.layout != before {
+                            self.changes.keep(before, None, std::time::Instant::now());
+                        }
                         self.screen = 0;
                         self.settings.page = self.settings.layout.screens[0].id.clone();
                         settings::save(&self.settings);

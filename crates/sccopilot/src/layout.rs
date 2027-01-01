@@ -372,6 +372,8 @@ pub enum Op {
     /// A new canvas of the user's.
     /// The screen it is made beside: it goes to that one's display, for what is free there.
     AddCanvas(String, Canvas, Option<usize>),
+    /// The phone or tablet the layout is for: all its canvases get its size.
+    Device(Device),
     /// A change on canvas `s`.
     Canvas(usize, Edit),
     /// Screen `s` in its own window that fills a display, above all others: its place in points
@@ -608,17 +610,17 @@ impl Layout {
     /// Which screens in windows of their own are open. A display that a window fills shows one of
     /// its screens: the one `edited`, else one made for the place before one for everywhere.
     pub fn windows(&self, travel: Option<&Travel>, edited: Option<usize>) -> Vec<bool> {
-        self.windows_of(travel, edited, |_| true)
+        self.windows_of(travel, edited.as_slice(), |_| true)
     }
 
-    /// The same of some of them, as if the others were not there.
+    /// The same of some of them, as if the others were not there; `first` come before all others.
     pub fn windows_of(
         &self,
         travel: Option<&Travel>,
-        edited: Option<usize>,
+        first: &[usize],
         counts: impl Fn(&Screen) -> bool,
     ) -> Vec<bool> {
-        self.pick(travel, edited, counts, true)
+        self.pick(travel, first, counts, true)
     }
 
     /// `default`: whether the default one of a display steps in: before anything is known of the
@@ -626,7 +628,7 @@ impl Layout {
     fn pick(
         &self,
         travel: Option<&Travel>,
-        edited: Option<usize>,
+        edited: &[usize],
         counts: impl Fn(&Screen) -> bool,
         default: bool,
     ) -> Vec<bool> {
@@ -634,7 +636,7 @@ impl Layout {
             let s = &self.screens[si];
             let there = travel.is_none_or(|t| s.places.has(t));
             let default = default && s.default && s.display.is_some();
-            match edited == Some(si) {
+            match edited.contains(&si) {
                 _ if !s.detached || !counts(s) => None,
                 true => Some(0),
                 false if default && travel.is_none() => Some(1),
@@ -671,7 +673,7 @@ impl Layout {
     }
 
     /// Whether both fill the same display (or are the same screen).
-    fn same_display(&self, a: usize, b: usize) -> bool {
+    pub(crate) fn same_display(&self, a: usize, b: usize) -> bool {
         let (x, y) = (&self.screens[a], &self.screens[b]);
         a == b || x.detached && y.detached && x.display.is_some() && x.display == y.display
     }
@@ -679,7 +681,7 @@ impl Layout {
     /// Whether screen `si` is to be seen at `travel` by its ticks.
     pub fn shown_at(&self, si: usize, travel: &Travel) -> bool {
         match self.screens[si].detached {
-            true => self.pick(Some(travel), None, |_| true, false)[si],
+            true => self.pick(Some(travel), &[], |_| true, false)[si],
             false => self.screens[si].places.has(travel),
         }
     }
@@ -872,6 +874,12 @@ impl Layout {
                         (std::mem::take(&mut s.id), std::mem::take(&mut s.columns));
                     *s = new;
                 }
+            }
+            Op::Device(device) => {
+                for c in self.screens.iter_mut().filter_map(|s| s.canvas.as_mut()) {
+                    c.apply(Edit::Size(device.size));
+                }
+                self.device = Some(device);
             }
             Op::Canvas(s, edit) => {
                 if let Some(c) = self.screens.get_mut(s).and_then(|s| s.canvas.as_mut()) {

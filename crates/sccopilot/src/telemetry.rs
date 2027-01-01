@@ -269,6 +269,19 @@ pub fn sample(
     ]
 }
 
+/// How high the value of [METRICS] `i` is, where ScMon says so (an older one does not).
+fn level(pc: &SystemUsage, i: usize) -> Option<UsageLevel> {
+    let game = pc.game.as_ref();
+    match METRICS[i].label {
+        "CPU" => pc.cpu_level,
+        "GAME CPU" => game?.cpu_level,
+        "RAM" => pc.memory_level,
+        "GAME RAM" => game?.memory_level,
+        "GPU TEMP" => pc.gpu.temperature_level,
+        _ => None,
+    }
+}
+
 /// The last two minutes of every metric, kept whatever screen is shown.
 #[derive(Default)]
 pub struct History {
@@ -651,7 +664,7 @@ impl CoPilot {
             .clamp(9.0, 26.0);
         let inner = r.shrink((fs * 0.6).max(5.0));
         let now = s.back().copied().flatten();
-        let color = now.map_or(col::muted(), m.color);
+        let color = self.metric_color(i, now);
         let label = FontId::proportional(fs * 0.85);
         let value = now.map_or("—".to_string(), |v| fmt(v, m.decimals));
         let value = p.layout_no_wrap(value, FontId::proportional(fs * 1.5), color);
@@ -679,6 +692,15 @@ impl CoPilot {
         chart(p, cr, s, slots, top_of(m, s, slots), color, !low);
     }
 
+    /// By how high ScMon says it is, else the metric's own; `now`: its value.
+    fn metric_color(&self, i: usize, now: Option<f32>) -> Color32 {
+        let Some(v) = now else { return col::muted() };
+        match self.pc.now().and_then(|u| level(u, i)) {
+            Some(l) => col::load(l as usize),
+            None => (METRICS[i].color)(v),
+        }
+    }
+
     /// One of [METRICS] as a number only: its name, under it the value as large as the place allows.
     pub fn one_number(&self, ui: &egui::Ui, r: Rect, i: usize) {
         let m = &METRICS[i];
@@ -686,7 +708,7 @@ impl CoPilot {
             self.pc.show();
         }
         let now = self.history.series(i).back().copied().flatten();
-        let color = now.map_or(col::muted(), m.color);
+        let color = self.metric_color(i, now);
         let value = now.map_or("—".to_string(), |v| fmt(v, m.decimals));
         number_card(ui.painter(), r, m.label, &value, m.unit, color);
     }
@@ -1116,6 +1138,28 @@ mod tests {
         };
         assert_eq!(sample(None, None, Some(&pc))[PC], Some(25.0));
         assert_eq!(sample(None, None, Some(&pc))[PC + 2], Some(4.0));
+        // Each by its own level, the graphics card's load by none.
+        let pc = SystemUsage {
+            cpu_level: Some(UsageLevel::Normal),
+            memory_level: Some(UsageLevel::Critical),
+            gpu: GpuUsage {
+                temperature_level: Some(UsageLevel::High),
+                ..Default::default()
+            },
+            game: Some(GameUsage {
+                memory_level: Some(UsageLevel::Elevated),
+                ..Default::default()
+            }),
+            ..pc
+        };
+        let levels = [
+            "CPU", "RAM", "GPU TEMP", "GAME RAM", "GAME CPU", "GPU", "FPS",
+        ]
+        .map(|l| level(&pc, METRICS.iter().position(|m| m.label == l).unwrap()));
+        assert_eq!(
+            levels.map(|l| l.map(|l| l as usize)),
+            [Some(0), Some(3), Some(2), Some(1), None, None, None]
+        );
         let s = sample(Some(&perf), Some(&net), None);
         assert_eq!(s[4], Some(412.0));
         assert!((s[6].unwrap() - 0.2).abs() < 1e-4);
