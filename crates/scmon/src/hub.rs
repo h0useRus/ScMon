@@ -210,6 +210,8 @@ pub struct Hub {
     pub scan: crate::scan::State,
     /// The shards the player was on ([`crate::shards`]).
     pub shards: crate::shards::State,
+    /// What the computer and the game use ([`crate::pc`]).
+    pub pc: crate::pc::State,
     /// The dashboards, and the layouts sent to them ([`crate::dashboards`]).
     pub dashboards: crate::dashboards::State,
     /// Access tokens and the OAuth requests waiting for the player.
@@ -242,6 +244,7 @@ impl Hub {
             messages: Default::default(),
             scan: Default::default(),
             shards: Default::default(),
+            pc: Default::default(),
             dashboards: crate::dashboards::State::load(),
             access: Default::default(),
             started: Instant::now(),

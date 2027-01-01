@@ -28,7 +28,7 @@ macro_rules! reads {
         )*
 
         #[derive(OpenApi)]
-        #[openapi(paths($($name,)* events, shards, raw, values, clip, model, picture))]
+        #[openapi(paths($($name,)* events, shards, usage, raw, values, clip, model, picture))]
         pub struct ReadDoc;
 
         pub fn routes() -> Router<Ctx> {
@@ -36,6 +36,7 @@ macro_rules! reads {
                 $( .route($path, get($name)) )*
                 .route("/events", get(events))
                 .route("/session/shards", get(shards))
+                .route("/system/usage", get(usage))
                 .route("/telemetry/raw", get(raw))
                 .route("/values", get(values))
                 .route("/vehicle/messages/clips/{clip}", get(clip))
@@ -132,6 +133,15 @@ pub struct ShardsQuery {
     responses((status = 200, body = [ShardVisit])))]
 pub async fn shards(State(c): State<Ctx>, Query(q): Query<ShardsQuery>) -> Json<Vec<ShardVisit>> {
     Json(c.hub.shards.visits(q.limit.unwrap_or(100).min(1000)))
+}
+
+/// What the computer and the game use: processor, memory, graphics card; what the system or the
+/// driver does not tell is `null`. Read every 2 seconds, and only while somebody asks: the first
+/// answer after a pause is empty. Not among the streamed resources.
+#[utoipa::path(get, path = "/system/usage", tag = "System",
+    responses((status = 200, body = SystemUsage)))]
+pub async fn usage(State(c): State<Ctx>) -> Json<SystemUsage> {
+    Json(c.hub.pc.usage())
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

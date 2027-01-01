@@ -39,6 +39,51 @@ pub struct SystemStatus {
     pub units: crate::Units,
 }
 
+/// `/system/usage`: what the computer SC Monitor runs on uses, and the game of it. Loads are of the
+/// whole: 1 is every core busy.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct SystemUsage {
+    /// That computer's clock.
+    pub time_unix_ms: i64,
+    /// Since the system started.
+    pub uptime_s: Option<u64>,
+    pub cpu_ratio: Option<f32>,
+    pub memory_used_mb: Option<u32>,
+    pub memory_total_mb: Option<u32>,
+    pub gpu: GpuUsage,
+    /// `null` while no game runs.
+    pub game: Option<GameUsage>,
+}
+
+/// The graphics card the game runs on, else the busiest, with everything that uses it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct GpuUsage {
+    pub load_ratio: Option<f32>,
+    pub memory_used_mb: Option<u32>,
+    pub memory_total_mb: Option<u32>,
+    pub temperature_c: Option<f32>,
+    /// Of what the card may draw.
+    pub power_ratio: Option<f32>,
+    pub fan_rpm: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct GameUsage {
+    pub cpu_ratio: Option<f32>,
+    /// The memory it holds in RAM.
+    pub memory_mb: u32,
+    /// Windows only.
+    pub gpu_ratio: Option<f32>,
+    /// Since the game started.
+    pub running_s: u64,
+}
+
 /// Which game builds can do what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

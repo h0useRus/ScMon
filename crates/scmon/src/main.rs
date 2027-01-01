@@ -22,6 +22,7 @@ mod map;
 mod messages;
 mod osc;
 mod overlay;
+mod pc;
 mod platform;
 mod resources;
 mod scan;
@@ -183,6 +184,7 @@ fn main() -> eframe::Result {
     messages::start(hub.clone());
     scan::start(hub.clone());
     shards::start(hub.clone());
+    pc::start(hub.clone());
 
     if args.iter().any(|a| a == "--headless") {
         // No window, no tray: for servers and tests.
