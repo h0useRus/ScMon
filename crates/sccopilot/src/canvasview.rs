@@ -232,10 +232,11 @@ impl CoPilot {
             if self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
                 draw_guides(child.painter(), &self.editor.guides, scale);
             }
-            if self.settings.layout.device.is_some() {
-                // The button for the controls lies here on the device.
+            if let Some(d) = &self.settings.layout.device {
+                // The button for the controls lies here on the device, in its points.
+                let k = canvas.size[0] / d.size[0].max(1.0);
                 let at = pos2(canvas.size[0] / 2.0, 0.0);
-                let r = Rect::from_center_size(at, Vec2::from(canvas::HANDLE) * vec2(1.0, 2.0));
+                let r = Rect::from_center_size(at, Vec2::from(canvas::HANDLE) * vec2(k, 2.0 * k));
                 let r = r.intersect(Rect::from_min_size(Pos2::ZERO, size));
                 handle(child.painter(), r);
             }
@@ -943,6 +944,8 @@ impl CoPilot {
             let a = ui.add(value(w));
             ui.label(RichText::new("×").color(col::muted()));
             let b = ui.add(value(h));
+            let hint = self.tr("canvas-size-hint");
+            let (a, b) = (a.on_hover_text(&hint), b.on_hover_text(&hint));
             let held = a.dragged() || b.dragged();
             self.editor.size = held.then_some(size);
             if !held && size != c.size {
@@ -956,7 +959,7 @@ impl CoPilot {
                     .color(col::muted())
                     .size(12.0),
             );
-            if let Some(device) = self.device_sizes(ui, c.size) {
+            if let Some(device) = self.device_sizes(ui) {
                 ops.push(Op::Device(device));
             }
             return;
@@ -974,7 +977,7 @@ impl CoPilot {
         for m in monitors {
             ui.horizontal(|ui| {
                 let [w, h] = [m.rect[2], m.rect[3]];
-                let same = c.size == [w, h];
+                let same = c.size == c.size_for([w, h]);
                 let text = format!("{}  {w:.0} × {h:.0}", icon::MONITOR);
                 let r = ui
                     .selectable_label(same, text)

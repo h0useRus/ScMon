@@ -302,14 +302,6 @@ pub struct Canvas {
     pub size: [f32; 2],
     /// From the back to the front.
     pub elements: Vec<Element>,
-    /// How much smaller all of it was made to fit a smaller size, for when there is room again;
-    /// 0: not at all.
-    #[serde(skip_serializing_if = "whole")]
-    pub shrunk: f32,
-}
-
-fn whole(shrunk: &f32) -> bool {
-    *shrunk == 0.0
 }
 
 fn none(on: &u32) -> bool {
@@ -367,18 +359,7 @@ impl Element {
 /// `rect` as an element of this kind may have it: not under its least size, on the canvas, an
 /// MFD always the square display with the bar under it.
 pub fn fit(kind: &str, rect: [f32; 4], canvas: [f32; 2]) -> [f32; 4] {
-    fit_over(kind, rect, canvas, 1.0)
-}
-
-/// The same for one that has its size: made smaller with its canvas it may be under the least
-/// one, down to half of it.
-fn kept(kind: &str, rect: [f32; 4], canvas: [f32; 2]) -> [f32; 4] {
-    fit_over(kind, rect, canvas, 0.5)
-}
-
-fn fit_over(kind: &str, rect: [f32; 4], canvas: [f32; 2], share: f32) -> [f32; 4] {
     let least = sizes(kind).map_or([40.0, 40.0], |s| s.0);
-    let least = least.map(|v| v * share);
     let [x, y, w, h] = rect.map(|v| if v.is_finite() { v } else { 0.0 });
     let (w, h) = if kind == MFD {
         let tall = 1.0 + MFD_BAR;
@@ -406,7 +387,6 @@ impl Canvas {
         Self {
             size: size.map(|v| v.clamp(SIDES.0, SIDES.1)),
             elements: Vec::new(),
-            shrunk: 0.0,
         }
     }
 
@@ -733,7 +713,7 @@ impl Canvas {
                 e.id = next;
                 seen.insert(next);
             }
-            e.rect = kept(&e.kind, e.rect, size);
+            e.rect = fit(&e.kind, e.rect, size);
         }
         // Only panels that are there, and none on itself by way of others.
         let on: std::collections::HashMap<u32, u32> = self
@@ -757,6 +737,23 @@ impl Canvas {
             }
         }
         self.arrange();
+    }
+
+    /// The size it takes when it is to be like a display of `to`: that, or as much larger in the
+    /// same shape as it takes for all that is on it to stay as it is (it is drawn to scale).
+    pub fn size_for(&self, to: [f32; 2]) -> [f32; 2] {
+        let to = to.map(|v| v.clamp(SIDES.0, SIDES.1));
+        let k = (0..2).map(|i| {
+            let ends = self.elements.iter().map(|e| e.rect[i] + e.rect[i + 2]);
+            ends.fold(0.0, f32::max) / to[i]
+        });
+        let k = k.fold(1.0, f32::max);
+        // A hair over does not count.
+        if k < 1.0001 {
+            return to;
+        }
+        let k = k.min(SIDES.1 / to[0].max(to[1]));
+        to.map(|v| (v * k).ceil())
     }
 
     /// Where a new element of this kind goes with its middle at `at`, snapped.
@@ -821,7 +818,7 @@ impl Canvas {
         } else {
             (x, y) = (x.round(), y.round());
         }
-        kept(kind, [x, y, w, h], self.size)
+        fit(kind, [x, y, w, h], self.size)
     }
 
     /// Element `id` with its lower right corner pulled so that it is `r`: snapped, its upper left
@@ -884,8 +881,6 @@ impl Canvas {
                     return;
                 };
                 let old = self.elements[i].rect;
-                let same = (2..4).all(|k| (old[k] - r[k]).abs() < 0.01);
-                let fit = if same { kept } else { fit };
                 let new = fit(&self.elements[i].kind, r, size);
                 // Moved, not sized: what lies on a panel goes with it.
                 let moved = (2..4).all(|k| (old[k] - new[k]).abs() < 0.01);
@@ -924,7 +919,7 @@ impl Canvas {
                 };
                 let [x, y, w, h] = e.rect;
                 let d = 2.0 * GAP;
-                e.rect = kept(&e.kind, [x + d, y + d, w, h], size);
+                e.rect = fit(&e.kind, [x + d, y + d, w, h], size);
                 let (dx, dy) = (e.rect[0] - x, e.rect[1] - y);
                 let copy = self.insert(e);
                 // Each on the copy of its own panel: panels come first.
@@ -959,23 +954,7 @@ impl Canvas {
                 }
             }
             Edit::Size(to) => {
-                let to = to.map(|v| v.clamp(SIDES.0, SIDES.1));
-                // Too small for what is on it: all of it smaller, so that nothing comes to lie
-                // over another; and as it was when there is room again.
-                let was = if self.shrunk > 0.0 { self.shrunk } else { 1.0 };
-                let grown = (to[0] / size[0]).max(to[1] / size[1]).max(1.0);
-                let k = (0..2).fold(grown.min(1.0 / was), |k, i| {
-                    let ends = self.elements.iter().map(|e| e.rect[i] + e.rect[i + 2]);
-                    k.min(to[i] / ends.fold(1.0, f32::max))
-                });
-                if (k - 1.0).abs() > 1e-4 {
-                    for e in &mut self.elements {
-                        e.rect = e.rect.map(|v| v * k);
-                    }
-                    let now = was * k;
-                    self.shrunk = if now > 0.9999 { 0.0 } else { now };
-                }
-                self.size = to;
+                self.size = self.size_for(to);
                 self.normalize();
             }
         }
@@ -1060,7 +1039,6 @@ mod tests {
                 apart(&Canvas {
                     size: c.size,
                     elements: elements.clone(),
-                    ..Default::default()
                 });
             }
             let mut once = on.clone();
@@ -1198,24 +1176,21 @@ mod tests {
                 let mut c = first.clone();
                 c.apply(Edit::Size(size));
                 inside(&c);
-                let on = |c: &Canvas| c.elements.iter().map(|e| e.on).collect::<Vec<_>>();
-                assert_eq!(on(&c), on(&first));
-                // Moved there, one keeps its size.
-                let e = c.elements.last().unwrap().clone();
-                let to = c.moved(&e.kind, Some(e.id), e.rect, Hold::default());
-                assert_eq!(to[2..], e.rect[2..]);
-                let mut alone = c.clone();
-                alone.elements.retain(|e| e.kind != PANEL);
-                apart(&alone);
-                // And back.
+                let [w, h] = c.size;
+                assert!(
+                    (w / h / (size[0] / size[1]) - 1.0).abs() < 0.01,
+                    "its shape"
+                );
+                assert_eq!(c.size_for(size), c.size);
+                // All as it was, and back.
+                assert_eq!(c.elements, first.elements);
                 c.apply(Edit::Size(first.size));
-                assert_eq!(c.shrunk, 0.0);
-                for (a, b) in c.elements.iter().zip(&first.elements) {
-                    let off = (0..4).map(|k| (a.rect[k] - b.rect[k]).abs());
-                    assert!(off.fold(0.0, f32::max) < 0.1, "{id} {size:?} {a:?} {b:?}");
-                }
+                assert_eq!(c, first);
             }
         }
+        let mut c = Canvas::new([1200.0, 900.0]);
+        c.apply(Edit::Size([800.0, 480.0]));
+        assert_eq!(c.size, [800.0, 480.0]);
     }
 
     #[test]
@@ -1425,7 +1400,6 @@ mod tests {
                     ..Default::default()
                 },
             ],
-            ..Default::default()
         };
         c.normalize();
         assert_eq!(c.elements.iter().map(|e| e.id).collect::<Vec<_>>(), [2, 3]);
