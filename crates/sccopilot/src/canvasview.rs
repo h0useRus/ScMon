@@ -142,7 +142,7 @@ impl CoPilot {
         };
         let size = Vec2::from(canvas.size);
         let scale = (all.width() / size.x).min(all.height() / size.y);
-        if !(scale.is_finite() && scale > 0.01) {
+        if !(scale.is_finite() && scale > 0.001) {
             return;
         }
         let origin = Rect::from_center_size(all.center(), size * scale)
