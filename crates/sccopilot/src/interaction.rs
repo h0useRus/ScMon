@@ -3,12 +3,15 @@
 //! works only when the game's action catalog lists its action; the game reports no state for
 //! any of them (a helmet on or off), so none is lit. Actions only on a deliberate tap.
 
+use std::time::Duration;
+
 use egui::{Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use sc_ui::{Skinned as _, col, icon};
+use scmon_model::*;
 use serde_json::json;
 
 use crate::app::{CoPilot, cell_card};
-use crate::ship::Do;
+use crate::ship::{Danger, Do};
 
 /// Caption, the game's action, icon.
 pub type Item = (&'static str, &'static str, &'static str);
@@ -75,12 +78,273 @@ pub const EMOTES: [(&str, &[Item]); 3] = [
     ),
 ];
 
+/// The game's other actions, for canvases: each group with its title's key. An action that is a
+/// switch is there once, as its toggle; what has buttons of its own (ship.rs, weaponsview.rs) and
+/// the emergency actions are not here.
+pub const MORE: [(&str, &[Item]); 7] = [
+    (
+        "canvas-tap-modes",
+        &[
+            ("FLIGHT MODE", "v_set_flight_mode", icon::AIRPLANE_TILT),
+            ("GUNS MODE", "v_set_guns_mode", icon::CROSSHAIR),
+            ("SCAN MODE", "v_set_scan_mode", icon::SCAN),
+            ("QUANTUM MODE", "v_set_quantum_mode", icon::ATOM),
+            ("MINING MODE", "v_set_mining_mode", icon::HAMMER),
+            ("SALVAGE MODE", "v_set_salvage_mode", icon::RECYCLE),
+            ("REFUEL MODE", "v_set_refuel_mode", icon::GAS_PUMP),
+            (
+                "MODE BACK",
+                "v_operator_mode_cycle_back",
+                icon::CARET_CIRCLE_LEFT,
+            ),
+            (
+                "MODE NEXT",
+                "v_operator_mode_cycle_forward",
+                icon::CARET_CIRCLE_RIGHT,
+            ),
+        ],
+    ),
+    (
+        "canvas-tap-ship",
+        &[
+            ("RADAR PING", "v_invoke_ping", icon::BROADCAST),
+            ("HAIL TARGET", "v_target_hail", icon::PHONE_OUTGOING),
+            ("NIGHT VISION", "v_light_amplification_toggle", icon::MOON),
+            (
+                "ADVANCED HUD",
+                "v_flight_advanced_hud_toggle",
+                icon::GOGGLES,
+            ),
+            ("VTOL", "v_vtol_toggle", icon::ARROWS_CLOCKWISE),
+            ("TRANSFORM", "v_transform_cycle", icon::SHAPES),
+            ("PORT LOCKS", "v_toggle_all_portlocks", icon::LOCK_KEY),
+            (
+                "TURRET 1",
+                "v_enter_remote_turret_1",
+                icon::NUMBER_CIRCLE_ONE,
+            ),
+            (
+                "TURRET 2",
+                "v_enter_remote_turret_2",
+                icon::NUMBER_CIRCLE_TWO,
+            ),
+            (
+                "TURRET 3",
+                "v_enter_remote_turret_3",
+                icon::NUMBER_CIRCLE_THREE,
+            ),
+        ],
+    ),
+    (
+        "canvas-tap-assists",
+        &[
+            (
+                "DECOUPLED",
+                "v_ifcs_vector_decoupling_toggle",
+                icon::LINK_BREAK,
+            ),
+            ("G-SAFE", "v_ifcs_toggle_gforce_safety", icon::SHIELD_CHECK),
+            ("ESP", "v_ifcs_toggle_esp", icon::TARGET),
+            ("STABILITY", "v_ifcs_stability_toggle", icon::SCALES),
+            (
+                "GRAVITY COMP",
+                "v_ifcs_gravity_compensation_toggle",
+                icon::PARACHUTE,
+            ),
+            ("WIND COMP", "v_ifcs_wind_compensation_toggle", icon::WIND),
+            (
+                "PROXIMITY",
+                "v_ifcs_proximity_assist_toggle",
+                icon::ARROWS_IN,
+            ),
+            ("COMMAND", "v_ifcs_command_toggle", icon::STEERING_WHEEL),
+            ("IFCS CORE", "v_ifcs_core_toggle", icon::GEAR_SIX),
+            ("SPEED LIMIT", "v_ifcs_speed_limiter_toggle", icon::GAUGE),
+            (
+                "LIMIT DOWN",
+                "v_ifcs_speed_limiter_down",
+                icon::MINUS_CIRCLE,
+            ),
+            ("LIMIT UP", "v_ifcs_speed_limiter_up", icon::PLUS_CIRCLE),
+            ("THROTTLE SWAP", "v_ifcs_throttle_swap_mode", icon::SWAP),
+            ("THR. STICKY", "v_ifcs_throttle_set_sticky", icon::PUSH_PIN),
+            ("THR. NORMAL", "v_ifcs_throttle_set_normal", icon::SLIDERS),
+            (
+                "RESET MAX G",
+                "v_ifcs_reset_gmeter_max",
+                icon::ARROW_COUNTER_CLOCKWISE,
+            ),
+        ],
+    ),
+    (
+        "canvas-tap-scanning",
+        &[
+            ("SCAN", "v_scanning_trigger_scan", icon::BINOCULARS),
+            (
+                "FOCUS IN",
+                "v_inc_scan_focus_level",
+                icon::MAGNIFYING_GLASS_PLUS,
+            ),
+            (
+                "FOCUS OUT",
+                "v_dec_scan_focus_level",
+                icon::MAGNIFYING_GLASS_MINUS,
+            ),
+        ],
+    ),
+    (
+        "canvas-tap-mining",
+        &[
+            ("LASER TYPE", "v_toggle_mining_laser_type", icon::SWAP),
+            (
+                "MODULE 1",
+                "v_mining_use_consumable1",
+                icon::NUMBER_CIRCLE_ONE,
+            ),
+            (
+                "MODULE 2",
+                "v_mining_use_consumable2",
+                icon::NUMBER_CIRCLE_TWO,
+            ),
+            (
+                "MODULE 3",
+                "v_mining_use_consumable3",
+                icon::NUMBER_CIRCLE_THREE,
+            ),
+            (
+                "PERM. MODULE",
+                "v_mining_use_permanent_modifier",
+                icon::DIAMOND,
+            ),
+            (JETTISON, "v_jettison_volatile_cargo", icon::WARNING_OCTAGON),
+        ],
+    ),
+    (
+        "canvas-tap-salvage",
+        &[
+            (
+                "ALL HEADS",
+                "v_salvage_focus_all_heads",
+                icon::SELECTION_ALL,
+            ),
+            ("LEFT HEAD", "v_salvage_focus_left", icon::ARROW_LEFT),
+            ("RIGHT HEAD", "v_salvage_focus_right", icon::ARROW_RIGHT),
+            ("FRACTURE", "v_salvage_focus_fracture", icon::ARROWS_SPLIT),
+            ("DISINTEGRATE", "v_salvage_focus_disintegrate", icon::FIRE),
+            (
+                "NEXT MODULE",
+                "v_salvage_cycle_modifiers_focused",
+                icon::ARROWS_CLOCKWISE,
+            ),
+            (
+                "LEFT MODULE",
+                "v_salvage_cycle_modifiers_left",
+                icon::CARET_CIRCLE_LEFT,
+            ),
+            (
+                "RIGHT MODULE",
+                "v_salvage_cycle_modifiers_right",
+                icon::CARET_CIRCLE_RIGHT,
+            ),
+            (
+                "STRUCT. MODULE",
+                "v_salvage_cycle_modifiers_structural",
+                icon::CUBE_FOCUS,
+            ),
+            (
+                "BEAMS WIDER",
+                "v_salvage_increase_beam_spacing",
+                icon::ARROWS_OUT,
+            ),
+            (
+                "BEAMS CLOSER",
+                "v_salvage_decrease_beam_spacing",
+                icon::ARROWS_IN,
+            ),
+            (
+                "BEAM AXIS",
+                "v_salvage_toggle_beam_spacing_axis",
+                icon::ARROWS_HORIZONTAL,
+            ),
+            (
+                "SALV. GIMBAL",
+                "v_salvage_toggle_gimbal_mode",
+                icon::CROSSHAIR_SIMPLE,
+            ),
+            (
+                "RESET GIMBAL",
+                "v_salvage_reset_gimbal",
+                icon::ARROW_COUNTER_CLOCKWISE,
+            ),
+            (
+                "TRACTOR AWAY",
+                "tractor_beam_vehicle_increase_distance",
+                icon::ARROW_UP,
+            ),
+            (
+                "TRACTOR NEAR",
+                "tractor_beam_vehicle_decrease_distance",
+                icon::ARROW_DOWN,
+            ),
+        ],
+    ),
+    (
+        "canvas-tap-tracking",
+        &[
+            ("FOIP CHANNEL", "foip_cyclechannel", icon::HEADSET),
+            ("FOIP SELF", "foip_viewownplayer", icon::VIDEO_CAMERA),
+            ("HEAD TRACKING", "headtrack_enabled", icon::USER_FOCUS),
+            (
+                "RECENTER HEAD",
+                "headtrack_recenter_device",
+                icon::CROSSHAIR_SIMPLE,
+            ),
+            ("VR HEADSET", "hmd_toggle", icon::VIRTUAL_REALITY),
+            ("RECENTER VR", "hmd_recenter", icon::FRAME_CORNERS),
+            ("VR THEATER", "hmd_theater_mode_toggle", icon::FILM_STRIP),
+        ],
+    ),
+];
+
+/// Cannot be taken back: a second tap sends it.
+const JETTISON: &str = "JETTISON CARGO";
+
+/// Actions that do their work only while held, and for how long a tap holds them.
+const HELD: [(&str, u32); 2] = [
+    ("foip_viewownplayer", 3000),
+    ("v_scanning_trigger_scan", 2000),
+];
+
+/// ScMon wants these confirmed: the tap is, as with the door locks.
+const CONFIRMED: [&str; 1] = ["v_toggle_all_portlocks"];
+
+/// What a tap on the tile of `action` sends.
+fn body(action: &str) -> serde_json::Value {
+    if CONFIRMED.contains(&action) {
+        return json!({"confirm": true});
+    }
+    let hold = HELD.iter().find(|(a, _)| *a == action);
+    hold.map_or_else(|| json!({}), |(_, ms)| json!({"hold_ms": ms}))
+}
+
+/// An assist the vehicle has: on or off. The game may send one active without enabled.
+fn has(a: Assist) -> Option<bool> {
+    (a.enabled || a.active).then_some(a.active)
+}
+
+/// Only for somebody in a vehicle; the game lists them on foot too.
+fn of_a_vehicle(action: &str) -> bool {
+    action != "v_starmap"
+        && (action.starts_with("v_") || action.starts_with("tractor_beam_vehicle"))
+}
+
 /// The tile that sends this action.
 pub fn item(action: &str) -> Option<Item> {
     let emotes = EMOTES.iter().flat_map(|(_, l)| l.iter());
     CHARACTER
         .iter()
         .chain(emotes)
+        .chain(MORE.iter().flat_map(|(_, l)| l.iter()))
         .find(|(_, a, _)| *a == action)
         .copied()
 }
@@ -98,10 +362,61 @@ impl CoPilot {
                 .is_some_and(|l| l.iter().any(|a| a.name == action))
     }
 
+    /// Whether what this action switches is on; `None` where the game does not say.
+    fn lit(&self, action: &str) -> Option<bool> {
+        let out = |d: Option<Deployment>| d.and_then(Deployment::is_out);
+        let gear = || self.fresh::<LandingGear>("vehicle/landing-gear");
+        let mode = |m: OperatorMode| {
+            let p = self.fresh::<Player>("player")?;
+            Some(p.operator_mode? == m)
+        };
+        let assist = |of: fn(&Assists) -> Option<Assist>| {
+            let a = self.fresh::<Assists>("vehicle/flight/assists")?;
+            of(&a).and_then(has)
+        };
+        match action {
+            "v_set_flight_mode" => mode(OperatorMode::Flight),
+            "v_set_guns_mode" => mode(OperatorMode::Combat),
+            "v_set_scan_mode" => mode(OperatorMode::Scanning),
+            "v_set_quantum_mode" => mode(OperatorMode::QuantumNavigation),
+            "v_set_mining_mode" => mode(OperatorMode::Mining),
+            "v_set_salvage_mode" => mode(OperatorMode::Salvage),
+            "v_set_refuel_mode" => mode(OperatorMode::Refuel),
+            "v_light_amplification_toggle" => Some(self.fresh::<Hud>("vehicle/hud")?.night_vision),
+            "v_flight_advanced_hud_toggle" => {
+                let hud = self.fresh::<Hud>("vehicle/hud")?;
+                let m = self.fresh::<MasterMode>("vehicle/master-mode")?;
+                Some(match m.mode {
+                    MasterModeKind::Nav => hud.advanced_nav,
+                    _ => hud.advanced_scm,
+                })
+            }
+            "v_vtol_toggle" => out(gear()?.vtol),
+            "v_transform_cycle" => out(gear()?.transformation),
+            "v_ifcs_vector_decoupling_toggle" => assist(|a| a.coupled).map(|on| !on),
+            "v_ifcs_toggle_gforce_safety" => assist(|a| a.g_safe),
+            "v_ifcs_toggle_esp" => assist(|a| a.esp),
+            "v_ifcs_stability_toggle" => assist(|a| a.stability),
+            "v_ifcs_gravity_compensation_toggle" => assist(|a| a.gravity_compensation),
+            "v_ifcs_wind_compensation_toggle" => assist(|a| a.wind_compensation),
+            "v_ifcs_proximity_assist_toggle" => assist(|a| a.proximity_assist),
+            "v_ifcs_command_toggle" => assist(|a| a.command_behaviour),
+            "v_ifcs_core_toggle" => assist(|a| a.core),
+            "v_ifcs_speed_limiter_toggle" => assist(|a| a.speed_limiter),
+            _ => None,
+        }
+    }
+
     /// One tile: the icon large, the caption under it; a tap sends the action.
     pub(crate) fn icon_tile(&self, ui: &mut egui::Ui, r: Rect, item: Item, todo: &mut Vec<Do>) {
         let (label, action, glyph) = item;
-        let can = self.can(action);
+        let can = self.can(action) && (!of_a_vehicle(action) || self.aboard());
+        let lit = can && self.lit(action) == Some(true);
+        let sure = (action == "v_jettison_volatile_cargo").then(|| self.danger_of(label));
+        if sure.is_some_and(|s| s != Danger::Safe) {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+        let armed = sure.is_some_and(|s| s != Danger::Safe);
         let resp = ui.interact(
             r,
             ui.scope_id().with(("tile", action)),
@@ -115,8 +430,10 @@ impl CoPilot {
             6.0,
             if down {
                 col::glow().gamma_multiply(0.22)
-            } else if hot {
-                col::glow().gamma_multiply(0.1)
+            } else if armed {
+                col::bad().gamma_multiply(0.25)
+            } else if hot || lit {
+                col::glow().gamma_multiply(if lit { 0.16 } else { 0.1 })
             } else {
                 col::panel_2()
             },
@@ -125,8 +442,10 @@ impl CoPilot {
             r,
             6.0,
             Stroke::new(
-                if hot { 2.0 } else { 1.0 },
-                if hot {
+                if hot || lit { 2.0 } else { 1.0 },
+                if sure.is_some() && can {
+                    col::bad()
+                } else if hot || lit {
                     col::glow()
                 } else if can {
                     col::line_strong()
@@ -143,14 +462,28 @@ impl CoPilot {
             Align2::CENTER_CENTER,
             glyph,
             FontId::proportional(size),
-            dim(if hot { col::glow() } else { col::text() }),
+            dim(if sure.is_some() {
+                col::bad()
+            } else if hot || lit {
+                col::glow()
+            } else {
+                col::text()
+            }),
         );
         p.text(
             pos2(r.center().x, r.bottom() - r.height() * 0.17),
             Align2::CENTER_CENTER,
-            label,
-            FontId::proportional((r.height() * 0.12).clamp(9.0, 14.0)),
-            dim(if hot { col::text() } else { col::muted() }),
+            if armed { "TAP AGAIN" } else { label },
+            FontId::proportional(
+                (r.height() * 0.12)
+                    .min(r.width() / (label.chars().count() as f32 * 0.72))
+                    .clamp(7.0, 14.0),
+            ),
+            dim(if hot || lit {
+                col::text()
+            } else {
+                col::muted()
+            }),
         );
         let tip = if can {
             action.to_string()
@@ -160,11 +493,15 @@ impl CoPilot {
             self.tr("not-available")
         };
         if resp.on_hover_text(tip).clicked() && can {
-            todo.push(Do::Post(
-                label,
-                format!("player/actions/{action}"),
-                json!({}),
-            ));
+            match sure {
+                Some(Danger::Safe) => todo.push(Do::Arm(label)),
+                Some(Danger::Settling) => {}
+                _ => todo.push(Do::Post(
+                    label,
+                    format!("player/actions/{action}"),
+                    body(action),
+                )),
+            }
         }
     }
 
@@ -236,6 +573,45 @@ impl CoPilot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What ScMon's list of the game's actions (5.0.205) has beside on and off of one switch, the
+    /// ship's own buttons, the weapon settings and the emergency actions, is on a tile.
+    #[test]
+    fn every_other_action_once() {
+        let mut all: Vec<&str> = MORE
+            .iter()
+            .flat_map(|(_, l)| l.iter().map(|i| i.1))
+            .collect();
+        let n = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!((n, all.len()), (67, 67));
+        assert!(all.iter().all(|a| item(a).is_some_and(|i| i.1 == *a)));
+        assert!(HELD.iter().all(|(a, _)| all.contains(a)));
+        assert!(
+            !all.iter()
+                .any(|a| a.contains("eject") || a.contains("destruct"))
+        );
+        assert!(of_a_vehicle("v_vtol_toggle") && !of_a_vehicle("v_starmap"));
+        assert!(!of_a_vehicle("hmd_toggle") && !of_a_vehicle("visor_wipe"));
+    }
+
+    #[test]
+    fn what_a_tap_sends() {
+        assert_eq!(body("v_toggle_all_portlocks"), json!({"confirm": true}));
+        assert_eq!(body("foip_viewownplayer"), json!({"hold_ms": 3000}));
+        assert_eq!(body("v_vtol_toggle"), json!({}));
+    }
+
+    #[test]
+    fn an_assist_the_vehicle_has_not_is_neither_on_nor_off() {
+        let is = |enabled, active| has(Assist { enabled, active });
+        assert_eq!(is(false, false), None);
+        assert_eq!(
+            (is(true, false), is(false, true)),
+            (Some(false), Some(true))
+        );
+    }
 
     #[test]
     fn every_emote_once() {

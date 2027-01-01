@@ -8,7 +8,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 ## How the game talks
 - The game itself serves gRPC (plaintext HTTP/2) on 127.0.0.1: package `sc.game.telemetry.v1`, service
   `GameTelemetryService` (`TelemetryStream`, `ListTriggerableActions`, `TriggerGameAction`). Schema in
-  `crates/scmon/proto`: our own, wire-identical to the official SDK 5.0.4 protos
+  `crates/scmon/proto`: our own, wire-identical to the official SDK 5.0.5 protos (unchanged since 5.0.4)
   (https://developers.robertsspaceindustries.com/sc/sdk/5.0.0/api/, github.com/cig-oss/starcitizen-sdk). The SDK is
   under the RSI Developer Terms: do not copy its files into this repo; compare and adapt our schema instead.
 - Passphrase (5.0+): every call sends `authorization: Bearer <passphrase>` (game.rs `Bearer` interceptor). From
@@ -50,7 +50,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   found by `platform::peer_exe` of the connection, gets and renews its token without the player, until revoked or
   `access.companion_off`), app/access.rs the Access page and the consent dialog;
   messages.rs finds the messages (`Message` in scmon-model messages.rs, order = urgency) on its own thread: gpws.rs
-  terrain, level.rs hull, shields and fuel, body.rs the player, in a seat too (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
+  terrain (only with an altitude, `over_ground`: in space and in stations the game sends none), level.rs hull, shields and fuel, body.rs the player, in a seat too (the user's `MessageSettings::threshold`), the lamps (a system's one counts after
   8 s with the engines on; RADR is no fault but somebody's radar lock, at once), events; resource `vehicle/messages` (only what is switched on, and the one tried out), the
   overlay, and the voice on this computer. A message goes out complete (`ActiveMessage`: text, style, color, `speech`), so a
   display shows and says one it never heard of: all choices are ScMon's. app/messages.rs the Messages page (show, voice,
@@ -74,6 +74,10 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   the statistics of each visit, in `shards.json` next to the settings; the shard from the telemetry and Game.log (its old
   logs give the visits from before ScMon). The game sends a shard's friendly name only for a second while joining: kept
   there, else from shards/names.txt (collected by players, BSD: keep NOTICE); what an id says is in scmon-model shards.rs;
+  pc.rs what the computer and the game use (`/system/usage`: processor, memory, graphics card; no `RESOURCES` entry: never
+  forwarded nor streamed), read every 2 s on its own thread and only while somebody asks; platform/pc_windows.rs (PDH, D3DKMT:
+  every maker's card) and pc_linux.rs (/proc, amdgpu's /sys, nvml.rs for NVIDIA). Never anything that needs an administrator
+  or reads the game's memory: its process is opened for its times and sizes only;
   ships.rs what is known of a vehicle's model (role, size, crew, dimensions) and its three views (assets/ships, by
   assets/vehicles/prep.py: a dimension the model's shape contradicts is left out), served at `/vehicle/model` and
   `/vehicle/model/images/{id}/{view}` (no `RESOURCES` entries);
@@ -98,7 +102,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   weighted by `block_weight`), screens.rs draws them (layout editor, drag and drop, own windows = egui immediate
   viewports), widgets.rs painter widgets.
   canvas.rs a canvas, a screen of the user's with elements placed freely (`Screen.canvas`): MFDs (always square, each its
-  own page), the blocks, single buttons, lamps, charts, the clock, the cards of session-info and the parts of the BIOMETRICS, PLAYER and WEAPONS pages (bio.rs, playerview.rs `part`, weaponsview.rs `one_weapons`), each as often as wanted; snapping, the `wide` template;
+  own default page in a vehicle and on foot: `Element.page`, `foot_page`), the blocks, single buttons, lamps, charts, the same values as numbers only (`number.*`), the instruments (`flight.*`), the computer (usage.rs, asked only while shown), more times (`time.*`), the game's other actions (interaction.rs `MORE`, lit where the telemetry knows the switch), the clock, the cards of session-info and the parts of the BIOMETRICS, PLAYER and WEAPONS pages (bio.rs, playerview.rs `part`, weaponsview.rs `one_weapons`), each as often as wanted; snapping, the `wide` template;
   `Screen.places` = when a screen is shown (names of ScMon's `Player.travel`; none = always); app.rs `follow_travel` turns to it,
   fade.rs fades from one to the other.
   The editor always works in the main window (`shown_screen`; a detached screen's own window shows it live), app.rs `place_table` = when each is shown;

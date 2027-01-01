@@ -4414,6 +4414,7 @@ dependencies = [
  "hmac",
  "image",
  "libc",
+ "libloading 0.8.9",
  "log",
  "pbkdf2",
  "prost",

@@ -225,6 +225,8 @@ pub struct CoPilot {
     pub chart: usize,
     /// The shards the player was on (TELEMETRY).
     pub shards: crate::shards::Shards,
+    /// What the computer with the game uses.
+    pub pc: crate::usage::PcUsage,
     pub ships: crate::ships::Ships,
     /// Journal entries closed by the user: (seq, time), as seq starts over with ScMon.
     pub dismissed: HashSet<(u64, i64)>,
@@ -373,6 +375,7 @@ impl CoPilot {
             history: Default::default(),
             chart: 0,
             shards: Default::default(),
+            pc: Default::default(),
             ships: Default::default(),
             dismissed: HashSet::new(),
             cleared_at_ms: 0,
@@ -428,6 +431,7 @@ impl CoPilot {
         self.game_actions = None;
         self.actions_rx = None;
         self.shards = Default::default();
+        self.pc = Default::default();
         self.ships = Default::default();
     }
 
@@ -2129,7 +2133,7 @@ impl eframe::App for CoPilot {
         let offline = self.finder.open || (!self.live.connected && self.live.values.is_empty());
         if crate::MOBILE {
             // No bars: their controls are beside the panels (mobile.rs).
-            self.sample_history();
+            self.sample_history(root.ctx());
             let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(4);
             egui::CentralPanel::default().frame(page).show(root, |ui| {
                 if offline {
@@ -2148,7 +2152,7 @@ impl eframe::App for CoPilot {
         egui::Panel::bottom("bottom")
             .frame(bar)
             .show(root, |ui| self.bottom_bar(ui));
-        self.sample_history();
+        self.sample_history(root.ctx());
         let mut ops = Vec::new();
         if self.editing {
             let tray = egui::Frame::new()

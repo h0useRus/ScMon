@@ -2,6 +2,7 @@
 //! a new token) and the consent window for a program's OAuth request.
 
 use eframe::egui::{self, Color32, RichText};
+use gob_i18n::I18n;
 use sc_ui::{BAD, DialogButton, MUTED, OK, WARN, icon};
 use scmon_model::{Level, LocalAccess, SCOPES, ScopeDef, ScopeGroup, TokenRecord, expand, scope};
 
@@ -87,6 +88,40 @@ pub(super) fn scope_key(id: &str) -> String {
     format!("scope-{}", id.replace('.', "-"))
 }
 
+/// The switches by group, in two even columns.
+fn scope_switches(i18n: &I18n, ui: &mut egui::Ui, choice: &mut ScopeChoice) {
+    for (group, key) in GROUPS {
+        if !choice.scopes.iter().any(|(d, _)| d.group == group) {
+            continue;
+        }
+        ui.label(RichText::new(i18n.tr(key)).small().strong().color(MUTED));
+        // Two even columns, line by line; a long text wraps in its own.
+        let gap = 12.0;
+        let width = ((ui.available_width() - gap) / 2.0).floor();
+        egui::Grid::new(key)
+            .num_columns(2)
+            .striped(true)
+            .spacing([gap, 4.0])
+            .min_col_width(width)
+            .max_col_width(width)
+            .show(ui, |ui| {
+                let own = choice.scopes.iter_mut().filter(|(d, _)| d.group == group);
+                for (i, (d, on)) in own.enumerate() {
+                    if i > 0 && i % 2 == 0 {
+                        ui.end_row();
+                    }
+                    let mut text = RichText::new(i18n.tr(&scope_key(d.id)));
+                    if let Some(c) = scope_color(d) {
+                        text = text.color(c);
+                    }
+                    ui.add(sc_ui::switch(on, text)).on_hover_text(d.id);
+                }
+                ui.end_row();
+            });
+        ui.add_space(8.0);
+    }
+}
+
 impl ScMonApp {
     /// The level buttons and the scope switches, grouped; the switches scroll when the window
     /// is lower than the dialog (`chrome`: the dialog's height without them).
@@ -122,7 +157,7 @@ impl ScMonApp {
         egui::ScrollArea::vertical()
             .max_height(room)
             .auto_shrink([false, true])
-            .show(ui, |ui| self.scope_switches(ui, choice));
+            .show(ui, |ui| scope_switches(&self.i18n, ui, choice));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(self.tr("access-lifetime"));
@@ -134,26 +169,6 @@ impl ScMonApp {
                     }
                 });
         });
-    }
-
-    fn scope_switches(&self, ui: &mut egui::Ui, choice: &mut ScopeChoice) {
-        for (group, key) in GROUPS {
-            if !choice.scopes.iter().any(|(d, _)| d.group == group) {
-                continue;
-            }
-            ui.label(RichText::new(self.tr(key)).small().strong().color(MUTED));
-            ui.horizontal_wrapped(|ui| {
-                for (d, on) in choice.scopes.iter_mut().filter(|(d, _)| d.group == group) {
-                    let mut text = RichText::new(self.tr(&scope_key(d.id)));
-                    if let Some(c) = scope_color(d) {
-                        text = text.color(c);
-                    }
-                    ui.add(sc_ui::switch(on, text)).on_hover_text(d.id);
-                    ui.add_space(8.0);
-                }
-            });
-            ui.add_space(4.0);
-        }
     }
 
     pub(super) fn access_page(&mut self, ui: &mut egui::Ui) {

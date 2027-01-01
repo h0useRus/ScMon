@@ -47,7 +47,13 @@ fn loss_color(pct: f32) -> Color32 {
     }
 }
 
-pub const METRICS: [Metric; 8] = [
+/// How many of [METRICS] there are, the first [LIVE] in the LIVE block; those from [PC] on are the
+/// computer's ([crate::usage]), all alone on a canvas.
+pub const COUNT: usize = 22;
+const LIVE: usize = 8;
+pub const PC: usize = 12;
+
+pub const METRICS: [Metric; COUNT] = [
     Metric {
         label: "FPS",
         title: "Frames per second",
@@ -112,10 +118,130 @@ pub const METRICS: [Metric; 8] = [
         min_top: 1.0,
         color: glow,
     },
+    Metric {
+        label: "MAIN THREAD",
+        title: "Main thread",
+        unit: "ms",
+        decimals: 1,
+        min_top: 33.0,
+        color: accent,
+    },
+    Metric {
+        label: "RENDER THREAD",
+        title: "Render thread",
+        unit: "ms",
+        decimals: 1,
+        min_top: 33.0,
+        color: accent,
+    },
+    Metric {
+        label: "GPU TIME",
+        title: "Graphics card, time of a frame",
+        unit: "ms",
+        decimals: 1,
+        min_top: 33.0,
+        color: accent,
+    },
+    Metric {
+        label: "SERVER FRAME",
+        title: "Server, longest frame",
+        unit: "ms",
+        decimals: 0,
+        min_top: 100.0,
+        color: accent,
+    },
+    Metric {
+        label: "CPU",
+        title: "Processor",
+        unit: "%",
+        decimals: 0,
+        min_top: 100.0,
+        color: glow,
+    },
+    Metric {
+        label: "GAME CPU",
+        title: "Processor, the game",
+        unit: "%",
+        decimals: 0,
+        min_top: 100.0,
+        color: glow,
+    },
+    Metric {
+        label: "RAM",
+        title: "Memory",
+        unit: "GB",
+        decimals: 1,
+        min_top: 8.0,
+        color: glow,
+    },
+    Metric {
+        label: "GAME RAM",
+        title: "Memory, the game",
+        unit: "GB",
+        decimals: 1,
+        min_top: 8.0,
+        color: glow,
+    },
+    Metric {
+        label: "GPU",
+        title: "Graphics card",
+        unit: "%",
+        decimals: 0,
+        min_top: 100.0,
+        color: glow,
+    },
+    Metric {
+        label: "GAME GPU",
+        title: "Graphics card, the game",
+        unit: "%",
+        decimals: 0,
+        min_top: 100.0,
+        color: glow,
+    },
+    Metric {
+        label: "GPU TEMP",
+        title: "Graphics card, temperature",
+        unit: "°C",
+        decimals: 0,
+        min_top: 100.0,
+        color: glow,
+    },
+    Metric {
+        label: "GPU POWER",
+        title: "Graphics card, share of its power",
+        unit: "%",
+        decimals: 0,
+        min_top: 100.0,
+        color: glow,
+    },
+    Metric {
+        label: "GPU MEMORY",
+        title: "Graphics card, memory of all programs",
+        unit: "GB",
+        decimals: 1,
+        min_top: 4.0,
+        color: glow,
+    },
+    Metric {
+        label: "GPU FAN",
+        title: "Graphics card, fan",
+        unit: "rpm",
+        decimals: 0,
+        min_top: 2000.0,
+        color: glow,
+    },
 ];
 
 /// The values of [METRICS] now, `None` where the game sends none (or it is stale).
-pub fn sample(perf: Option<&Performance>, net: Option<&Network>) -> [Option<f32>; 8] {
+pub fn sample(
+    perf: Option<&Performance>,
+    net: Option<&Network>,
+    pc: Option<&SystemUsage>,
+) -> [Option<f32>; COUNT] {
+    let gb = |mb: Option<u32>| mb.map(|m| m as f32 / 1024.0);
+    let percent = |r: Option<f32>| r.map(|r| r * 100.0);
+    let game = pc.and_then(|u| u.game.as_ref());
+    let gpu = pc.map(|u| &u.gpu);
     let kbit = |b: Option<u32>| b.map(|b| b as f32 / 1000.0);
     [
         perf.map(|p| p.fps),
@@ -125,7 +251,21 @@ pub fn sample(perf: Option<&Performance>, net: Option<&Network>) -> [Option<f32>
         net.and_then(|n| kbit(n.bits_per_second_in)),
         net.and_then(|n| kbit(n.bits_per_second_out)),
         net.and_then(|n| n.packet_loss_ratio).map(|r| r * 100.0),
-        perf.and_then(|p| p.vram_used_mb).map(|m| m as f32 / 1024.0),
+        gb(perf.and_then(|p| p.vram_used_mb)),
+        perf.map(|p| p.main_thread_ms),
+        perf.map(|p| p.render_thread_ms),
+        perf.and_then(|p| p.gpu_ms),
+        net.and_then(|n| n.server_max_frame_time_ms),
+        percent(pc.and_then(|u| u.cpu_ratio)),
+        percent(game.and_then(|g| g.cpu_ratio)),
+        gb(pc.and_then(|u| u.memory_used_mb)),
+        gb(game.map(|g| g.memory_mb)),
+        percent(gpu.and_then(|g| g.load_ratio)),
+        percent(game.and_then(|g| g.gpu_ratio)),
+        gpu.and_then(|g| g.temperature_c),
+        percent(gpu.and_then(|g| g.power_ratio)),
+        gb(gpu.and_then(|g| g.memory_used_mb)),
+        gpu.and_then(|g| g.fan_rpm).map(|r| r as f32),
     ]
 }
 
@@ -133,12 +273,12 @@ pub fn sample(perf: Option<&Performance>, net: Option<&Network>) -> [Option<f32>
 #[derive(Default)]
 pub struct History {
     last: Option<Instant>,
-    series: [VecDeque<Option<f32>>; 8],
+    series: [VecDeque<Option<f32>>; COUNT],
 }
 
 impl History {
     /// Adds `now` when a step has passed; true when it did.
-    pub fn push(&mut self, now: [Option<f32>; 8]) -> bool {
+    pub fn push(&mut self, now: [Option<f32>; COUNT]) -> bool {
         if self.last.is_some_and(|t| t.elapsed() < STEP) {
             return false;
         }
@@ -303,6 +443,36 @@ impl Card {
     }
 }
 
+/// A name, under it a number as large as the place allows, with its unit.
+fn number_card(p: &egui::Painter, r: Rect, name: &str, value: &str, unit: &str, color: Color32) {
+    card_frame(p, r);
+    // The name says it already: FPS.
+    let unit = if name.ends_with(unit) { "" } else { unit };
+    let (h, pad) = (r.height(), (r.height() * 0.12).clamp(4.0, 12.0));
+    let room = r.width() - 2.0 * pad;
+    let size = |text: &str, fs: f32| {
+        let g = p.layout_no_wrap(text.into(), FontId::proportional(fs), color);
+        g.size().x
+    };
+    let (fs, small) = (h * 0.5, 0.42);
+    let gap = if unit.is_empty() { 0.0 } else { fs * 0.15 };
+    // Room for three digits at least: the number does not change its size with each one.
+    let wide = size(value, fs).max(size("888", fs)) + gap + size(unit, fs * small);
+    let k = (room / wide).min(1.0);
+    let (fs, gap) = (fs * k, gap * k);
+    let ns = h * 0.2;
+    let ns = ns * (room / size(name, ns).max(1.0)).min(1.0);
+    let (x, top) = (r.left() + pad, r.top() + h * 0.2);
+    let font = FontId::proportional(ns);
+    p.text(pos2(x, top), Align2::LEFT_CENTER, name, font, col::muted());
+    let y = r.top() + h * 0.64;
+    let font = FontId::proportional(fs);
+    let b = p.text(pos2(x, y), Align2::LEFT_CENTER, value, font, color);
+    let at = pos2(b.right() + gap, y + fs * 0.15);
+    let font = FontId::proportional(fs * small);
+    p.text(at, Align2::LEFT_CENTER, unit, font, col::muted());
+}
+
 /// The time of this computer and the day.
 pub fn clock_card(p: &egui::Painter, b: Rect) {
     card_frame(p, b);
@@ -335,12 +505,14 @@ fn day(local_s: i64) -> String {
 
 impl CoPilot {
     /// Samples the live values (every frame; a sample per step).
-    pub fn sample_history(&mut self) {
+    pub fn sample_history(&mut self, ctx: &egui::Context) {
+        self.pc.poll(&self.client, ctx);
         let perf = self.live.get::<Performance>("session/performance");
         let net = self.live.get::<Network>("session/network");
         let perf = perf.data.filter(|_| !perf.meta.stale);
         let net = net.data.filter(|_| !net.meta.stale);
-        self.history.push(sample(perf.as_ref(), net.as_ref()));
+        self.history
+            .push(sample(perf.as_ref(), net.as_ref(), self.pc.now()));
     }
 
     /// Game, shard, mode, player, telemetry link, ScMon.
@@ -467,6 +639,9 @@ impl CoPilot {
     /// One of [METRICS] alone with its chart: beside the value in a low place, else under it.
     pub fn one_chart(&self, ui: &egui::Ui, r: Rect, i: usize) {
         let (m, s) = (&METRICS[i], self.history.series(i));
+        if i >= PC {
+            self.pc.show();
+        }
         let p = ui.painter();
         p.skin_fill(r, 4.0, col::panel_2());
         p.skin_frame(r, 4.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
@@ -504,6 +679,120 @@ impl CoPilot {
         chart(p, cr, s, slots, top_of(m, s, slots), color, !low);
     }
 
+    /// One of [METRICS] as a number only: its name, under it the value as large as the place allows.
+    pub fn one_number(&self, ui: &egui::Ui, r: Rect, i: usize) {
+        let m = &METRICS[i];
+        if i >= PC {
+            self.pc.show();
+        }
+        let now = self.history.series(i).back().copied().flatten();
+        let color = now.map_or(col::muted(), m.color);
+        let value = now.map_or("—".to_string(), |v| fmt(v, m.decimals));
+        number_card(ui.painter(), r, m.label, &value, m.unit, color);
+    }
+
+    /// One of [crate::canvas::FLIGHT]: an instrument of the vehicle as a number.
+    pub fn one_flight(&self, ui: &egui::Ui, r: Rect, i: usize) {
+        let name = crate::canvas::FLIGHT[i].1;
+        let (value, unit) = self
+            .flight_value(i)
+            .map_or(("—".to_string(), ""), |(v, unit)| (v, unit));
+        let color = if value == "—" {
+            col::muted()
+        } else {
+            col::text()
+        };
+        number_card(ui.painter(), r, name, &value, unit, color);
+    }
+
+    fn flight_value(&self, i: usize) -> Option<(String, &'static str)> {
+        let units = crate::units::current();
+        let flight = || self.fresh::<Flight>("vehicle/flight");
+        let fuel = || self.fresh::<Fuel>("vehicle/fuel");
+        let (to_height, height) = units.height();
+        let percent = |r: f32| (format!("{:.0}", r * 100.0), "%");
+        Some(match i {
+            0 => {
+                let on_ground = self
+                    .fresh::<Vehicle>("vehicle")
+                    .is_some_and(|v| crate::pfd::is_ground(v.kind));
+                let (k, unit) = match on_ground {
+                    true => units.drive_speed(),
+                    false => units.flight_speed(),
+                };
+                (format!("{:.0}", flight()?.speed_mps * k), unit)
+            }
+            1 => (format!("{:.0}", flight()?.altitude_m? * to_height), height),
+            2 => (
+                format!("{:.0}", flight()?.radar_altitude_m? * to_height),
+                height,
+            ),
+            3 => {
+                let unit = if height == "m" { "m/s" } else { "ft/s" };
+                let v = flight()?.vertical_speed_mps * to_height;
+                // Not `-0`.
+                (format!("{:+.0}", v.round() + 0.0), unit)
+            }
+            4 => (
+                format!("{:03.0}", flight()?.heading_deg.round() % 360.0),
+                "°",
+            ),
+            5 => (format!("{:.1}", flight()?.g_load?), "G"),
+            6 => (format!("{:.2}", flight()?.atmospheric_density), ""),
+            7 => percent(fuel()?.hydrogen_ratio),
+            8 => percent(fuel()?.quantum_ratio?),
+            9 => percent(self.fresh::<Boost>("vehicle/flight/boost")?.reserves_ratio),
+            10 => percent(self.fresh::<Shields>("vehicle/shields")?.level_ratio),
+            _ => percent(self.fresh::<Vehicle>("vehicle")?.health_ratio?),
+        })
+    }
+
+    /// A resource while the game sends it.
+    pub(crate) fn fresh<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
+        let e = self.live.get::<T>(name);
+        e.data.filter(|_| !e.meta.stale)
+    }
+
+    /// One of [crate::canvas::TIMES].
+    pub fn one_time(&self, ui: &egui::Ui, r: Rect, i: usize) {
+        let name = crate::canvas::TIMES[i].1;
+        let clock = |ms: i64| {
+            let t = ms.div_euclid(1000);
+            let s = t.rem_euclid(86_400);
+            (format!("{:02}:{:02}", s / 3600, s % 3600 / 60), day(t))
+        };
+        let span = |s: u64| (format!("{}:{:02}", s / 3600, s % 3600 / 60), "h:min".into());
+        let shown = match i {
+            0 => Some(clock(crate::character::now_ms())),
+            1 => self
+                .fresh::<Session>("session")
+                .and_then(|s| s.universe_time_unix_ms)
+                .map(clock),
+            _ => {
+                self.pc.show();
+                let u = self.pc.now();
+                let s = match i {
+                    2 => u.and_then(|u| u.game.as_ref()).map(|g| g.running_s),
+                    _ => u.and_then(|u| u.uptime_s),
+                };
+                s.map(span)
+            }
+        };
+        let color = if shown.is_some() {
+            col::text()
+        } else {
+            col::muted()
+        };
+        let (value, sub) = shown.unwrap_or_else(|| ("—".into(), String::new()));
+        let card = Card {
+            label: name,
+            value,
+            sub,
+            color,
+        };
+        card.fitted(ui.painter(), r);
+    }
+
     /// LIVE: every changing value with its small chart on the left (a click chooses it), the
     /// chosen one large on the right.
     pub fn live_charts(&mut self, ui: &mut egui::Ui) {
@@ -514,14 +803,14 @@ impl CoPilot {
             .data::<SystemStatus>("system/status")
             .is_some_and(|s| s.telemetry_connected);
         let no_debug = (linked && perf.is_none() && net.is_none()).then(|| self.tr("tel-no-debug"));
-        let mut chosen = self.chart.min(METRICS.len() - 1);
+        let mut chosen = self.chart.min(LIVE - 1);
         cell_card(ui, "LIVE", col::accent(), |ui| {
             let r = ui.available_rect_before_wrap();
             ui.allocate_rect(r, Sense::hover());
             let p = ui.painter().clone();
             let gap = 8.0;
             // Low (the shards under it): the list in two columns, if they are wide enough to read.
-            let n = METRICS.len();
+            let n = LIVE;
             let low = r.height() < n as f32 * 52.0;
             let columns = if low && r.width() >= 600.0 { 2 } else { 1 };
             let lw = if columns == 2 {
@@ -537,7 +826,7 @@ impl CoPilot {
             let rh = (list.height() - gap * (rows as f32 - 1.0)) / rows as f32;
             let lw = (lw - gap * (columns - 1) as f32) / columns as f32;
             let fs = (rh / 4.2).clamp(9.0, 15.0);
-            for (i, m) in METRICS.iter().enumerate() {
+            for (i, m) in METRICS[..LIVE].iter().enumerate() {
                 let s = self.history.series(i);
                 let row = Rect::from_min_size(
                     pos2(
@@ -774,7 +1063,7 @@ mod tests {
         for i in 0..KEEP + 20 {
             h.last = None; // no waiting in the test
             let v = if i % 10 == 0 { None } else { Some(i as f32) };
-            h.push([v; 8]);
+            h.push([v; COUNT]);
         }
         assert_eq!(h.series(0).len(), KEEP);
         let (now, _, lo, hi) = stats(h.series(0)).unwrap();
@@ -783,14 +1072,15 @@ mod tests {
         assert_eq!(hi, now);
         // A gap now: no statistics.
         h.last = None;
-        h.push([None; 8]);
+        h.push([None; COUNT]);
         assert!(stats(h.series(0)).is_none());
     }
 
     #[test]
     fn the_canvas_names_the_charts_in_their_order() {
         let labels = METRICS.iter().map(|m| m.label);
-        assert!(labels.eq(crate::canvas::CHARTS.map(|c| c.1)));
+        assert!(labels.clone().eq(crate::canvas::CHARTS.map(|c| c.1)));
+        assert!(labels.eq(crate::canvas::NUMBERS.map(|c| c.1)));
     }
 
     #[test]
@@ -819,7 +1109,14 @@ mod tests {
             vram_used_mb: Some(2048),
             ..Default::default()
         };
-        let s = sample(Some(&perf), Some(&net));
+        let pc = SystemUsage {
+            cpu_ratio: Some(0.25),
+            memory_used_mb: Some(4096),
+            ..Default::default()
+        };
+        assert_eq!(sample(None, None, Some(&pc))[PC], Some(25.0));
+        assert_eq!(sample(None, None, Some(&pc))[PC + 2], Some(4.0));
+        let s = sample(Some(&perf), Some(&net), None);
         assert_eq!(s[4], Some(412.0));
         assert!((s[6].unwrap() - 0.2).abs() < 1e-4);
         assert_eq!(s[7], Some(2.0));

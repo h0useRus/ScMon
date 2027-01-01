@@ -8,6 +8,9 @@
 //! - PULL UP at under 10 s;
 //! - TOO LOW TERRAIN fast and low, not climbing.
 //!
+//! Only over a planet or moon ([over_ground]): in space the radar altitude is that of a station, an
+//! asteroid or another ship.
+//!
 //! With the landing gear (or the VTOL) out the ship is landing: no warning at all.
 //!
 //! A warning starts after it held 0.4 s (radar altitude jumps over cliffs and buildings) and steps
@@ -46,12 +49,23 @@ pub struct Sample {
     pub speed_mps: f32,
     pub gear_out: bool,
     pub landed: bool,
-    /// A spaceship with fresh flight data.
+    /// A spaceship with fresh flight data, [over_ground].
     pub flying: bool,
     /// TERRAIN only at this radar altitude or lower.
     pub terrain_m: f32,
     /// TOO LOW TERRAIN under this one.
     pub too_low_m: f32,
+}
+
+/// The ground cannot be higher than this over a planet's zero: what the radar sees there is a
+/// station in orbit.
+const HIGHEST_GROUND_M: f32 = 20_000.0;
+
+/// Whether what is below is the ground of a planet or moon. In space, and in a station, the game
+/// sends no altitude, though the radar altitude may be there.
+pub fn over_ground(f: &scmon_model::Flight) -> bool {
+    f.altitude_m
+        .is_some_and(|a| a - f.radar_altitude_m.unwrap_or(0.0) < HIGHEST_GROUND_M)
 }
 
 /// Seconds to impact at `closure` m/s from `radar` m; `None` when not closing.
@@ -184,6 +198,38 @@ mod tests {
             too_low_m: scmon_model::TOO_LOW_M,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn stations_are_no_ground() {
+        let at = |altitude_m, radar_altitude_m| {
+            over_ground(&scmon_model::Flight {
+                altitude_m,
+                radar_altitude_m,
+                ..Default::default()
+            })
+        };
+        assert!(at(Some(520.0), Some(400.0)));
+        // A moon's valley below its zero, high mountains, too high for the radar.
+        assert!(at(Some(-300.0), Some(40.0)));
+        assert!(at(Some(9000.0), Some(50.0)));
+        assert!(at(Some(15_000.0), None));
+        // Open space over a station's deck, and a station in a low orbit.
+        assert!(!at(None, Some(40.0)));
+        assert!(!at(None, None));
+        assert!(!at(Some(120_000.0), Some(40.0)));
+    }
+
+    #[test]
+    fn leaving_the_ground_clears_at_once() {
+        let mut m = Monitor::default();
+        let dive = |t: f64| flying(300.0 - 50.0 * t as f32, -50.0, 100.0);
+        assert_eq!(run(&mut m, 0.0, 1.0, dive), Some(Callout::PullUp));
+        let space = |t| Sample {
+            flying: false,
+            ..dive(t)
+        };
+        assert_eq!(run(&mut m, 1.0, 0.2, space), None);
     }
 
     #[test]
