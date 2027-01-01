@@ -259,6 +259,14 @@ pub fn token_expiry(token: &str) -> Option<i64> {
     claims["exp"].as_i64()
 }
 
+/// What a token from ScMon allows; `None`: not such a token (a fixed one, or none).
+pub fn token_scopes(token: &str) -> Option<Vec<String>> {
+    let body = token.split('.').nth(1)?;
+    let claims: Value = serde_json::from_slice(&B64.decode(body).ok()?).ok()?;
+    let list = claims["scp"].as_array()?.iter();
+    Some(list.filter_map(|s| s.as_str().map(String::from)).collect())
+}
+
 /// Whether `url` is ScMon on this computer.
 pub fn is_local(url: &str) -> bool {
     let rest = url
