@@ -234,7 +234,8 @@ impl CoPilot {
             }
             if let Some(d) = &self.settings.layout.device {
                 // The button for the controls lies here on the device, in its points.
-                let k = canvas.size[0] / d.size[0].max(1.0);
+                let k = [0, 1].map(|i| canvas.size[i] / d.size[i].max(1.0));
+                let k = k[0].max(k[1]);
                 let at = pos2(canvas.size[0] / 2.0, 0.0);
                 let r = Rect::from_center_size(at, Vec2::from(canvas::HANDLE) * vec2(k, 2.0 * k));
                 let r = r.intersect(Rect::from_min_size(Pos2::ZERO, size));
@@ -948,6 +949,11 @@ impl CoPilot {
             let (a, b) = (a.on_hover_text(&hint), b.on_hover_text(&hint));
             let held = a.dragged() || b.dragged();
             self.editor.size = held.then_some(size);
+            let size = if size == c.size {
+                size
+            } else {
+                c.size_by_hand(size)
+            };
             if !held && size != c.size {
                 ops.push(Op::Canvas(si, Edit::Size(size)));
             }

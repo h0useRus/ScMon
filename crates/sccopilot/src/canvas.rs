@@ -11,7 +11,8 @@ use crate::ship::MFD_BAR;
 /// The distance the template and the snapping leave between elements.
 pub const GAP: f32 = 10.0;
 /// The smallest and largest side of a canvas.
-pub const SIDES: (f32, f32) = (300.0, 8000.0);
+/// Far over any display: in a very different shape the elements need that much.
+pub const SIDES: (f32, f32) = (300.0, 60_000.0);
 
 /// On a phone or tablet the button for the controls lies over the middle of the top edge.
 pub const HANDLE: [f32; 2] = [72.0, 24.0];
@@ -739,15 +740,26 @@ impl Canvas {
         self.arrange();
     }
 
+    /// How far to the right and down there are elements.
+    fn ends(&self) -> [f32; 2] {
+        [0, 1].map(|i| {
+            let ends = self.elements.iter().map(|e| e.rect[i] + e.rect[i + 2]);
+            ends.fold(0.0, f32::max)
+        })
+    }
+
+    /// The size typed by hand, each side for itself: not under what its elements need.
+    pub fn size_by_hand(&self, to: [f32; 2]) -> [f32; 2] {
+        let ends = self.ends();
+        [0, 1].map(|i| to[i].max((ends[i] - 0.01).ceil()))
+    }
+
     /// The size it takes when it is to be like a display of `to`: that, or as much larger in the
     /// same shape as it takes for all that is on it to stay as it is (it is drawn to scale).
     pub fn size_for(&self, to: [f32; 2]) -> [f32; 2] {
         let to = to.map(|v| v.clamp(SIDES.0, SIDES.1));
-        let k = (0..2).map(|i| {
-            let ends = self.elements.iter().map(|e| e.rect[i] + e.rect[i + 2]);
-            ends.fold(0.0, f32::max) / to[i]
-        });
-        let k = k.fold(1.0, f32::max);
+        let ends = self.ends();
+        let k = (ends[0] / to[0]).max(ends[1] / to[1]).max(1.0);
         // A hair over does not count.
         if k < 1.0001 {
             return to;
@@ -1188,6 +1200,18 @@ mod tests {
                 assert_eq!(c, first);
             }
         }
+        // Wide into high.
+        let mut c = Canvas::wide([5120.0, 1440.0]);
+        let first = c.clone();
+        c.apply(Edit::Size([1080.0, 1920.0]));
+        assert_eq!(c.elements, first.elements);
+        c.apply(Edit::Size(first.size));
+        assert_eq!(c, first);
+        // By hand one side leaves the other alone.
+        let c = Canvas::built_in("mfds").unwrap();
+        let [w, h] = c.size_by_hand([800.0, 2000.0]);
+        assert!((1180.0..=1200.0).contains(&w) && h == 2000.0, "{w}");
+        assert_eq!(c.size_for([w, h]), [w, h]);
         let mut c = Canvas::new([1200.0, 900.0]);
         c.apply(Edit::Size([800.0, 480.0]));
         assert_eq!(c.size, [800.0, 480.0]);
