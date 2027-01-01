@@ -503,9 +503,6 @@ impl CoPilot {
         for s in &mut layout.screens {
             (s.window, s.display) = (None, None);
         }
-        for f in &mut layout.floating {
-            f.window = None;
-        }
         // The next version of one that came before takes its place.
         let name = self.settings.received.get(sent).cloned();
         let name = name.unwrap_or_else(|| {

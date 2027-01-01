@@ -35,16 +35,15 @@ fn predefined() -> Vec<(&'static str, Layout)> {
             _ => continue,
         };
     }
-    // Only the canvas: the panels' blocks wait in the tray.
-    let mut wide = Layout::default();
-    let blocks = wide.screens.iter().flat_map(|s| s.blocks().cloned());
-    wide.hidden = blocks.collect();
-    wide.screens = vec![Screen {
-        id: "screen-1".into(),
-        name: "Wide".into(),
-        canvas: Some(Canvas::wide([2560.0, 720.0])),
+    let wide = Layout {
+        screens: vec![Screen {
+            id: "screen-1".into(),
+            name: "Wide".into(),
+            canvas: Canvas::wide([2560.0, 720.0]),
+            ..Default::default()
+        }],
         ..Default::default()
-    }];
+    };
     vec![
         (STANDARD, Layout::default()),
         ("On foot and in a ship", by_place),
@@ -100,6 +99,11 @@ pub fn list(dir: &Path) -> Vec<String> {
 pub fn read(dir: &Path, name: &str) -> Option<Layout> {
     let text = std::fs::read_to_string(file(dir, name)?).ok()?;
     let mut l: Layout = toml::from_str(&text).ok()?;
+    // Its screens become canvases: the file as it was is kept beside it.
+    let kept = dir.join(format!("{name}.toml.old"));
+    if l.is_old() && !kept.exists() {
+        let _ = std::fs::write(kept, &text);
+    }
     l.normalize();
     Some(l)
 }
@@ -159,7 +163,8 @@ pub fn own(dir: &Path, name: &str, but: &str) -> (String, Layout) {
 
 /// At the start: the predefined ones into a new folder, and the profile to begin with. `name`:
 /// the one last used, empty before there were profiles; `old`: the layout the settings then had.
-pub fn open(dir: &Path, name: &str, old: Layout) -> (String, Layout) {
+pub fn open(dir: &Path, name: &str, mut old: Layout) -> (String, Layout) {
+    old.normalize();
     if !dir.is_dir() {
         for (n, l) in predefined() {
             let _ = write(dir, n, &l);
@@ -221,7 +226,7 @@ mod tests {
         // Only the canvas on the wide one, also after the repairs of loading.
         let wide = read(&f.0, "Wide display").unwrap();
         assert_eq!(wide.screens.len(), 1);
-        assert!(wide.screens[0].canvas.is_some());
+        assert_eq!(wide.screens[0].canvas, Canvas::wide([2560.0, 720.0]));
         // One deleted stays away.
         assert!(delete(&f.0, "Wide display"));
         open(&f.0, STANDARD, Layout::default());
@@ -252,6 +257,21 @@ mod tests {
         }
         assert_eq!(open(&f.0, STANDARD, Layout::default()).0, "Standard 2");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "screens = 7");
+    }
+
+    #[test]
+    fn one_of_before_is_kept_beside_the_new() {
+        let f = Folder::new("old");
+        std::fs::create_dir_all(&f.0).unwrap();
+        let text = "[[screens]]\nid = \"telemetry\"\n[[screens.columns]]\nwidth = 1.0\n\
+            rows = [{ height = 1.0, blocks = [\"emotes\"] }]\n";
+        std::fs::write(f.0.join("Desk.toml"), text).unwrap();
+        let l = read(&f.0, "Desk").unwrap();
+        write(&f.0, "Desk", &l).unwrap();
+        assert_eq!(read(&f.0, "Desk"), Some(l));
+        let kept = std::fs::read_to_string(f.0.join("Desk.toml.old")).unwrap();
+        assert_eq!(kept, text);
+        assert_eq!(list(&f.0), ["Desk"]);
     }
 
     #[test]

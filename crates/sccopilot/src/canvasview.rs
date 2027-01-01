@@ -11,8 +11,8 @@ use sc_ui::{col, icon};
 
 use crate::app::{CoPilot, MfdPage};
 use crate::canvas::{
-    self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, FLIGHT, INFO, LAMPS, MFD, NUMBERS, PLAYER,
-    SHIP, TAP, TIMES, WEAPONS,
+    self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, FLIGHT, INFO, LAMPS, MFD, NUMBERS, PANEL,
+    PLAYER, SHIP, TAP, TIMES, WEAPONS,
 };
 use crate::guides::{Guide, Hold};
 use crate::interaction::{CHARACTER, EMOTES, MORE};
@@ -85,6 +85,12 @@ fn place(r: Rect) -> [f32; 4] {
 fn mfd_key(screen: &str, id: u32) -> &'static str {
     use std::sync::Mutex;
     static KEYS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    // Known by these names to the actions.
+    if screen == canvas::BUILT_IN[0]
+        && let Some(k) = crate::actions::MFDS.get((id as usize).wrapping_sub(1))
+    {
+        return k;
+    }
     let name = format!("{screen}.{id}");
     let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = keys.iter().find(|k| **k == name) {
@@ -100,6 +106,9 @@ impl CoPilot {
     fn element_name(&self, kind: &str) -> String {
         if kind == MFD {
             return self.tr("canvas-mfd");
+        }
+        if kind == PANEL {
+            return self.tr("canvas-panel");
         }
         let mut named = SHIP
             .iter()
@@ -125,9 +134,9 @@ impl CoPilot {
     pub fn canvas_ui(&mut self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
         let all = ui.available_rect_before_wrap();
         ui.allocate_rect(all, Sense::hover());
-        let Some((sid, canvas, pinned)) = self.settings.layout.screens.get(si).and_then(|s| {
+        let Some((sid, canvas, pinned)) = self.settings.layout.screens.get(si).map(|s| {
             let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
-            Some((s.id.clone(), s.canvas.clone()?, s.detached && on_top))
+            (s.id.clone(), s.canvas.clone(), s.detached && on_top)
         }) else {
             return;
         };
@@ -169,9 +178,21 @@ impl CoPilot {
         }
         let mut shared = Shared::default();
         let mut tag = None;
+        let held = self.editor.held.clone().filter(|h| h.0 == sid);
+        // What goes along with a panel that is moved.
+        let with = held.as_ref().map(|(_, id, start, now)| {
+            let moved = (start.size() - now.size()).length() < 0.01;
+            let with = if moved {
+                canvas.carried(*id)
+            } else {
+                Vec::new()
+            };
+            (with, now.min - start.min)
+        });
         for e in &canvas.elements {
-            let r = match &self.editor.held {
-                Some((s, id, _, now)) if *s == sid && *id == e.id => *now,
+            let r = match (&held, &with) {
+                (Some((_, id, _, now)), _) if *id == e.id => *now,
+                (_, Some((with, by))) if with.contains(&e.id) => rect(e.rect).translate(*by),
                 _ => rect(e.rect),
             };
             let mut at = child.new_child(
@@ -189,7 +210,11 @@ impl CoPilot {
                 }
                 key
             });
-            self.element(&mut at, r, &e.kind, key, &mut shared, &mut todo);
+            if e.kind == PANEL {
+                crate::app::cell_card(&mut at, &e.title, col::accent(), |_| {});
+            } else {
+                self.element(&mut at, r, &e.kind, key, &mut shared, &mut todo);
+            }
             if self.editing {
                 let hot = self.element_editor(&mut child, si, &sid, &canvas, e, r, scale, ops);
                 let chosen = self.editor.chosen.as_ref();
@@ -456,10 +481,7 @@ impl CoPilot {
         let Some(s) = self.settings.layout.screens.get(si) else {
             return;
         };
-        let ids = s
-            .canvas
-            .iter()
-            .flat_map(|c| c.elements.iter().map(|e| e.id));
+        let ids = s.canvas.elements.iter().map(|e| e.id);
         let next = ids.max().unwrap_or(0) + 1;
         // A number used before may still have the page it was turned to.
         self.mfd_pages.remove(mfd_key(&s.id, next));
@@ -527,11 +549,18 @@ impl CoPilot {
         }
     }
 
+    /// The MFDs of a screen start on their default pages.
+    pub fn forget_pages(&mut self, sid: &str) {
+        let own = format!("{sid}.");
+        let named = sid == canvas::BUILT_IN[0];
+        let gone = |k: &str| k.starts_with(&own) || named && crate::actions::is_mfd(k);
+        self.mfd_pages.retain(|k, _| !gone(k));
+        self.foot_pages.retain(|k, _| !gone(k));
+    }
+
     /// A new canvas may have the id of one that is gone: nothing of that one is left.
     pub fn forget_canvas(&mut self, sid: &str) {
-        let own = format!("{sid}.");
-        self.mfd_pages.retain(|k, _| !k.starts_with(&own));
-        self.foot_pages.retain(|k, _| !k.starts_with(&own));
+        self.forget_pages(sid);
         // A name typed for another one is still to be applied ([Self::settle_name]).
         self.editor = Editor {
             name: self.editor.name.take(),
@@ -566,9 +595,7 @@ impl CoPilot {
 
     /// The canvas the editor works on.
     pub fn edited_canvas(&self) -> Option<usize> {
-        let shown = self.shown_screen().filter(|_| self.editing)?;
-        let canvas = self.settings.layout.screens[shown].canvas.is_some();
-        canvas.then_some(shown)
+        self.shown_screen().filter(|_| self.editing)
     }
 
     /// Beside the canvas in the editor: the chosen element, the canvas's size and the list of
@@ -579,7 +606,7 @@ impl CoPilot {
             .layout
             .screens
             .get(si)
-            .and_then(|s| Some((s.id.clone(), s.canvas.clone()?)))
+            .map(|s| (s.id.clone(), s.canvas.clone()))
         else {
             return;
         };
@@ -604,7 +631,7 @@ impl CoPilot {
                 match chosen {
                     Some(e) => self.element_tools(ui, si, &sid, e, ops),
                     None => {
-                        heading(ui, &self.tr("canvas-title"));
+                        heading(ui, &self.tr("screen-new"));
                         self.canvas_name(ui, si, &sid, ops);
                         self.canvas_size(ui, si, &c, ops);
                     }
@@ -616,7 +643,7 @@ impl CoPilot {
                         .size(11.0),
                 );
                 let mut shared = Shared::default();
-                let blocks: Vec<&str> = std::iter::once(MFD).chain(canvas::blocks()).collect();
+                let blocks: Vec<&str> = [MFD, PANEL].into_iter().chain(canvas::blocks()).collect();
                 let blocks = blocks.into_iter().map(String::from);
                 self.chips(ui, si, None, 2, blocks, &mut shared, ops);
                 let ship = SHIP.iter().map(|(id, _)| id.to_string());
@@ -741,7 +768,12 @@ impl CoPilot {
         // It is only a picture: nothing in it does anything.
         // Nor does a list in it take the wheel from the one it lies in.
         let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
-        self.element(&mut child, r, kind, key, shared, &mut Vec::new());
+        if kind == PANEL {
+            let name = self.element_name(kind).to_uppercase();
+            crate::app::cell_card(&mut child, &name, col::accent(), |_| {});
+        } else {
+            self.element(&mut child, r, kind, key, shared, &mut Vec::new());
+        }
         ui.input_mut(|i| i.smooth_scroll_delta = wheel);
         // Over what the element itself takes.
         let resp = child
@@ -796,6 +828,21 @@ impl CoPilot {
                 self.foot_pages.insert(mfd_key(sid, e.id), p);
                 ops.push(Op::Canvas(si, Edit::FootPage(e.id, p)));
             }
+            ui.add_space(4.0);
+        }
+        if e.kind == PANEL {
+            let label = RichText::new(self.tr("screen-rename"));
+            ui.label(label.color(col::muted()).size(12.0));
+            let mut title = e.title.clone();
+            let field = sc_ui::text_field(&mut title)
+                .id(Id::unique(("panel-title", sid, e.id)))
+                .char_limit(40)
+                .desired_width(200.0);
+            if ui.add(field).changed() {
+                ops.push(Op::Canvas(si, Edit::Title(e.id, title)));
+            }
+            let hint = RichText::new(self.tr("canvas-panel-hint"));
+            ui.add(egui::Label::new(hint.color(col::muted()).size(11.0)).wrap());
             ui.add_space(4.0);
         }
         let place = self.editor.place.take();
@@ -1096,10 +1143,7 @@ mod tests {
         }
 
         fn canvas(&self) -> &Canvas {
-            self.app.settings.layout.screens[self.si]
-                .canvas
-                .as_ref()
-                .unwrap()
+            &self.app.settings.layout.screens[self.si].canvas
         }
 
         fn drag(&mut self, from: Pos2, to: Pos2) {
@@ -1213,7 +1257,7 @@ mod tests {
     #[test]
     fn every_element_is_drawn() {
         let mut c = Canvas::new([8000.0, 4000.0]);
-        let mut kinds: Vec<String> = vec![MFD.into()];
+        let mut kinds: Vec<String> = vec![MFD.into(), PANEL.into()];
         kinds.extend(canvas::blocks().map(String::from));
         for (id, _) in SHIP
             .iter()
@@ -1274,7 +1318,7 @@ mod tests {
         assert_eq!(d.canvas().elements[0].kind, MFD);
         // The search may have clicked one of this computer's displays, which sets the size: a
         // new canvas. And the element's options push the list down: none chosen, as it was.
-        d.app.settings.layout.screens[d.si].canvas = Some(Canvas::new([2608.0, 720.0]));
+        d.app.settings.layout.screens[d.si].canvas = Canvas::new([2608.0, 720.0]);
         d.app.editor.chosen = None;
         d.frame(Vec::new());
         d.drag(chip, d.at(2000.0, 360.0));

@@ -160,7 +160,8 @@ mod tests {
         let l = &mut app.settings.layout;
         // Screen 0 for the seat, a new one for walking.
         l.screens[0].places = Places::only(&Travel::AT_CONTROLS);
-        l.apply(Op::AddScreen(String::new()));
+        let canvas = crate::canvas::Canvas::new([800.0, 600.0]);
+        l.apply(Op::AddCanvas("Foot".into(), canvas, None));
         let foot = l.screens.len() - 1;
         l.screens[foot].places = Places::only(&[Travel::FOOT]);
         go(&mut app, Some(Travel::SHIP_PILOT));
