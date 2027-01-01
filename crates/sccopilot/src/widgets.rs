@@ -279,8 +279,6 @@ pub enum Lamp {
     Advisory,
     Caution,
     Warning,
-    /// A button that must not be pressed by mistake: red all the time, without the glow.
-    Danger,
 }
 
 /// An annunciator's frame and fill in `rect`; true when lit (a flashing one is dark part of the
@@ -291,14 +289,14 @@ fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64)
         Lamp::Off => col::line_strong(),
         Lamp::Advisory => col::ok(),
         Lamp::Caution => col::warn(),
-        Lamp::Warning | Lamp::Danger => col::bad(),
+        Lamp::Warning => col::bad(),
     };
     let lit = lamp != Lamp::Off && on;
     p.skin_fill(
         rect,
         3.0,
         if lit {
-            color.gamma_multiply(if lamp == Lamp::Danger { 0.3 } else { 0.12 })
+            color.gamma_multiply(0.12)
         } else {
             col::panel_2()
         },
@@ -312,7 +310,7 @@ fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64)
         ),
         StrokeKind::Inside,
     );
-    if lit && lamp != Lamp::Danger {
+    if lit {
         p.skin_frame(
             rect.expand(2.0),
             4.0,
@@ -423,9 +421,6 @@ fn button_icon(text: &str, sub: &str) -> Option<&'static str> {
         ("DOORS", "LOCKED" | "LOCK / UNLOCK") => icon::LOCK,
         ("DOORS", "OPEN") => icon::DOOR_OPEN,
         ("DOORS", _) => icon::DOOR,
-        ("EMERGENCY" | "EMERGENCY EXIT", _) => icon::SIGN_OUT,
-        ("EJECT", _) => icon::PARACHUTE,
-        ("SELF" | "SELF DESTRUCT", _) => icon::BOMB,
         _ => return None,
     })
 }

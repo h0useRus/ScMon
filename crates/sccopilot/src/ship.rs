@@ -12,6 +12,7 @@ use serde_json::json;
 use crate::actions::Action;
 use crate::app::{CoPilot, MfdPage, cell_card};
 use crate::character::JournalType;
+use crate::emergency;
 use crate::widgets::{self as w, Lamp};
 
 /// What a click asked for, handled after drawing.
@@ -168,7 +169,9 @@ fn tile_grid(
             ui.spacing_mut().item_spacing.x = gap;
             for (a, b, lamp, flashing, act) in tiles.by_ref().take(per_row) {
                 let clickable = act.is_some() && writable;
-                let mut resp = w::annunciator(ui, vec2(tw, th), a, b, lamp, flashing, clickable, t);
+                let tile = (a, b, lamp, flashing, act);
+                let mut resp = tile_button(ui, vec2(tw, th), &tile, clickable, t);
+                let act = tile.4;
                 if act.is_some() {
                     resp = resp.on_hover_text(tip);
                 }
@@ -182,6 +185,26 @@ fn tile_grid(
         });
     }
     ui.spacing_mut().interact_size.y = min_row;
+}
+
+/// One tile: an emergency action's in its hazard frame, else an annunciator.
+fn tile_button(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    (a, b, lamp, flashing, act): &Tile,
+    clickable: bool,
+    t: f64,
+) -> egui::Response {
+    if emergency::glyph(a).is_none() {
+        return w::annunciator(ui, size, a, b, *lamp, *flashing, clickable, t);
+    }
+    let state = match act {
+        _ if *flashing => emergency::State::Armed,
+        Some(Do::AskEmergency) if clickable => emergency::State::Locked,
+        Some(_) if clickable => emergency::State::Ready,
+        _ => emergency::State::Off,
+    };
+    emergency::button(ui, size, a, state, clickable, t)
 }
 
 /// The heights of rows that are `even` high on average: when that is too low for two lines of
@@ -738,12 +761,13 @@ impl CoPilot {
         &self,
         ui: &mut egui::Ui,
         size: egui::Vec2,
-        (a, b, lamp, flashing, act): &Tile,
+        tile: &Tile,
         todo: &mut Vec<Do>,
     ) {
+        let act = &tile.4;
         let clickable = act.is_some() && self.writable();
         let t = ui.input(|i| i.time);
-        let mut resp = w::annunciator(ui, size, a, b, *lamp, *flashing, clickable, t);
+        let mut resp = tile_button(ui, size, tile, clickable, t);
         if act.is_some() {
             resp = resp.on_hover_text(self.readonly_tip());
         }
@@ -1030,21 +1054,21 @@ impl CoPilot {
                 },
             ),
         ];
-        for (a, b, label, name) in [
-            ("EMERGENCY", "EXIT", "EMERGENCY EXIT", "v_emergency_exit"),
-            ("EJECT", "", "EJECT", "v_eject"),
-            ("SELF", "DESTRUCT", "SELF DESTRUCT", "v_self_destruct"),
+        for (label, name) in [
+            ("EMERGENCY EXIT", "v_emergency_exit"),
+            ("EJECT", "v_eject"),
+            ("SELF DESTRUCT", "v_self_destruct"),
         ] {
             let since = self
                 .armed
                 .filter(|(l, _)| *l == label)
                 .map(|(_, at)| at.elapsed());
             tiles.push(match (aboard(label, name, true), danger(since)) {
-                (None, _) => (a, b, Lamp::Off, false, None),
+                (None, _) => (label, "", Lamp::Off, false, None),
                 (Some(_), _) if !self.may_emergency() => {
-                    (a, b, Lamp::Danger, false, Some(Do::AskEmergency))
+                    (label, "", Lamp::Warning, false, Some(Do::AskEmergency))
                 }
-                (Some(_), Danger::Safe) => (a, b, Lamp::Danger, false, Some(Do::Arm(label))),
+                (Some(_), Danger::Safe) => (label, "", Lamp::Warning, false, Some(Do::Arm(label))),
                 (send, state) => {
                     ctx.request_repaint_after(Duration::from_millis(100));
                     let send = send.filter(|_| state == Danger::Armed);

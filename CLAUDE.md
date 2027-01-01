@@ -120,6 +120,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   display, and where none is ticked; every display always has one (`one_default`). In tests `settings::save` writes nothing.
   undo.rs undo and redo of the layout (every change goes through `apply_ops`, which keeps the layout before it; Z and Y, no Ctrl on
   Windows, and two buttons; gone with another profile).
+  emergency.rs the buttons of EJECT, SELF DESTRUCT and EMERGENCY EXIT: a yellow and black hazard frame, the same in every skin
+  (the ejection seat is our own drawing).
   guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the
   property `Gobloon.KeepScreenOn`.
   canvasview.rs draws it scaled as a whole and its editor (`SCCOPILOT_EDIT=1` in debug builds opens it). A pinned window
