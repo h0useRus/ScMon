@@ -315,6 +315,23 @@ const HELD: [(&str, u32); 2] = [
     ("v_scanning_trigger_scan", 2000),
 ];
 
+/// ScMon wants these confirmed: the tap is, as with the door locks.
+const CONFIRMED: [&str; 1] = ["v_toggle_all_portlocks"];
+
+/// What a tap on the tile of `action` sends.
+fn body(action: &str) -> serde_json::Value {
+    if CONFIRMED.contains(&action) {
+        return json!({"confirm": true});
+    }
+    let hold = HELD.iter().find(|(a, _)| *a == action);
+    hold.map_or_else(|| json!({}), |(_, ms)| json!({"hold_ms": ms}))
+}
+
+/// An assist the vehicle has: on or off. The game may send one active without enabled.
+fn has(a: Assist) -> Option<bool> {
+    (a.enabled || a.active).then_some(a.active)
+}
+
 /// Only for somebody in a vehicle; the game lists them on foot too.
 fn of_a_vehicle(action: &str) -> bool {
     action != "v_starmap"
@@ -355,7 +372,7 @@ impl CoPilot {
         };
         let assist = |of: fn(&Assists) -> Option<Assist>| {
             let a = self.fresh::<Assists>("vehicle/flight/assists")?;
-            of(&a).map(|a| a.active)
+            of(&a).and_then(has)
         };
         match action {
             "v_set_flight_mode" => mode(OperatorMode::Flight),
@@ -476,12 +493,14 @@ impl CoPilot {
             self.tr("not-available")
         };
         if resp.on_hover_text(tip).clicked() && can {
-            let hold = HELD.iter().find(|(a, _)| *a == action);
-            let body = hold.map_or_else(|| json!({}), |(_, ms)| json!({"hold_ms": ms}));
             match sure {
                 Some(Danger::Safe) => todo.push(Do::Arm(label)),
                 Some(Danger::Settling) => {}
-                _ => todo.push(Do::Post(label, format!("player/actions/{action}"), body)),
+                _ => todo.push(Do::Post(
+                    label,
+                    format!("player/actions/{action}"),
+                    body(action),
+                )),
             }
         }
     }
@@ -575,6 +594,23 @@ mod tests {
         );
         assert!(of_a_vehicle("v_vtol_toggle") && !of_a_vehicle("v_starmap"));
         assert!(!of_a_vehicle("hmd_toggle") && !of_a_vehicle("visor_wipe"));
+    }
+
+    #[test]
+    fn what_a_tap_sends() {
+        assert_eq!(body("v_toggle_all_portlocks"), json!({"confirm": true}));
+        assert_eq!(body("foip_viewownplayer"), json!({"hold_ms": 3000}));
+        assert_eq!(body("v_vtol_toggle"), json!({}));
+    }
+
+    #[test]
+    fn an_assist_the_vehicle_has_not_is_neither_on_nor_off() {
+        let is = |enabled, active| has(Assist { enabled, active });
+        assert_eq!(is(false, false), None);
+        assert_eq!(
+            (is(true, false), is(false, true)),
+            (Some(false), Some(true))
+        );
     }
 
     #[test]

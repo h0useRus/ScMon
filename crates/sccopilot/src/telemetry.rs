@@ -715,7 +715,7 @@ impl CoPilot {
             0 => {
                 let on_ground = self
                     .fresh::<Vehicle>("vehicle")
-                    .is_some_and(|v| matches!(v.kind, VehicleKind::Ground | VehicleKind::Gravlev));
+                    .is_some_and(|v| crate::pfd::is_ground(v.kind));
                 let (k, unit) = match on_ground {
                     true => units.drive_speed(),
                     false => units.flight_speed(),
