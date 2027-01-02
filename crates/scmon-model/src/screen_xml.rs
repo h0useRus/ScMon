@@ -21,6 +21,9 @@ pub fn write(s: &ScreenProfile) -> String {
     }
     attr(o, "width", &number(s.width));
     attr(o, "height", &number(s.height));
+    if let Some(scale) = s.scale {
+        attr(o, "scale", &number(scale));
+    }
     attr(o, "mode", s.mode.name());
     if let Some(on) = s.always_on_top {
         attr(o, "alwaysOnTop", if on { "true" } else { "false" });
@@ -121,6 +124,10 @@ pub fn read(text: &str) -> Result<ScreenProfile, String> {
         }),
         width: float(n, "width")?,
         height: float(n, "height")?,
+        scale: n
+            .attribute("scale")
+            .map(|_| float(n, "scale"))
+            .transpose()?,
         mode: choice(n, "mode", ScreenMode::by_name)?.unwrap_or(mode),
         always_on_top: choice(n, "alwaysOnTop", |v| v.parse().ok())?,
         run_at,
@@ -234,6 +241,7 @@ mod tests {
             }),
             width: 2608.0,
             height: 720.5,
+            scale: Some(1.25),
             mode: ScreenMode::Borderless,
             always_on_top: Some(false),
             run_at: RunAt::WorldEnter,
@@ -268,8 +276,8 @@ mod tests {
         // The fractions are rounded once.
         assert_eq!(write(&back), text);
         assert_eq!(
-            (&back.name, back.monitor, back.close_at),
-            (&s.name, s.monitor, s.close_at)
+            (&back.name, back.monitor, back.scale, back.close_at),
+            (&s.name, s.monitor, s.scale, s.close_at)
         );
         assert_eq!(back.layouts[0].activate, s.layouts[0].activate);
         let (ScreenItem::Panel(a), ScreenItem::Panel(b)) =
@@ -322,6 +330,10 @@ mod tests {
             ("<Other/>".into(), "<Screen>"),
             (screen("").replace("'800'", "'wide'"), "width"),
             (screen("").replace("'800'", "'1'"), "width"),
+            (
+                screen("").replace("name='A'", "name='A' scale='0'"),
+                "scale",
+            ),
             (screen("").replace("<Layout></Layout>", ""), "layouts"),
             (screen("").replace("name='A'", ""), "name"),
             (

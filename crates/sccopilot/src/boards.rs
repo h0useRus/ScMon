@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use scmon_client::Error;
 use scmon_model::{
-    CloseAt, GameStateGroup, OpenScreen, RunAt, ScreenDevice, ScreenElement, ScreenEntry,
-    ScreenItem, ScreenLayout, ScreenMode, ScreenProfile, ScreenSource, ScreensNow,
+    CloseAt, GameStateGroup, OpenScreen, RunAt, SCREEN_SCALES, ScreenDevice, ScreenElement,
+    ScreenEntry, ScreenItem, ScreenLayout, ScreenMode, ScreenProfile, ScreenSource, ScreensNow,
 };
 
 use crate::canvas::{Canvas, Edit, Element, PANEL};
@@ -29,7 +29,7 @@ pub struct Layer {
     pub name: String,
     /// The states of the game it is for.
     pub activate: Vec<String>,
-    /// As large as its screen.
+    /// As large as its screen without the scale ([`Body::room`]).
     pub canvas: Canvas,
 }
 
@@ -40,7 +40,12 @@ pub struct Body {
     pub source: ScreenSource,
     pub monitor: Option<[i32; 4]>,
     pub device: Option<ScreenDevice>,
+    /// Its window's at first.
     pub size: [f32; 2],
+    /// How large letters and icons are there; none: 1.
+    pub scale: Option<f32>,
+    /// The size and scale a change of the size is measured by, so that there and back is the same.
+    pub base: Option<([f32; 2], f32)>,
     pub mode: ScreenMode,
     pub on_top: Option<bool>,
     pub run_at: RunAt,
@@ -78,6 +83,8 @@ pub enum Op {
     Device(usize, Option<ScreenDevice>),
     /// All its elements change with it.
     Size(usize, [f32; 2]),
+    /// Larger or smaller letters and icons, in the same places.
+    Scale(usize, f32),
     Mode(usize, ScreenMode),
     OnTop(usize, bool),
     RunAt(usize, RunAt),
@@ -106,6 +113,7 @@ impl Op {
             | Op::Source(b, ..)
             | Op::Device(b, _)
             | Op::Size(b, _)
+            | Op::Scale(b, _)
             | Op::Mode(b, _)
             | Op::OnTop(b, _)
             | Op::RunAt(b, _)
@@ -166,11 +174,13 @@ fn canvas(l: &ScreenLayout, size: [f32; 2]) -> Canvas {
 impl Body {
     fn of(s: &ScreenProfile, key: &str) -> Self {
         let size = [s.width, s.height];
+        let scale = s.scale.unwrap_or(1.0);
+        let room = size.map(|v| v / scale);
         let layer = |(i, l): (usize, &ScreenLayout)| Layer {
             id: format!("{key}/{i}"),
             name: l.name.clone(),
             activate: l.activate.clone(),
-            canvas: canvas(l, size),
+            canvas: canvas(l, room),
         };
         Self {
             name: s.name.clone(),
@@ -178,6 +188,8 @@ impl Body {
             monitor: s.monitor,
             device: s.device.clone(),
             size,
+            scale: s.scale,
+            base: Some((size, scale)),
             mode: s.mode,
             on_top: s.always_on_top,
             run_at: s.run_at,
@@ -199,6 +211,7 @@ impl Body {
                 .filter(|_| self.source == ScreenSource::Application),
             width: self.size[0],
             height: self.size[1],
+            scale: self.scale,
             mode: self.mode,
             always_on_top: self.on_top,
             run_at: self.run_at,
@@ -239,11 +252,27 @@ impl Body {
         }
     }
 
+    /// The size of its canvases.
+    fn room(&self) -> [f32; 2] {
+        self.size.map(|v| v / self.scale.unwrap_or(1.0))
+    }
+
+    /// All that is on it gets larger or smaller with it, also the letters.
     pub fn resize(&mut self, to: [f32; 2]) {
         let (least, most) = crate::canvas::SIDES;
+        let now = (self.size, self.scale.unwrap_or(1.0));
+        let (from, scale) = *self.base.get_or_insert(now);
         self.size = to.map(|v| v.round().clamp(least, most));
+        let by = (self.size[0] / from[0]).min(self.size[1] / from[1]);
+        self.set_scale(scale * by);
+    }
+
+    fn set_scale(&mut self, to: f32) {
+        let to = to.clamp(SCREEN_SCALES.0, SCREEN_SCALES.1);
+        self.scale = ((to - 1.0).abs() > 1e-4).then_some(to);
+        let room = self.room();
         for l in &mut self.layers {
-            l.canvas.scale_to(self.size);
+            l.canvas.scale_to(room);
         }
     }
 
@@ -265,6 +294,10 @@ impl Body {
             Op::Source(_, source, monitor) => self.show_on(source, monitor),
             Op::Device(_, device) => self.device = device,
             Op::Size(_, to) => self.resize(to),
+            Op::Scale(_, to) => {
+                self.set_scale(to);
+                self.base = Some((self.size, self.scale.unwrap_or(1.0)));
+            }
             Op::Mode(_, mode) => self.mode = mode,
             Op::OnTop(_, on) => self.on_top = Some(on),
             Op::RunAt(_, at) => {
@@ -277,7 +310,7 @@ impl Body {
                 }
             }
             Op::AddLayer(_, name, mut canvas) => {
-                canvas.scale_to(self.size);
+                canvas.scale_to(self.room());
                 self.layers.push(Layer {
                     id: self.free_id(key),
                     name,
@@ -727,7 +760,33 @@ pub mod tests {
         );
         let kinds: Vec<_> = again.layers[0].canvas.elements.iter().collect();
         assert_eq!(kinds[0].kind, "later.thing");
-        assert_eq!(kinds[0].rect, [5.0, 10.0, 10.0, 20.0]);
+        // Half as wide: half the scale, and room below.
+        assert_eq!(again.scale, Some(0.5));
+        assert_eq!(kinds[0].rect, [10.0, 20.0, 20.0, 40.0]);
+    }
+
+    #[test]
+    fn what_is_on_a_screen_grows_with_it() {
+        let c = Canvas::built_in("telemetry").unwrap();
+        let mut b = Body::of(&body("A", std::slice::from_ref(&c)).profile(), "A");
+        let first = b.clone();
+        b.apply(Op::Size(0, [600.0, 450.0]), "A");
+        // The same picture, half as large.
+        assert_eq!((b.scale, b.layers[0].canvas.size), (Some(0.5), c.size));
+        let s = b.profile();
+        s.check().unwrap();
+        assert_eq!(s.layouts[0].items, first.profile().layouts[0].items);
+        assert_eq!(Body::of(&s, "A").layers[0].canvas, b.layers[0].canvas);
+        // A wide one, and back.
+        b.apply(Op::Size(0, [3600.0, 900.0]), "A");
+        assert_eq!((b.scale, b.layers[0].canvas.size), (None, [3600.0, 900.0]));
+        b.apply(Op::Size(0, [1200.0, 900.0]), "A");
+        assert_eq!((b.scale, b.size), (None, first.size));
+        // Smaller letters in the same places.
+        b.apply(Op::Scale(0, 0.8), "A");
+        assert_eq!(b.layers[0].canvas.size, [1500.0, 1125.0]);
+        b.apply(Op::Size(0, [600.0, 450.0]), "A");
+        assert_eq!(b.scale, Some(0.4));
     }
 
     #[test]

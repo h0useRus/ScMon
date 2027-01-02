@@ -224,9 +224,12 @@ pub struct ScreenProfile {
     /// The device of an application's screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<ScreenDevice>,
-    /// How large it is at first, and its shape: elsewhere it is drawn to scale.
+    /// How large it is at first. Elsewhere its elements are larger or smaller with it.
     pub width: f32,
     pub height: f32,
+    /// How large letters, icons and lines are at that size; none: 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
     pub mode: ScreenMode,
     /// Its window above all others; none: as set in SC Co-Pilot.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -240,6 +243,8 @@ pub struct ScreenProfile {
 
 /// The smallest and largest side of a screen.
 pub const SCREEN_SIDES: (f32, f32) = (100.0, 60_000.0);
+/// The smallest and largest scale of what is on a screen.
+pub const SCREEN_SCALES: (f32, f32) = (0.05, 20.0);
 const LAYOUTS: usize = 50;
 const ITEMS: usize = 1000;
 const TEXT: usize = 120;
@@ -266,6 +271,13 @@ impl ScreenProfile {
             return Err(format!(
                 "width and height are {} to {}",
                 SCREEN_SIDES.0, SCREEN_SIDES.1
+            ));
+        }
+        let scales = SCREEN_SCALES.0..=SCREEN_SCALES.1;
+        if self.scale.is_some_and(|s| !scales.contains(&s)) {
+            return Err(format!(
+                "scale is {} to {}",
+                SCREEN_SCALES.0, SCREEN_SCALES.1
             ));
         }
         if self.name.trim().is_empty() {

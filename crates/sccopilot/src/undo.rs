@@ -29,6 +29,7 @@ fn part(key: &str, op: &Op) -> Option<String> {
     match op {
         Op::Canvas(at, Edit::Place(id, _)) => Some(format!("place {key} {} {id}", at.l)),
         Op::Canvas(at, Edit::Title(id, _)) => Some(format!("title {key} {} {id}", at.l)),
+        Op::Scale(..) => Some(format!("scale {key}")),
         Op::Rename(..) => Some(format!("name {key}")),
         Op::RenameLayer(at, _) => Some(format!("name {key} {}", at.l)),
         _ => None,

@@ -715,25 +715,39 @@ impl CoPilot {
                 ops.push(Op::Size(b, size));
             }
         });
-        if body.source == ScreenSource::Application {
-            return;
+        if body.source != ScreenSource::Application {
+            ui.horizontal_wrapped(|ui| {
+                let mut sizes: Vec<[f32; 2]> = Vec::new();
+                for m in crate::platform::monitors() {
+                    let size = [m.rect[2], m.rect[3]];
+                    if !sizes.contains(&size) {
+                        sizes.push(size);
+                    }
+                }
+                for [w, h] in sizes {
+                    let on = body.size == [w, h];
+                    let r = ui.selectable_label(on, format!("{}  {w:.0} × {h:.0}", icon::MONITOR));
+                    if r.on_hover_text(self.tr("canvas-as-display")).clicked() && !on {
+                        ops.push(Op::Size(b, [w, h]));
+                    }
+                }
+            });
         }
-        ui.horizontal_wrapped(|ui| {
-            let mut sizes: Vec<[f32; 2]> = Vec::new();
-            for m in crate::platform::monitors() {
-                let size = [m.rect[2], m.rect[3]];
-                if !sizes.contains(&size) {
-                    sizes.push(size);
-                }
-            }
-            for [w, h] in sizes {
-                let on = body.size == [w, h];
-                let r = ui.selectable_label(on, format!("{}  {w:.0} × {h:.0}", icon::MONITOR));
-                if r.on_hover_text(self.tr("canvas-as-display")).clicked() && !on {
-                    ops.push(Op::Size(b, [w, h]));
-                }
-            }
-        });
+        ui.add_space(4.0);
+        ui.label(small(self.tr("screen-scale")));
+        let now = body.scale.unwrap_or(1.0) * 100.0;
+        let mut percent = now;
+        let (least, most) = scmon_model::SCREEN_SCALES;
+        let value = egui::DragValue::new(&mut percent)
+            .speed(0.5)
+            .max_decimals(0)
+            .suffix(" %")
+            .range(least * 100.0..=most * 100.0)
+            .update_while_editing(false);
+        let r = ui.add(value).on_hover_text(self.tr("screen-scale-hint"));
+        if r.changed() && percent != now {
+            ops.push(Op::Scale(b, percent / 100.0));
+        }
     }
 
     /// The phone or tablet a screen is for: one of those ScMon knows, or any.

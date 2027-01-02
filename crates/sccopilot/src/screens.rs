@@ -586,6 +586,43 @@ mod tests {
     }
 
     #[test]
+    fn a_window_without_a_title_bar_has_its_x() {
+        let tips = ["pin", "full", "close"].map(String::from);
+        for (bare, closes) in [(true, true), (false, false)] {
+            let ctx = egui::Context::default();
+            let at = pos2(400.0 - 15.0, 15.0);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let moved = egui::Event::PointerMoved(at);
+            let mut closed = false;
+            for events in [
+                vec![moved.clone()],
+                vec![moved.clone()],
+                vec![moved, button(true)],
+                vec![button(false)],
+            ] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        pos2(0.0, 0.0),
+                        vec2(400.0, 300.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    closed |= pin(ui.ctx(), "w", [true, bare], &tips, None).closed;
+                });
+                out.textures_delta.clear();
+            }
+            assert_eq!(closed, closes);
+        }
+    }
+
+    #[test]
     fn a_window_on_a_display() {
         let m = Monitor {
             rect: [-2000.0, 100.0, 2000.0, 1000.0],
