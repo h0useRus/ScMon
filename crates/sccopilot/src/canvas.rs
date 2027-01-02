@@ -290,6 +290,9 @@ pub struct Element {
     /// A panel's name; empty: none is shown.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// The name is kept and not shown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_title: bool,
     /// The panel it lies on and goes with; 0: none.
     #[serde(skip_serializing_if = "none")]
     pub on: u32,
@@ -321,6 +324,8 @@ pub enum Edit {
     FootPage(u32, MfdPage),
     /// A panel's name.
     Title(u32, String),
+    /// Whether it is not shown.
+    HideTitle(u32, bool),
     Copy(u32),
     Front(u32),
     Remove(u32),
@@ -342,6 +347,11 @@ pub fn page_id(p: MfdPage) -> &'static str {
 }
 
 impl Element {
+    /// A panel's name as far as it is shown.
+    pub fn shown_title(&self) -> &str {
+        if self.hide_title { "" } else { &self.title }
+    }
+
     /// The page an MFD starts on.
     pub fn page(&self) -> MfdPage {
         MfdPage::ALL
@@ -802,7 +812,12 @@ impl Canvas {
             self.elements.iter().any(|e| {
                 let [a, b, c, d] = e.rect;
                 // On a panel there is room, but not over its name.
-                let free = [a, b + PANEL_HEAD, c, d - PANEL_HEAD];
+                let head = if e.shown_title().is_empty() {
+                    0.0
+                } else {
+                    PANEL_HEAD
+                };
+                let free = [a, b + head, c, d - head];
                 if e.kind == PANEL && kind != PANEL && within([x, y, w, h], free) {
                     return false;
                 }
@@ -931,6 +946,11 @@ impl Canvas {
             Edit::Title(id, title) => {
                 if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
                     e.title = title;
+                }
+            }
+            Edit::HideTitle(id, hide) => {
+                if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
+                    e.hide_title = hide;
                 }
             }
             Edit::Page(id, p) => {
@@ -1118,6 +1138,11 @@ mod tests {
         assert_eq!(at(&c, 1), before);
         // A copy has copies of them.
         c.apply(Edit::Title(3, "DOORS".into()));
+        c.apply(Edit::HideTitle(3, true));
+        let panel = c.get(3).unwrap();
+        assert_eq!((panel.title.as_str(), panel.shown_title()), ("DOORS", ""));
+        c.apply(Edit::HideTitle(3, false));
+        assert_eq!(c.get(3).unwrap().shown_title(), "DOORS");
         c.apply(Edit::Copy(3));
         assert_eq!(ids(&c), [3, 4, 1, 2, 5]);
         assert_eq!(c.get(4).unwrap().title, "DOORS");

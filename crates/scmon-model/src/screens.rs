@@ -176,6 +176,9 @@ pub struct ScreenElement {
 pub struct ScreenPanel {
     /// Empty: none is shown.
     pub title: String,
+    /// The title is only the panel's name in an editor: it is not shown.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_title: bool,
     pub area: Area,
     /// Their areas are parts of the panel.
     pub elements: Vec<ScreenElement>,

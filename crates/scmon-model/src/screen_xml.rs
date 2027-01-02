@@ -46,6 +46,9 @@ pub fn write(s: &ScreenProfile) -> String {
                 ScreenItem::Panel(p) => {
                     o.push_str("    <Panel");
                     attr(o, "title", &p.title);
+                    if p.hide_title {
+                        attr(o, "hideTitle", "true");
+                    }
                     area(o, &p.area);
                     o.push_str(">\n");
                     p.elements.iter().for_each(|e| element(o, "      ", e));
@@ -153,6 +156,7 @@ fn layout(n: Node) -> Result<ScreenLayout, String> {
                 }
                 items.push(ScreenItem::Panel(ScreenPanel {
                     title: string(c, "title"),
+                    hide_title: matches!(c.attribute("hideTitle"), Some("true" | "1")),
                     area: place(c)?,
                     elements: of(c, "Element").map(one).collect::<Result<_, _>>()?,
                 }));
@@ -253,6 +257,7 @@ mod tests {
                     items: vec![
                         ScreenItem::Panel(ScreenPanel {
                             title: "ACTIONS".into(),
+                            hide_title: true,
                             area: element("").area,
                             elements: vec![element("ship.gear"), element("ship.power")],
                         }),

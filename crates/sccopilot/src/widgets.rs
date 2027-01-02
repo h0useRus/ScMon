@@ -9,6 +9,8 @@ use egui::{
 use sc_ui::{Skinned as _, col};
 use scmon_model::{BodyPart, BodyParts, Injury};
 
+use crate::glass::glass;
+
 /// Points along an arc (angles in radians, 0 = right, clockwise on screen).
 pub fn arc_points(center: Pos2, r: f32, from: f32, to: f32) -> Vec<Pos2> {
     let n = ((to - from).abs() * r / 3.0).clamp(8.0, 160.0) as usize;
@@ -173,6 +175,10 @@ pub fn body_figure_in(
         }
     }
 
+    if let Some(injuries) = injuries {
+        injury_labels(&p, fr, img, &tex.middles, injuries, throb);
+    }
+
     // The body part under the pointer, from the zone map.
     resp.hover_pos()
         .filter(|pos| img.contains(*pos))
@@ -181,6 +187,95 @@ pub fn body_figure_in(
             let y = (((pos.y - img.top()) / scale) as usize).min(ih - 1);
             zone_part(tex.map[y * iw + x])
         })
+}
+
+/// The name and the tier of each injury in a box beside the figure (`img`, in `frame`), led by a
+/// line from a ring on the part. `middles`: where the parts are, as fractions of the figure.
+fn injury_labels(
+    p: &egui::Painter,
+    frame: Rect,
+    img: Rect,
+    middles: &[Vec2; 6],
+    injuries: &BodyParts,
+    throb: f32,
+) {
+    let fs = (frame.height() * 0.03)
+        .min(frame.width() * 0.05)
+        .clamp(6.0, 20.0);
+    let pad = vec2(fs * 0.6, fs * 0.35);
+    let gap = fs * 0.4;
+    // Where the last box of each side ends.
+    let mut ends = [frame.top(); 2];
+    // Each side from the top down, a box where the figure leaves room: by the head, under the hands.
+    for (part, name, right, y) in [
+        (BodyPart::Head, "HEAD", true, 0.0),
+        (BodyPart::LeftArm, "LEFT ARM", true, 0.1),
+        (BodyPart::Torso, "TORSO", true, 0.58),
+        (BodyPart::LeftLeg, "LEFT LEG", true, 0.72),
+        (BodyPart::RightArm, "RIGHT ARM", false, 0.1),
+        (BodyPart::RightLeg, "RIGHT LEG", false, 0.72),
+    ] {
+        let (tier, color) = match injuries.get(part) {
+            Injury::None => continue,
+            i @ Injury::Minor => ("INJURY T3", injury_color(i)),
+            i @ Injury::Moderate => ("INJURY T2", injury_color(i)),
+            i @ Injury::Severe => ("INJURY T1", injury_color(i)),
+        };
+        let color = color.unwrap_or(col::text());
+        let i = BodyPart::ALL.iter().position(|b| *b == part).unwrap_or(0);
+        let at = img.min + middles[i] * img.size();
+        let text = |t: &str, c| p.layout_no_wrap(t.into(), FontId::proportional(fs), c);
+        let (name, tier) = (text(name, col::text()), text(tier, color));
+        let size = vec2(
+            name.size().x.max(tier.size().x),
+            name.size().y + tier.size().y,
+        ) + pad * 2.0;
+        let end = &mut ends[usize::from(right)];
+        let top = (img.top() + img.height() * y).max(*end);
+        *end = top + size.y + gap;
+        let left = if right {
+            frame.right() - size.x - 3.0
+        } else {
+            frame.left() + 3.0
+        };
+        let b = Rect::from_min_size(pos2(left, top), size);
+
+        let w = (fs * 0.11).max(1.0);
+        let r = fs * 0.85;
+        let to = b.clamp(at);
+        let d = (to - at).normalized();
+        if (to - at).length() > r {
+            p.line_segment([at + d * r, to], Stroke::new(w, color));
+        }
+        let ring = if injuries.get(part) == Injury::Severe {
+            0.5 + 0.5 * throb
+        } else {
+            1.0
+        };
+        p.circle_stroke(at, r, Stroke::new(w * 1.6, color.gamma_multiply(ring)));
+        p.circle_filled(at, r * 0.3, color);
+        p.skin_fill(b, 2.0, col::deep().gamma_multiply(0.9));
+        p.skin_frame(b, 2.0, Stroke::new(w, color), StrokeKind::Inside);
+        let mut y = b.top() + pad.y;
+        for (g, c) in [(name, col::text()), (tier, color)] {
+            let size = g.size();
+            p.galley(pos2(b.center().x - size.x / 2.0, y), g, c);
+            y += size.y;
+        }
+    }
+}
+
+/// The middle of a zone as fractions of the map: of the row in its middle, so it is surely on it.
+fn middle(map: &[u8], [w, h]: [usize; 2], zone: u8) -> Vec2 {
+    let mean = |it: &mut dyn Iterator<Item = usize>| {
+        let (n, sum) = it.fold((0usize, 0usize), |(n, sum), v| (n + 1, sum + v));
+        sum / n.max(1)
+    };
+    let inside = map.iter().enumerate().filter(|(_, z)| **z == zone);
+    let y = mean(&mut inside.map(|(i, _)| i / w));
+    let row = map[y * w..(y + 1) * w].iter().enumerate();
+    let x = mean(&mut row.filter(|(_, z)| **z == zone).map(|(x, _)| x));
+    vec2(x as f32 / w as f32, y as f32 / h as f32)
 }
 
 /// Zone ids of assets/body/male_zones.png: 0 none, then 1.. for these parts. The figure faces
@@ -210,6 +305,8 @@ struct ZoneTextures {
 struct BodyTextures {
     size: [usize; 2],
     zones: Vec<ZoneTextures>,
+    /// The middle of each part, in the same order.
+    middles: [Vec2; 6],
     map: std::sync::Arc<[u8]>,
 }
 
@@ -263,9 +360,14 @@ fn body_textures(ctx: &egui::Context) -> BodyTextures {
             }
         })
         .collect();
+    let middles = BodyPart::ALL.map(|part| {
+        let zone = ZONES.iter().position(|z| *z == part).unwrap_or(0);
+        middle(&map, size, zone as u8 + 1)
+    });
     let t = BodyTextures {
         size,
         zones,
+        middles,
         map: map.into_raw().into(),
     };
     ctx.data_mut(|d| d.insert_temp(id, t.clone()));
@@ -279,46 +381,66 @@ pub enum Lamp {
     Advisory,
     Caution,
     Warning,
+    /// The game says nothing of it.
+    Unknown,
 }
 
-/// An annunciator's frame and fill in `rect`; true when lit (a flashing one is dark part of the
-/// time).
-fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64) -> bool {
-    let on = !flashing || (t * 2.5).fract() < 0.6;
-    let color = match lamp {
-        Lamp::Off => col::line_strong(),
-        Lamp::Advisory => col::ok(),
-        Lamp::Caution => col::warn(),
-        Lamp::Warning => col::bad(),
-    };
-    let lit = lamp != Lamp::Off && on;
-    p.skin_fill(
-        rect,
-        3.0,
-        if lit {
-            color.gamma_multiply(0.12)
-        } else {
-            col::panel_2()
-        },
-    );
-    p.skin_frame(
-        rect,
-        3.0,
-        Stroke::new(
-            if lit { 2.0 } else { 1.0 },
-            if lit { color } else { col::line() },
-        ),
-        StrokeKind::Inside,
-    );
-    if lit {
-        p.skin_frame(
-            rect.expand(2.0),
-            4.0,
-            Stroke::new(3.0, color.gamma_multiply(0.15)),
-            StrokeKind::Outside,
-        );
+impl Lamp {
+    fn color(self) -> Option<Color32> {
+        match self {
+            Lamp::Off | Lamp::Unknown => None,
+            Lamp::Advisory => Some(col::ok()),
+            Lamp::Caution => Some(col::warn()),
+            Lamp::Warning => Some(col::bad()),
+        }
     }
-    lit
+}
+
+/// How bright something lit is: a flashing one is nearly dark part of the time.
+fn brightness(flashing: bool, t: f64) -> f32 {
+    if !flashing || (t * 2.5).fract() < 0.6 {
+        1.0
+    } else {
+        0.28
+    }
+}
+
+/// An annunciator's glass in `rect`; returns the color of its text.
+fn lamp_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, flashing: bool, t: f64) -> Color32 {
+    let lit = lamp.color().map(|c| (c, brightness(flashing, t)));
+    glass(p, rect, 3.0, lit)
+}
+
+/// A button's frame and fill in `rect`; true when what it switches is on.
+fn button_frame(p: &egui::Painter, rect: Rect, lamp: Lamp, clickable: bool) -> bool {
+    let Some(color) = lamp.color() else {
+        p.skin_fill(rect, 3.0, col::panel_2());
+        let edge = if clickable {
+            col::line_strong()
+        } else {
+            col::line()
+        };
+        p.skin_frame(rect, 3.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+        return false;
+    };
+    p.skin_fill(rect, 3.0, color.gamma_multiply(0.12));
+    p.skin_frame(rect, 3.0, Stroke::new(2.0, color), StrokeKind::Inside);
+    p.skin_frame(
+        rect.expand(2.0),
+        4.0,
+        Stroke::new(3.0, color.gamma_multiply(0.15)),
+        StrokeKind::Outside,
+    );
+    true
+}
+
+/// `p`, faint for a lamp nothing is known of.
+fn lamp_painter(p: &egui::Painter, lamp: Lamp) -> egui::Painter {
+    let mut p = p.clone();
+    if lamp == Lamp::Unknown {
+        p.multiply_opacity(0.4);
+    }
+    p
 }
 
 /// An annunciator drawn with a painter (no interaction): `text` centred at `size`.
@@ -331,12 +453,8 @@ pub fn lamp(
     flashing: bool,
     t: f64,
 ) {
-    let lit = lamp_frame(p, rect, lamp, flashing, t);
-    let tc = if lit {
-        col::text()
-    } else {
-        col::muted().gamma_multiply(0.7)
-    };
+    let p = lamp_painter(p, lamp);
+    let tc = lamp_frame(&p, rect, lamp, flashing, t);
     p.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -445,6 +563,7 @@ fn caption_scale(p: &egui::Painter, size: Vec2, text: &str) -> f32 {
     fitted(p, text, 12.5 * tall, size.x - 8.0, 7.5) / 12.5
 }
 
+/// A button of the ship (those have a picture) or a warning lamp.
 #[allow(clippy::too_many_arguments)]
 pub fn annunciator(
     ui: &mut egui::Ui,
@@ -464,18 +583,25 @@ pub fn annunciator(
             Sense::hover()
         },
     );
-    let p = ui.painter();
-    let lit = lamp_frame(p, rect, lamp, flashing, t);
-    // Without a mouse nothing else tells a button that works from one that does not.
-    let tc = if lit || (crate::MOBILE && clickable) {
-        col::text()
+    let icon = button_icon(text, sub);
+    let p = &lamp_painter(ui.painter(), lamp);
+    let tc = if icon.is_some() {
+        let lit = button_frame(p, rect, lamp, clickable);
+        // One that does nothing now is faint, so that the others are seen to work.
+        if lit {
+            col::text()
+        } else if clickable {
+            col::text().lerp_to_gamma(col::muted(), 0.3)
+        } else {
+            col::muted().gamma_multiply(0.5)
+        }
     } else {
-        col::muted().gamma_multiply(0.7)
+        lamp_frame(p, rect, lamp, flashing, t)
     };
     let k = caption_scale(p, size, text);
     let small = label_size(p, size, sub);
     let mut middle = rect.center();
-    if let Some(glyph) = button_icon(text, sub) {
+    if let Some(glyph) = icon {
         let beside = size.y < 34.0 && size.x >= 110.0 && !sub.is_empty();
         let width = |text: &str, size: f32| {
             let font = FontId::proportional(size);

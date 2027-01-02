@@ -585,6 +585,7 @@ fn destination(p: &Painter, body: Rect, attitude: Rect, q: &Quantum, fs: f32) {
     let (c, r) = rings(body, attitude, fs);
     let (text, color) = match q.destination.as_ref() {
         Some(d) => (format!("{} {}", icon::MAP_PIN, d.name), col::text()),
+        None if q.target_selected => (format!("{} TARGET SET", icon::MAP_PIN), col::text()),
         None => ("NO TARGET".to_string(), col::muted()),
     };
     p.text(

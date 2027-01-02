@@ -49,10 +49,9 @@ impl JournalType {
         use EventKind::*;
         match k {
             ActorSpawn | ActorRespawn | ActorDowned | ActorDead | Death => JournalType::Life,
-            ActorEnterSeat | ActorLeaveSeat | VehicleChanged | VehicleLeft | OnFoot | ShipPilot
-            | ShipGunner | VehicleDriver | VehicleGunner | ShipCrew | VehicleCrew => {
-                JournalType::Vehicle
-            }
+            ActorEnterSeat | ActorLeaveSeat | VehicleChanged | VehicleLeft | VehicleDestroyed
+            | OnFoot | ShipPilot | ShipGunner | VehicleDriver | VehicleGunner | ShipCrew
+            | VehicleCrew => JournalType::Vehicle,
             QuantumStarted | QuantumArrived | QuantumInterrupted => JournalType::Quantum,
             ContractChanged | ObjectiveChanged => JournalType::Contract,
             MasterModeChanged => JournalType::Mode,
@@ -269,6 +268,7 @@ fn event_look(k: EventKind) -> (&'static str, Color32) {
     use EventKind::*;
     match k {
         ActorDead | Death | ActorDowned => (icon::SKULL, col::bad()),
+        VehicleDestroyed => (icon::WARNING, col::bad()),
         ActorSpawn | ActorRespawn => (icon::USER_PLUS, col::ok()),
         ActorEnterSeat | VehicleChanged => (icon::AIRPLANE_TILT, col::glow()),
         ActorLeaveSeat | VehicleLeft => (icon::SIGN_OUT, col::muted()),

@@ -597,6 +597,92 @@ pub fn frame_shape(rect: Rect, radius: f32, stroke: Stroke, kind: StrokeKind) ->
     }
 }
 
+/// The corners of `rect` in the current skin, the round ones as short lines.
+fn corner_points(rect: Rect, radius: f32) -> Vec<Pos2> {
+    let corners = current().corners;
+    if let Some((cut, diagonal)) = cut_of(corners, radius) {
+        return cut_points(rect, cut, diagonal);
+    }
+    let r = radius_of(corners, radius).min(rect.width().min(rect.height()) / 2.0);
+    let inner = rect.shrink(r);
+    let quarters = [
+        inner.left_top(),
+        inner.right_top(),
+        inner.right_bottom(),
+        inner.left_bottom(),
+    ];
+    let mut out = Vec::new();
+    for (i, c) in quarters.into_iter().enumerate() {
+        for step in 0..=4 {
+            let a = (180.0 + 90.0 * (i as f32 + step as f32 / 4.0)).to_radians();
+            out.push(c + r * egui::Vec2::angled(a));
+        }
+    }
+    out
+}
+
+/// `rect` filled with colors that change over it, in the current skin's corners: `color` gets
+/// the place in `rect` (0..1 across and down) and is asked at `rows` and in `cols` steps
+/// across; between them the colors run into each other.
+pub fn shade_shape(
+    rect: Rect,
+    radius: f32,
+    rows: &[f32],
+    cols: usize,
+    color: impl Fn(f32, f32) -> Color32,
+) -> Shape {
+    if !rect.is_positive() {
+        return Shape::Noop;
+    }
+    let points = corner_points(rect, radius);
+    let mut ys: Vec<f32> = rows
+        .iter()
+        .map(|v| rect.top() + v.clamp(0.0, 1.0) * rect.height())
+        .chain(points.iter().map(|p| p.y))
+        .collect();
+    ys.sort_by(f32::total_cmp);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    let cols = cols.max(1);
+    let mut mesh = egui::Mesh::default();
+    for &y in &ys {
+        let (left, right) = span(&points, y);
+        for i in 0..=cols {
+            let x = egui::lerp(left..=right, i as f32 / cols as f32);
+            let at = (pos2(x, y) - rect.min) / rect.size();
+            mesh.colored_vertex(pos2(x, y), color(at.x, at.y));
+        }
+    }
+    let n = cols as u32 + 1;
+    for row in 0..ys.len().saturating_sub(1) as u32 {
+        for i in 0..cols as u32 {
+            let a = row * n + i;
+            mesh.add_triangle(a, a + 1, a + n);
+            mesh.add_triangle(a + 1, a + n, a + n + 1);
+        }
+    }
+    Shape::mesh(mesh)
+}
+
+/// From where to where the convex shape of `points` goes at the height `y`.
+fn span(points: &[Pos2], y: f32) -> (f32, f32) {
+    let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+    for (i, &a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        if y < a.y.min(b.y) - 0.01 || y > a.y.max(b.y) + 0.01 {
+            continue;
+        }
+        let xs = if (a.y - b.y).abs() < 0.01 {
+            [a.x, b.x]
+        } else {
+            [a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y)).clamp(0.0, 1.0); 2]
+        };
+        for x in xs {
+            (left, right) = (left.min(x), right.max(x));
+        }
+    }
+    (left, right)
+}
+
 /// Boxes with the current skin's corners and frames.
 pub trait Skinned {
     fn skin_fill(&self, rect: Rect, radius: f32, color: Color32);
@@ -689,6 +775,26 @@ mod tests {
         };
         let (a, b) = (lab(a), lab(b));
         (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+    }
+
+    #[test]
+    fn shaded_shapes_stay_in_their_corners() {
+        let rect = Rect::from_min_size(pos2(10.0, 20.0), egui::vec2(100.0, 40.0));
+        for skin in SKINS {
+            with(*skin, || {
+                let shape = shade_shape(rect, 6.0, &[0.0, 0.5, 1.0], 4, |_, v| {
+                    Color32::BLACK.lerp_to_gamma(Color32::WHITE, v)
+                });
+                let Shape::Mesh(mesh) = shape else {
+                    panic!("no mesh");
+                };
+                assert!(mesh.is_valid());
+                let bounds = mesh.calc_bounds();
+                assert!(rect.expand(0.1).contains_rect(bounds), "{}", skin.id);
+                assert!((bounds.width() - 100.0).abs() < 0.1, "{}", skin.id);
+                assert!((bounds.height() - 40.0).abs() < 0.1, "{}", skin.id);
+            });
+        }
     }
 
     #[test]
