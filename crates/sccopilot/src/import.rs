@@ -234,6 +234,7 @@ pub fn items(c: &Canvas, size: [f32; 2]) -> Vec<ScreenItem> {
         ScreenItem::Panel(ScreenPanel {
             title: short(&p.title),
             hide_title: p.hide_title,
+            group: p.group,
             area: part(at(p.rect), whole),
             elements: on(p.id).map(|e| element(e, at(p.rect))).collect(),
         })

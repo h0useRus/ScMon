@@ -173,6 +173,7 @@ fn canvas(l: &ScreenLayout, size: [f32; 2]) -> Canvas {
                         kind: PANEL.into(),
                         title: p.title.clone(),
                         hide_title: p.hide_title,
+                        group: p.group,
                         rect,
                         ..Default::default()
                     },
@@ -791,6 +792,10 @@ pub mod tests {
     fn a_file_comes_back_as_it_was() {
         let all = BUILT_IN.map(|id| Canvas::built_in(id).unwrap());
         for c in all {
+            let mut c = c;
+            if let Some(p) = c.elements.iter_mut().find(|e| e.kind == PANEL) {
+                p.group = true;
+            }
             let b = body("A", std::slice::from_ref(&c));
             let s = b.profile();
             s.check().unwrap();
@@ -807,7 +812,7 @@ pub mod tests {
                 let a = loaded.iter().filter(near).find(|a| a.kind == e.kind);
                 let a = a.unwrap();
                 assert_eq!((&a.page, &a.title), (&e.page, &e.title));
-                assert_eq!(a.hide_title, e.hide_title);
+                assert_eq!((a.hide_title, a.group), (e.hide_title, e.group));
                 let on = |c: &Canvas, id| c.get(id).map(|p| p.title.clone());
                 assert_eq!(on(&again.layers[0].canvas, a.on), on(&c, e.on));
             }

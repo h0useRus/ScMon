@@ -841,10 +841,8 @@ impl CoPilot {
         }
         if self.clip.is_some() {
             let text = format!("{}  {}", icon::CLIPBOARD, self.tr("panel-paste"));
-            if ui.button(text).clicked()
-                && let Some(clip) = self.clip.clone()
-            {
-                ops.push(Op::Canvas(at, Edit::Paste(clip)));
+            if ui.button(text).clicked() {
+                self.paste_element(at, ops);
             }
         }
         ui.add_space(4.0);
