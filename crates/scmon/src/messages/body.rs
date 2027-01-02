@@ -56,6 +56,36 @@ impl Air {
     }
 }
 
+/// The health falls a little every few seconds while the player bleeds: steady this long, s, and
+/// it is over.
+const STEADY_S: f64 = 10.0;
+
+/// Bleeding, of which the game's log tells only the beginning.
+#[derive(Debug, Default)]
+struct Bleeding {
+    on: bool,
+    health: f32,
+    /// When the health fell last.
+    fell: f64,
+}
+
+impl Bleeding {
+    fn update(&mut self, t: f64, told: bool, health: Option<f32>) -> bool {
+        if told {
+            self.on = true;
+            self.fell = t;
+        }
+        if let Some(health) = health {
+            if health < self.health {
+                self.fell = t;
+            }
+            self.health = health;
+        }
+        self.on &= t - self.fell < STEADY_S;
+        self.on
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Monitor {
     health: level::Monitor,
@@ -66,16 +96,18 @@ pub struct Monitor {
     danger: Option<f64>,
     worse: u32,
     air: Air,
+    bleeding: Bleeding,
 }
 
 impl Monitor {
-    /// `None`: no fresh data.
+    /// `None`: no fresh data. `bleeding`: the game has just said so.
     pub fn update(
         &mut self,
         t: f64,
         locomotion: Option<Locomotion>,
         vitals: Option<&Vitals>,
         around: Option<&Environment>,
+        bleeding: bool,
         s: &MessageSettings,
     ) -> Vec<Found> {
         let ratio = |g: fn(&Vitals) -> Option<Gauge>| vitals.and_then(g).and_then(|g| g.ratio);
@@ -90,6 +122,9 @@ impl Monitor {
             Some(Locomotion::OnFoot | Locomotion::Eva | Locomotion::Seated)
         );
         let mut found = Vec::new();
+        if self.bleeding.update(t, bleeding, health) {
+            found.push(Found::new(Message::Bleeding).flashing(true));
+        }
         for (monitor, value, critical, low) in [
             (
                 &mut self.health,
@@ -187,7 +222,14 @@ mod tests {
         let mut found = Vec::new();
         for i in 0..=(secs * 10.0) as u32 {
             let t = t + f64::from(i) / 10.0;
-            found = m.update(t, Some(p.locomotion), Some(&vitals), Some(&around), &s);
+            found = m.update(
+                t,
+                Some(p.locomotion),
+                Some(&vitals),
+                Some(&around),
+                false,
+                &s,
+            );
         }
         found.into_iter().map(|f| f.message).collect()
     }
@@ -232,8 +274,15 @@ mod tests {
                 breathable: true,
                 ..Default::default()
             };
-            m.update(t, Some(Locomotion::Eva), None, Some(&around), &s);
-            let found = m.update(t + 1.0, Some(Locomotion::Eva), None, Some(&around), &s);
+            m.update(t, Some(Locomotion::Eva), None, Some(&around), false, &s);
+            let found = m.update(
+                t + 1.0,
+                Some(Locomotion::Eva),
+                None,
+                Some(&around),
+                false,
+                &s,
+            );
             found.first().map(|f| (f.style, f.worse))
         };
         assert_eq!(at(4.0, 3.0), Some((MessageStyle::Warning, 1)));
@@ -256,7 +305,7 @@ mod tests {
             };
             let mut m = Monitor::default();
             let s = MessageSettings::default();
-            let mut at = |t| m.update(t, Some(Locomotion::Eva), None, Some(&around), &s);
+            let mut at = |t| m.update(t, Some(Locomotion::Eva), None, Some(&around), false, &s);
             assert!(at(0.0).is_empty());
             let found = at(1.5);
             assert_eq!(found[0].message, Message::AirBad);
@@ -291,5 +340,29 @@ mod tests {
             ..FINE
         };
         assert_eq!(hold(&mut m, 2.5, 2.0, &seated), [Message::AirOk]);
+    }
+
+    #[test]
+    fn bleeding_while_the_health_falls() {
+        let s = MessageSettings::default();
+        let mut m = Monitor::default();
+        let mut at = |t, told, health| {
+            let vitals = Vitals {
+                health: Some(Gauge::new(health, 100.0)),
+                ..Default::default()
+            };
+            let found = m.update(t, Some(Locomotion::OnFoot), Some(&vitals), None, told, &s);
+            found.iter().any(|f| f.message == Message::Bleeding)
+        };
+        assert!(!at(0.0, false, 90.0));
+        assert!(!at(1.0, false, 80.0), "a hit alone is no bleeding");
+        assert!(at(2.0, true, 80.0));
+        assert!(at(9.0, false, 79.0) && at(18.0, false, 78.0));
+        // Healed with a pen, and steady since.
+        assert!(at(20.0, false, 95.0) && !at(28.5, false, 95.0));
+        assert!(!at(30.0, false, 60.0), "over until the game says it again");
+        assert!(at(31.0, true, 60.0));
+        assert!(!at(32.0, false, 0.0), "dead");
+        assert!(!at(33.0, false, 100.0));
     }
 }

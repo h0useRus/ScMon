@@ -371,6 +371,7 @@ message-objective = The tracked contract has a new objective
 message-group-on-foot = You
 message-health-low = Less health is left than this
 message-health-critical = Less health is left than this
+message-bleeding = The game says that you are bleeding; until your health no longer falls
 message-hydration-low = Hydration is under this
 message-hydration-critical = Hydration is under this
 message-nutrition-low = Nutrition is under this

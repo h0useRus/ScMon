@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
+use crate::gamelog::{self, Told};
 use crate::hub::Hub;
 use crate::shards::{Mark, mark};
 
@@ -283,6 +284,7 @@ pub async fn run(hub: Arc<Hub>) {
     let mut last_pid = None;
     let mut linked = false;
     let mut broke: Option<Instant> = None;
+    hub.gamelog.open();
     loop {
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind());
         let game = hub.settings().game;
@@ -321,11 +323,9 @@ pub async fn run(hub: Arc<Hub>) {
                     let since = since.map_or(0, |p| p.start_time());
                     tail = ch
                         .as_ref()
-                        .map(|(_, dir)| Tail::new(dir.join("Game.log"), since));
+                        .map(|(name, dir)| Tail::new(name, dir.join("Game.log"), since));
                 }
-                let info = tail.as_mut().map(Tail::poll).unwrap_or_default();
-                let behind = tail.as_ref().is_some_and(|t| t.behind);
-                hub.shards.set_log(info.shard.clone(), behind);
+                let info = tail.as_mut().map(|t| t.follow(&hub)).unwrap_or_default();
                 let link = hub.link();
                 let actions = hub.client().capabilities.actions;
                 let (channel, dir) = match &ch {
@@ -359,8 +359,17 @@ pub async fn run(hub: Arc<Hub>) {
                 if last_pid.take().is_some() {
                     log::info!("game process gone");
                 }
-                tail = None;
-                hub.shards.set_log(None, false);
+                let told = simulation.then(simulated_log).flatten();
+                if told.as_ref() != tail.as_ref().map(|t| &t.path) {
+                    tail = told.map(|path| Tail::new("SIMULATION", path, 0));
+                }
+                match &mut tail {
+                    Some(tail) => _ = tail.follow(&hub),
+                    None => {
+                        hub.shards.set_log(None, false);
+                        hub.gamelog.end();
+                    }
+                }
                 let assume = hub.settings().game.assume_running;
                 let connected = hub.link().connected;
                 hub.update_client(|c| {
@@ -384,6 +393,10 @@ pub async fn run(hub: Arc<Hub>) {
         let hurry = broke.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
         for _ in 0..if hurry && last_pid.is_some() { 1 } else { 5 } {
             tokio::time::sleep(Duration::from_millis(400)).await;
+            // Sooner than the processes: some of it is urgent.
+            if let Some(tail) = &mut tail {
+                tail.follow(&hub);
+            }
             let now = hub.link().connected;
             if std::mem::replace(&mut linked, now) && !now {
                 broke = Some(Instant::now());
@@ -393,8 +406,16 @@ pub async fn run(hub: Arc<Hub>) {
     }
 }
 
+/// A Game.log to go with the simulated game, for tests (debug builds: `SCMON_GAME_LOG`).
+fn simulated_log() -> Option<PathBuf> {
+    cfg!(debug_assertions)
+        .then(|| std::env::var_os("SCMON_GAME_LOG").map(PathBuf::from))
+        .flatten()
+}
+
 /// Follows Game.log as it grows; starts over when it is replaced (new session).
 struct Tail {
+    channel: String,
     path: PathBuf,
     /// When the game started, Unix s: a log last written before is of the session before (the
     /// game moves it away only a moment after its start).
@@ -404,18 +425,36 @@ struct Tail {
     offset: u64,
     info: LogInfo,
     rest: String,
+    /// What was read for gamelog.rs and not given to it yet.
+    told: Vec<(i64, Told)>,
+    /// Read from the beginning, and gamelog.rs does not know it yet.
+    begun: bool,
 }
 
 impl Tail {
-    fn new(path: PathBuf, since: u64) -> Self {
+    fn new(channel: &str, path: PathBuf, since: u64) -> Self {
         Self {
+            channel: channel.into(),
             path,
             since,
             behind: false,
             offset: 0,
             info: LogInfo::default(),
             rest: String::new(),
+            told: Vec::new(),
+            begun: true,
         }
+    }
+
+    /// Reads on and gives the hub what is new.
+    fn follow(&mut self, hub: &Hub) -> LogInfo {
+        let info = self.poll();
+        hub.shards.set_log(info.shard.clone(), self.behind);
+        if std::mem::take(&mut self.begun) {
+            hub.gamelog.begin(&self.channel);
+        }
+        gamelog::follow(hub, std::mem::take(&mut self.told), self.behind);
+        info
     }
 
     fn poll(&mut self) -> LogInfo {
@@ -433,7 +472,7 @@ impl Tail {
             return self.info.clone();
         }
         if len < self.offset {
-            *self = Self::new(self.path.clone(), self.since);
+            *self = Self::new(&self.channel, self.path.clone(), self.since);
         }
         if len > self.offset && f.seek(SeekFrom::Start(self.offset)).is_ok() {
             let mut buf = Vec::new();
@@ -448,6 +487,8 @@ impl Tail {
                     Some(i) => {
                         self.rest = chunk[i + 1..].to_string();
                         self.info.feed(&chunk[..i]);
+                        self.told
+                            .extend(chunk[..i].lines().filter_map(gamelog::read));
                     }
                     None => self.rest = chunk,
                 }
@@ -471,8 +512,13 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        assert!(Tail::new(path.clone(), now + 60).poll().shard.is_none());
-        let mut tail = Tail::new(path.clone(), now);
+        assert!(
+            Tail::new("LIVE", path.clone(), now + 60)
+                .poll()
+                .shard
+                .is_none()
+        );
+        let mut tail = Tail::new("LIVE", path.clone(), now);
         assert!(tail.poll().shard.is_some() && !tail.behind);
         let _ = std::fs::remove_file(&path);
     }
@@ -481,7 +527,7 @@ mod tests {
     fn a_long_log_is_read_in_parts() {
         let path = std::env::temp_dir().join(format!("scmon-long-{}.log", std::process::id()));
         std::fs::write(&path, "0123456789abcde\n".repeat((8 << 16) + 1)).unwrap();
-        let mut tail = Tail::new(path.clone(), 0);
+        let mut tail = Tail::new("LIVE", path.clone(), 0);
         tail.poll();
         assert!(tail.behind);
         tail.poll();

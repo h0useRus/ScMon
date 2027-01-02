@@ -15,6 +15,7 @@ mod discovery;
 mod error;
 mod forward;
 mod game;
+mod gamelog;
 mod hub;
 mod icon_art;
 mod logfile;

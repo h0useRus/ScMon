@@ -15,7 +15,7 @@ fn text(s: &str) -> Option<String> {
 }
 
 /// Drops the entity id the game appends: `DRAK_Corsair_932094968882` -> `DRAK_Corsair`.
-fn strip_id(raw: &str) -> &str {
+pub fn strip_id(raw: &str) -> &str {
     match raw.rsplit_once('_') {
         Some((head, id)) if id.len() >= 6 && id.bytes().all(|b| b.is_ascii_digit()) => head,
         _ => raw,
@@ -49,7 +49,7 @@ const MAKERS: &[(&str, &str)] = &[
 
 /// A readable name and the manufacturer from a class name: `DRAK_Corsair` -> (`Corsair`,
 /// `Drake Interplanetary`); unknown prefixes stay in the name.
-fn split_class(class: &str) -> (String, Option<&'static str>) {
+pub fn split_class(class: &str) -> (String, Option<&'static str>) {
     let class = strip_id(class);
     let (maker, rest) = match class.split_once('_') {
         Some((code, rest)) => match MAKERS.iter().find(|(c, _)| c.eq_ignore_ascii_case(code)) {
@@ -274,7 +274,7 @@ pub fn vitals(a: &pb::ActorFrame) -> Option<m::Vitals> {
         gravity_g: v.gravity,
         pressure: v.pressure,
         intoxication_level: v.intoxication_level,
-        // Not in the telemetry schema (ActorVitals has only the whole-body health).
+        // Not in the telemetry: from Game.log (gamelog.rs).
         injuries: None,
     })
 }
@@ -311,6 +311,7 @@ pub fn location(a: &pb::ActorFrame) -> Option<m::Location> {
         hierarchy: l.hierarchy.iter().map(place).collect(),
         jurisdiction: l.jurisdiction.as_ref().map(place),
         armistice_zone: l.armistice_zone,
+        monitored_space: None,
     })
 }
 
@@ -566,6 +567,7 @@ pub fn quantum(v: &pb::VehicleFrame) -> Option<m::Quantum> {
         spool_ratio: ratio(q.spool_ratio),
         calibration_ratio: ratio(q.calibration_ratio),
         destination: q.destination.as_ref().map(place),
+        target_selected: q.destination.is_some(),
         eta_s: q.eta_seconds.and_then(flt),
         distance_m: q
             .remaining_distance_m

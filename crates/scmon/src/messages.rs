@@ -459,6 +459,7 @@ fn watch(hub: &Hub) {
                 fresh(view.player()).map(|p| p.locomotion),
                 fresh(view.player_vitals()).as_ref(),
                 fresh(view.player_environment()).as_ref(),
+                hub.gamelog.take_bleeding(),
                 &settings,
             ));
         }

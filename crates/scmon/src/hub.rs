@@ -210,6 +210,8 @@ pub struct Hub {
     pub scan: crate::scan::State,
     /// The shards the player was on ([`crate::shards`]).
     pub shards: crate::shards::State,
+    /// What only Game.log tells ([`crate::gamelog`]).
+    pub gamelog: crate::gamelog::State,
     /// What the computer and the game use ([`crate::pc`]).
     pub pc: crate::pc::State,
     /// The dashboards, and the layouts sent to them ([`crate::dashboards`]).
@@ -248,6 +250,7 @@ impl Hub {
             messages: Default::default(),
             scan: Default::default(),
             shards: Default::default(),
+            gamelog: Default::default(),
             pc: Default::default(),
             dashboards: crate::dashboards::State::load(),
             screens: crate::screens::State::load(),
@@ -316,7 +319,13 @@ impl Hub {
                 self.emit(kind, EventSource::Game, None);
             }
         }
-        for (kind, detail) in derived {
+        for (kind, mut detail) in derived {
+            use EventKind::{QuantumArrived, QuantumInterrupted, QuantumStarted};
+            if detail.is_none()
+                && matches!(kind, QuantumStarted | QuantumArrived | QuantumInterrupted)
+            {
+                detail = self.gamelog.target_name(crate::now_ms());
+            }
             self.emit(kind, EventSource::Derived, detail);
         }
         self.frames_total.fetch_add(1, Ordering::Relaxed);

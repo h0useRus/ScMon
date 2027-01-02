@@ -63,11 +63,11 @@ reads! {
     player: "/player", "Player", Player, player,
         "Name, locomotion (on_foot / eva / seated), crew role, seat, operator mode, CrimeStat.";
     player_vitals: "/player/vitals", "Player", Vitals, player_vitals,
-        "Health, oxygen, hunger, thirst, body temperature (`{current, max, ratio}`), heart rate, gravity (g), pressure (atm), intoxication.";
+        "Health, oxygen, hunger, thirst, body temperature (`{current, max, ratio}`), heart rate, gravity (g), pressure (atm), intoxication, injuries by body part (from the game's log).";
     player_environment: "/player/environment", "Player", Environment, player_environment,
         "Outside temperature, radiation, breathable atmosphere.";
     player_location: "/player/location", "Player", Location, player_location,
-        "Location hierarchy, jurisdiction, armistice zone (5.x).";
+        "Location hierarchy, jurisdiction, armistice zone (5.x), monitored space (from the game's log).";
     wallet: "/wallet", "Wallet", Wallet, wallet, "aUEC balance.";
     contract: "/contracts/tracked", "Contracts", Contract, contract,
         "The tracked contract: title, giver, current objective, progress, deadline (5.x).";
