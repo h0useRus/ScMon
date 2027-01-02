@@ -243,6 +243,7 @@ canvas-mfd = МФД
 canvas-panel = Панель
 canvas-panel-hint = Положите на неё элементы: они двигаются вместе с панелью.
 canvas-ship = Кнопки корабля
+canvas-systems = Основные системы: кнопка и лампа вместе
 canvas-weapons = Оружие, по одному
 canvas-lamps = Лампы предупреждений по одной
 canvas-charts = Графики по одному

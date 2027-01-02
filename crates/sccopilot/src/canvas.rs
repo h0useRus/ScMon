@@ -71,6 +71,21 @@ pub fn is_emergency(kind: &str) -> bool {
     last.iter().any(|(id, _)| *id == kind)
 }
 
+/// The ship's main systems, each a switch that is its warning lamp too, in the order of `ship.rs`'s
+/// `systems`: the first ones show a fault by the color of their text, the other [SYSTEM_KINDS] on
+/// a lamp of their own.
+pub const SYSTEMS: [(&str, &str); 2 * SYSTEM_KINDS] = [
+    ("system.power", "POWER"),
+    ("system.engines", "ENGINES"),
+    ("system.shields", "SHIELDS"),
+    ("system.weapons", "WEAPONS"),
+    ("system-lamp.power", "POWER + PWR"),
+    ("system-lamp.engines", "ENGINES + THR"),
+    ("system-lamp.shields", "SHIELDS + SHLD"),
+    ("system-lamp.weapons", "WEAPONS + WPN"),
+];
+pub const SYSTEM_KINDS: usize = 4;
+
 /// Kinds that are one warning lamp or one live value with its chart: `lamp.<name>`,
 /// `chart.<name>`, in the order of `ship.rs`'s lamps and [crate::telemetry::METRICS].
 pub const LAMPS: [(&str, &str); 12] = [
@@ -238,6 +253,11 @@ pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
     if SHIP.iter().any(|(id, _)| *id == kind) {
         return Some(([70.0, 40.0], [160.0, 80.0]));
     }
+    match SYSTEMS.iter().position(|(id, _)| *id == kind) {
+        Some(i) if i < SYSTEM_KINDS => return Some(([70.0, 40.0], [160.0, 80.0])),
+        Some(_) => return Some(([70.0, 56.0], [160.0, 100.0])),
+        None => {}
+    }
     if LAMPS.iter().any(|(id, _)| *id == kind) {
         return Some(([60.0, 34.0], [120.0, 60.0]));
     }
@@ -278,7 +298,7 @@ pub fn sizes(kind: &str) -> Option<([f32; 2], [f32; 2])> {
 pub struct Element {
     /// Its number on this canvas.
     pub id: u32,
-    /// [MFD], [PANEL], one of the larger ones, one of [SHIP], [LAMPS], [CHARTS], [NUMBERS], [FLIGHT], [INFO], [TIMES], [BIO], [PLAYER]
+    /// [MFD], [PANEL], one of the larger ones, one of [SHIP], [SYSTEMS], [LAMPS], [CHARTS], [NUMBERS], [FLIGHT], [INFO], [TIMES], [BIO], [PLAYER]
     /// or [WEAPONS], or [TAP] with an action.
     pub kind: String,
     /// The page an MFD starts on ([page_id]).

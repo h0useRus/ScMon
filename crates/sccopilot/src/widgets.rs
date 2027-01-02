@@ -693,9 +693,109 @@ pub fn annunciator(
     resp
 }
 
+/// One of the ship's main systems: its switch and its warning lamp.
+pub struct System {
+    pub text: &'static str,
+    pub lamp_text: &'static str,
+    /// Switched on; `None`: the game says nothing of it.
+    pub on: Option<bool>,
+    pub lamp: Lamp,
+}
+
+/// The color of its picture and text: white while it is on, or that of its `fault`; amber is
+/// darker while it is off, red never: a system that broke down is off too.
+fn system_color(on: Option<bool>, fault: Lamp, clickable: bool) -> Color32 {
+    match (on, fault.color()) {
+        (Some(false), Some(c)) if fault != Lamp::Warning => col::panel_2().lerp_to_gamma(c, 0.55),
+        (_, Some(c)) => c,
+        (Some(true), None) => Color32::WHITE,
+        _ if clickable => col::muted(),
+        _ => col::muted().gamma_multiply(0.5),
+    }
+}
+
+/// The switch of a system that tells its faults too: by its color, or on a lamp over it
+/// (`own_lamp`). Nothing flashes here, whatever the game's lamp does.
+pub fn system_button(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    s: &System,
+    own_lamp: bool,
+    clickable: bool,
+) -> Response {
+    let sense = match clickable {
+        true => Sense::click(),
+        false => Sense::hover(),
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let p = ui.painter();
+    button_frame(p, rect, Lamp::Off, clickable);
+    let mut room = rect;
+    if own_lamp {
+        let mut strip = rect.shrink(4.0);
+        strip.set_height((size.y * 0.22).clamp(13.0, 40.0));
+        let text = fitted(
+            p,
+            s.lamp_text,
+            strip.height() * 0.6,
+            strip.width() - 4.0,
+            7.0,
+        );
+        lamp(p, strip, s.lamp_text, text, s.lamp, false, 0.0);
+        room.min.y = strip.bottom();
+    }
+    let fault = if own_lamp { Lamp::Off } else { s.lamp };
+    let color = system_color(s.on, fault, clickable);
+    let font = FontId::proportional(12.5 * caption_scale(p, size, s.text));
+    let text = p.layout_no_wrap(s.text.to_owned(), font, color);
+    let (wide, high) = (text.size().x, text.size().y);
+    // The picture over the text where there is room, else before it, else none.
+    let over = (room.height() - high - 8.0)
+        .min(size.y * 0.4)
+        .min(size.x * 0.4);
+    let beside = (room.height() * 0.5).clamp(14.0, 22.0);
+    let mut middle = room.center();
+    let icon = if over >= 18.0 {
+        let top = middle.y - (over + 2.0 + high) / 2.0;
+        middle.y = top + over + 2.0 + high / 2.0;
+        Some((pos2(middle.x, top + over / 2.0), over))
+    } else if beside + 6.0 + wide + 12.0 <= size.x {
+        let left = middle.x - (beside + 6.0 + wide) / 2.0;
+        middle.x = left + beside + 6.0 + wide / 2.0;
+        Some((pos2(left + beside / 2.0, middle.y), beside))
+    } else {
+        None
+    };
+    if let Some(((at, side), glyph)) = icon.zip(button_icon(s.text, "")) {
+        let font = FontId::proportional(side);
+        p.text(at, Align2::CENTER_CENTER, glyph, font, color);
+    }
+    p.galley(middle - text.size() / 2.0, text, color);
+    if clickable && resp.hovered() {
+        let edge = Stroke::new(1.0, col::accent());
+        p.skin_frame(rect, 3.0, edge, StrokeKind::Inside);
+    }
+    resp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_system_is_white_while_on_and_has_the_color_of_its_fault() {
+        let (none, warn, bad) = (Lamp::Off, Lamp::Caution, Lamp::Warning);
+        assert_eq!(system_color(Some(true), none, true), Color32::WHITE);
+        assert_eq!(system_color(Some(false), none, true), col::muted());
+        assert_eq!(system_color(Some(true), warn, true), col::warn());
+        assert_eq!(system_color(Some(true), bad, false), col::bad());
+        assert_eq!(system_color(Some(false), bad, true), col::bad());
+        // Off with a caution is neither of them.
+        let off = system_color(Some(false), warn, true);
+        assert!(off != col::warn() && off != col::muted());
+        // Nothing known, nothing to press: faint.
+        assert_ne!(system_color(None, none, false), col::muted());
+    }
 
     #[test]
     fn captions_stay_inside_narrow_buttons() {

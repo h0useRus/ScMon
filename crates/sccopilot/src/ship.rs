@@ -116,6 +116,9 @@ fn caution_lamps(
 /// One tile of a strip: caption, second line, lamp, flashing, what a click does.
 pub(crate) type Tile = (&'static str, &'static str, Lamp, bool, Option<Do>);
 
+/// One of the ship's main systems: what it is, and what a click does.
+pub(crate) type System = (w::System, Option<Do>);
+
 /// Tiles in the grid that suits the block (a strip, or a column when it is narrow and tall);
 /// a click on a tile with an action (and ScMon writable) pushes it.
 fn tile_strip(
@@ -750,6 +753,51 @@ impl CoPilot {
         }
     }
 
+    /// The main systems with their warning lamps, in the order of [crate::canvas::SYSTEMS].
+    pub(crate) fn systems(&self) -> [System; 4] {
+        let power = self.live.data::<Power>("vehicle/power");
+        let (mut tiles, lamps) = (self.main_tiles(), self.lamp_tiles());
+        let on: [fn(&Power) -> bool; 4] = [
+            |p| p.powerplants,
+            |p| p.engines,
+            |p| p.shield_generators,
+            |p| p.weapons,
+        ];
+        // FLIGHT READY is before the switches, MISL, HIT and PROX before their lamps.
+        std::array::from_fn(|i| {
+            let (tile, lamp) = (&mut tiles[1 + i], &lamps[3 + i]);
+            let system = w::System {
+                text: tile.0,
+                lamp_text: lamp.0,
+                on: power.as_ref().map(on[i]),
+                lamp: lamp.2,
+            };
+            (system, tile.4.take())
+        })
+    }
+
+    /// One of them, filling `size`; `own_lamp`: with its warning lamp on it.
+    pub(crate) fn system_button(
+        &self,
+        ui: &mut egui::Ui,
+        size: egui::Vec2,
+        (system, act): &System,
+        own_lamp: bool,
+        todo: &mut Vec<Do>,
+    ) {
+        let clickable = act.is_some() && self.writable();
+        let mut resp = w::system_button(ui, size, system, own_lamp, clickable);
+        if act.is_some() {
+            resp = resp.on_hover_text(self.readonly_tip());
+        }
+        if resp.clicked()
+            && clickable
+            && let Some(d) = act
+        {
+            todo.push(d.clone());
+        }
+    }
+
     /// On foot or in EVA. The game lists the requests, the quantum drive and the emergency
     /// actions there too, but they are only for someone in a vehicle.
     fn on_foot(&self) -> bool {
@@ -1330,6 +1378,20 @@ mod tests {
                 .map(|l| l.0)
                 .eq(crate::canvas::LAMPS.map(|l| l.1))
         );
+    }
+
+    #[test]
+    fn the_systems_have_their_own_lamps() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx);
+        let app = CoPilot::new(&cc, Default::default());
+        let systems = app.systems();
+        let of = |f: fn(&w::System) -> &'static str| systems.each_ref().map(|s| f(&s.0));
+        assert_eq!(of(|s| s.text), ["POWER", "ENGINES", "SHIELDS", "WEAPONS"]);
+        assert_eq!(of(|s| s.lamp_text), ["PWR", "THR", "SHLD", "WPN"]);
+        for (i, (_, name)) in crate::canvas::SYSTEMS.iter().enumerate() {
+            assert!(name.starts_with(systems[i % 4].0.text), "{name}");
+        }
     }
 
     #[test]
