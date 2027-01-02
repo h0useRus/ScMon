@@ -6,6 +6,7 @@
 mod dashboards;
 mod oauth;
 mod read;
+mod screens;
 mod stream;
 mod web;
 mod write;
@@ -78,6 +79,8 @@ impl IntoResponse for Fail {
         (name = "Navigation", description = "Markers set through the API (heading)"),
         (name = "Events", description = "Game and derived events"),
         (name = "Actions", description = "Raw game actions (5.x)"),
+        (name = "Dashboards", description = "Phones, tablets and other programs that show the data"),
+        (name = "Screens", description = "The player's screens: files with the layouts they show"),
         (name = "Streams", description = "SSE and WebSocket"),
         (name = "Raw", description = "The game's sections as received"),
     )
@@ -89,6 +92,7 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(read::ReadDoc::openapi());
     doc.merge(write::WriteDoc::openapi());
     doc.merge(dashboards::DashboardsDoc::openapi());
+    doc.merge(screens::ScreensDoc::openapi());
     doc.merge(stream::StreamDoc::openapi());
     doc
 }
@@ -98,6 +102,7 @@ fn router(ctx: Ctx) -> Router {
         .merge(read::routes())
         .merge(write::routes())
         .merge(dashboards::routes())
+        .merge(screens::routes())
         .merge(stream::routes());
     Router::new()
         .nest("/api/v1", api)
@@ -221,6 +226,8 @@ fn refused(status: u16, code: &'static str, message: &str) -> Response {
 const CLIPS: &str = "vehicle/messages/clips/";
 /// The dashboards, by their ids.
 const DASHBOARDS: &str = "dashboards/";
+/// The player's screens, by their files.
+const SCREENS: &str = "screens/";
 /// The views of the vehicles, served to whoever may read the vehicle.
 const PICTURES: &str = "vehicle/model/images/";
 
@@ -238,6 +245,8 @@ fn needed(method: &axum::http::Method, path: &str) -> Option<&'static str> {
             "actions" | "vehicle/actions" | "player/actions" => "system.read",
             "system/config" => CONFIG,
             r if r == "dashboards" || r.starts_with(DASHBOARDS) => "system.read",
+            "game-states" => "system.read",
+            r if r == "screens" || r.starts_with(SCREENS) => "system.read",
             "stream" | "values" | "ws" => return None,
             r if r.starts_with(CLIPS) => read_scope("vehicle/messages"),
             r if r == "vehicle/model" || r.starts_with(PICTURES) => read_scope("vehicle"),
@@ -424,6 +433,14 @@ mod tests {
             (Method::PUT, "dashboards/x", "system.read"),
             (Method::PUT, "dashboards/x/layout", CONFIG),
             (Method::DELETE, "dashboards/x/layout", CONFIG),
+            (Method::GET, "dashboards/x/screen", "system.read"),
+            (Method::GET, "screens", "system.read"),
+            (Method::GET, "screens/Desk%202", "system.read"),
+            (Method::GET, "game-states", "system.read"),
+            (Method::GET, "system/screens", "system.read"),
+            (Method::POST, "screens/Desk/open", CONFIG),
+            (Method::PUT, "screens/Desk", CONFIG),
+            (Method::DELETE, "screens/Desk", CONFIG),
         ] {
             assert_eq!(n(m, &format!("/api/v1/{p}")), Some(scope), "{p}");
         }

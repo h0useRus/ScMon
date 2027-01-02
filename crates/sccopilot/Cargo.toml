@@ -61,6 +61,10 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Its tests write the screens that come with ScMon.
+[dev-dependencies]
+scmon-model = { workspace = true, features = ["xml"] }
+
 [build-dependencies]
 image.workspace = true
 winresource = "0.1"

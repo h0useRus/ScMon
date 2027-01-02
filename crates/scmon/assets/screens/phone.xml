@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Screen name="Phone" source="Application" width="1281" height="572" mode="Windowed" runAt="CoPilotStart" closeAt="CoPilotExit">
+  <Layout name="Ship">
+    <Activate on="ship_pilot"/>
+    <Activate on="ship_gunner"/>
+    <Activate on="vehicle_driver"/>
+    <Activate on="vehicle_gunner"/>
+    <Element kind="mfd" page="navigation" x="0" y="0.000594" w="0.412959" h="0.998811"/>
+    <Element kind="mfd" page="status" x="0.587041" y="0.000594" w="0.412959" h="0.998811"/>
+    <Element kind="lamp.misl" x="0.417642" y="0.052448" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.hit" x="0.502342" y="0.052448" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.prox" x="0.417642" y="0.126748" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.pwr" x="0.502342" y="0.126748" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.thr" x="0.417642" y="0.201049" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.shld" x="0.502342" y="0.201049" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.wpn" x="0.417642" y="0.27535" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.cool" x="0.502342" y="0.27535" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.radr" x="0.417642" y="0.34965" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.qdrv" x="0.502342" y="0.34965" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.fuel" x="0.417642" y="0.423951" w="0.080016" h="0.063811"/>
+    <Element kind="lamp.boost" x="0.502342" y="0.423951" w="0.080016" h="0.063811"/>
+    <Element kind="ship.flight-ready" x="0.417642" y="0.505245" w="0.080016" h="0.115822"/>
+    <Element kind="ship.power" x="0.502342" y="0.505245" w="0.080016" h="0.115822"/>
+    <Element kind="ship.engines" x="0.417642" y="0.631556" w="0.080016" h="0.115822"/>
+    <Element kind="ship.shields" x="0.502342" y="0.631556" w="0.080016" h="0.115822"/>
+    <Element kind="ship.weapons" x="0.417642" y="0.757867" w="0.080016" h="0.115822"/>
+    <Element kind="ship.gear" x="0.502342" y="0.757867" w="0.080016" h="0.115822"/>
+    <Element kind="ship.landing" x="0.417642" y="0.884178" w="0.080016" h="0.115822"/>
+    <Element kind="ship.docking" x="0.502342" y="0.884178" w="0.080016" h="0.115822"/>
+  </Layout>
+  <Layout name="On foot">
+    <Activate on="on_foot"/>
+    <Activate on="ship_crew"/>
+    <Activate on="vehicle_crew"/>
+    <Element kind="mfd" page="biometrics" x="0" y="0.000594" w="0.412959" h="0.998811"/>
+    <Element kind="mfd" page="player" x="0.587041" y="0.000594" w="0.412959" h="0.998811"/>
+    <Element kind="tap.mobiglas" x="0.417642" y="0.052448" w="0.080016" h="0.308858"/>
+    <Element kind="tap.pc_pit_inventory" x="0.502342" y="0.052448" w="0.080016" h="0.308858"/>
+    <Element kind="tap.toggleEquipHelmet" x="0.417642" y="0.371795" w="0.080016" h="0.308858"/>
+    <Element kind="tap.visor_wipe" x="0.502342" y="0.371795" w="0.080016" h="0.308858"/>
+    <Element kind="tap.toggle_flashlight" x="0.417642" y="0.691142" w="0.080016" h="0.308858"/>
+    <Element kind="tap.v_starmap" x="0.502342" y="0.691142" w="0.080016" h="0.308858"/>
+  </Layout>
+</Screen>

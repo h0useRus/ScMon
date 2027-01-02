@@ -1,17 +1,17 @@
-//! From one screen to another: the old one fades into the background, the new one out of it.
+//! From one layer or tab to another: the old one fades into the background, the new one out of it.
 
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, LayerId, Order};
 
-use crate::app::CoPilot;
+use crate::boards::{At, Boards};
 
 const OUT: Duration = Duration::from_millis(160);
 const IN: Duration = Duration::from_millis(320);
 
 #[derive(Default)]
 pub struct Fade {
-    /// The id of the screen drawn.
+    /// The id of the layer drawn.
     drawn: Option<String>,
     /// It fades since.
     out: Option<Instant>,
@@ -26,12 +26,12 @@ fn ease(k: f32) -> f32 {
 }
 
 impl Fade {
-    /// Another layout: what was drawn is no more.
+    /// What was drawn is no more.
     pub fn renew(&mut self) {
         *self = Self::default();
     }
 
-    /// Which screen to draw while `want` is the one shown, and how much of it the background
+    /// Which layer to draw while `want` is the one shown, and how much of it the background
     /// covers, 0 to 1. `there`: the one drawn so far still can be.
     fn step(&mut self, want: &str, there: impl Fn(&str) -> bool, now: Instant) -> (String, f32) {
         let part = |since: Instant, whole: Duration| {
@@ -60,24 +60,26 @@ impl Fade {
     }
 }
 
-impl CoPilot {
-    /// The screen to draw in the main window, and how much of it is covered.
-    pub(crate) fn faded_screen(&mut self) -> (Option<usize>, f32) {
-        let Some(si) = self.shown_screen() else {
-            self.fade.renew();
-            return (None, 0.0);
+impl Fade {
+    /// The layer to draw while `want` is the one shown, and how much of it is covered. `at_once`:
+    /// without going over to it.
+    pub fn follow(&mut self, boards: &Boards, want: At, at_once: bool) -> (At, f32) {
+        let Some(id) = boards.layer(want).map(|l| l.id.clone()) else {
+            self.renew();
+            return (want, 0.0);
         };
-        let screens = &self.settings.layout.screens;
-        let want = &screens[si].id;
-        if self.editing {
-            // At once: something may be dragged.
-            self.fade.renew();
-            self.fade.drawn = Some(want.clone());
-            return (Some(si), 0.0);
+        if at_once {
+            self.renew();
+            self.drawn = Some(id);
+            return (want, 0.0);
         }
-        let at = |id: &str| screens.iter().position(|s| s.id == id && !s.detached);
-        let (id, veil) = self.fade.step(want, |id| at(id).is_some(), Instant::now());
-        (at(&id).or(Some(si)), veil)
+        let (id, veil) = self.step(&id, |id| boards.with_id(id).is_some(), Instant::now());
+        (boards.with_id(&id).unwrap_or(want), veil)
+    }
+
+    /// Nothing was drawn yet.
+    pub fn is_new(&self) -> bool {
+        self.drawn.is_none()
     }
 }
 

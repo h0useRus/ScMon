@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Screen name="Tablet" source="Application" width="1172" height="877" mode="Windowed" runAt="CoPilotStart" closeAt="CoPilotExit">
+  <Layout name="Ship">
+    <Activate on="ship_pilot"/>
+    <Activate on="ship_gunner"/>
+    <Activate on="vehicle_driver"/>
+    <Activate on="vehicle_gunner"/>
+    <Element kind="mfd" page="navigation" x="0" y="0.017332" w="0.422355" h="0.609578"/>
+    <Element kind="mfd" page="status" x="0.577645" y="0.017332" w="0.422355" h="0.609578"/>
+    <Element kind="lamp.misl" x="0.427474" y="0.034208" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.hit" x="0.50256" y="0.034208" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.prox" x="0.427474" y="0.134132" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.pwr" x="0.50256" y="0.134132" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.thr" x="0.427474" y="0.234056" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.shld" x="0.50256" y="0.234056" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.wpn" x="0.427474" y="0.33398" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.cool" x="0.50256" y="0.33398" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.radr" x="0.427474" y="0.433903" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.qdrv" x="0.50256" y="0.433903" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.fuel" x="0.427474" y="0.533827" w="0.069966" h="0.093082"/>
+    <Element kind="lamp.boost" x="0.50256" y="0.533827" w="0.069966" h="0.093082"/>
+    <Element kind="ship.flight-ready" x="0" y="0.633751" w="0.138469" h="0.171038"/>
+    <Element kind="ship.power" x="0.143588" y="0.633751" w="0.138469" h="0.171038"/>
+    <Element kind="ship.engines" x="0.287177" y="0.633751" w="0.138469" h="0.171038"/>
+    <Element kind="ship.shields" x="0.430766" y="0.633751" w="0.138469" h="0.171038"/>
+    <Element kind="ship.weapons" x="0.574354" y="0.633751" w="0.138469" h="0.171038"/>
+    <Element kind="ship.gear" x="0.717942" y="0.633751" w="0.138469" h="0.171038"/>
+    <Element kind="ship.landing" x="0.861531" y="0.633751" w="0.138469" h="0.171038"/>
+    <Element kind="ship.docking" x="0" y="0.811631" w="0.1624" h="0.171038"/>
+    <Element kind="ship.lights" x="0.16752" y="0.811631" w="0.1624" h="0.171038"/>
+    <Element kind="ship.quantum" x="0.33504" y="0.811631" w="0.1624" h="0.171038"/>
+    <Element kind="ship.loading" x="0.50256" y="0.811631" w="0.1624" h="0.171038"/>
+    <Element kind="ship.doors" x="0.67008" y="0.811631" w="0.1624" h="0.171038"/>
+    <Element kind="ship.locks" x="0.8376" y="0.811631" w="0.1624" h="0.171038"/>
+  </Layout>
+  <Layout name="On foot">
+    <Activate on="on_foot"/>
+    <Activate on="ship_crew"/>
+    <Activate on="vehicle_crew"/>
+    <Element kind="mfd" page="biometrics" x="0" y="0.017332" w="0.422355" h="0.609578"/>
+    <Element kind="mfd" page="player" x="0.577645" y="0.017332" w="0.422355" h="0.609578"/>
+    <Element kind="tap.mobiglas" x="0.427474" y="0.034208" w="0.069966" h="0.193006"/>
+    <Element kind="tap.pc_pit_inventory" x="0.50256" y="0.034208" w="0.069966" h="0.193006"/>
+    <Element kind="tap.toggleEquipHelmet" x="0.427474" y="0.234056" w="0.069966" h="0.193006"/>
+    <Element kind="tap.visor_wipe" x="0.50256" y="0.234056" w="0.069966" h="0.193006"/>
+    <Element kind="tap.toggle_flashlight" x="0.427474" y="0.433903" w="0.069966" h="0.193006"/>
+    <Element kind="tap.v_starmap" x="0.50256" y="0.433903" w="0.069966" h="0.193006"/>
+    <Element kind="tap.emote_wave" x="0" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_greet" x="0.12564" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_salute" x="0.25128" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_bow" x="0.37692" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_attention" x="0.50256" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_atease" x="0.6282" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_come" x="0.75384" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_point" x="0.87948" y="0.633751" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_wait" x="0" y="0.811631" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_agree" x="0.12564" y="0.811631" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_disagree" x="0.25128" y="0.811631" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_laugh" x="0.37692" y="0.811631" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_cheer" x="0.50256" y="0.811631" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_clap" x="0.6282" y="0.811631" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_cry" x="0.75384" y="0.811631" w="0.12052" h="0.171038"/>
+    <Element kind="tap.emote_angry" x="0.87948" y="0.811631" w="0.12052" h="0.171038"/>
+  </Layout>
+</Screen>

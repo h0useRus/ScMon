@@ -364,7 +364,7 @@ pub fn copilot_with_game(hub: &Hub, gone: Option<std::time::Instant>) {
     }
 }
 
-fn start_copilot(args: &[&str]) {
+pub fn start_copilot(args: &[&str]) {
     if let Some(exe) = copilot_exe()
         && let Err(e) = std::process::Command::new(&exe).args(args).spawn()
     {

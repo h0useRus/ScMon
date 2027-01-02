@@ -7,8 +7,6 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::profiles;
-
 /// A ScMon used before.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -53,7 +51,7 @@ pub struct Settings {
     /// UI zoom (1.0 = 100 %).
     pub zoom: f32,
     pub window: Option<[f32; 4]>,
-    /// The last screen shown (its id).
+    /// The screen last chosen in the main window (its file).
     pub page: String,
     /// Tells this phone or tablet from others of its model at ScMon; made once.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -67,28 +65,32 @@ pub struct Settings {
     /// them over.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub messages: scmon_model::MessageChoice,
-    /// The profile in use ([crate::profiles]).
-    pub profile: String,
-    /// The last profile that is no layout for a phone or tablet: those are only designed here.
+    /// The profile last used before ScMon kept the screens ([crate::profiles]).
     #[serde(skip_serializing_if = "String::is_empty")]
-    pub own_profile: String,
-    /// On a phone or tablet: which layout sent to it is shown ([scmon_model::Dashboard::revision]).
-    #[serde(skip_serializing_if = "is_zero")]
-    pub device_layout: u64,
-    /// The profiles that another SC Co-Pilot sent to this computer: the name there, and the one
-    /// here.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub received: std::collections::BTreeMap<String, String>,
+    pub profile: String,
     /// Only the screens in their own windows, no main window.
     pub without_main: bool,
-    /// The screens and their blocks: the profile's file has them. Read from here only what
-    /// is from before there were profiles.
-    #[serde(skip_serializing)]
-    pub layout: crate::layout::Layout,
+    /// The screens of before are with ScMon ([crate::import]).
+    pub imported: bool,
+    /// What the player did by hand to the windows of the screens, by the names of their files: no
+    /// part of the files.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub windows: std::collections::BTreeMap<String, WindowPlace>,
+    /// The screens from before there were profiles, until they are imported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<crate::layout::Layout>,
 }
 
-fn is_zero(n: &u64) -> bool {
-    *n == 0
+/// A screen's window as the player put it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowPlace {
+    /// x, y, width, height; `None`: as its file says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rect: Option<[f32; 4]>,
+    /// Above all others, by its pin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_top: Option<bool>,
 }
 
 impl Default for Settings {
@@ -107,36 +109,21 @@ impl Default for Settings {
             skin: crate::skin::AUTO.into(),
             zoom: 1.0,
             window: None,
-            page: "mfds".into(),
+            page: String::new(),
             device_id: String::new(),
             known: Vec::new(),
             messages: Default::default(),
             journal_hidden: Default::default(),
             profile: String::new(),
-            own_profile: String::new(),
-            device_layout: 0,
-            received: Default::default(),
             without_main: false,
-            layout: crate::layout::Layout::default(),
+            imported: false,
+            windows: Default::default(),
+            layout: None,
         }
     }
 }
 
 impl Settings {
-    /// The profile `from` is called `to` now, or gone. What came as `to` before is not that one.
-    pub fn received_renamed(&mut self, from: &str, to: Option<&str>) {
-        self.received
-            .retain(|_, own| own == from || Some(own.as_str()) != to);
-        match to {
-            Some(to) => {
-                for own in self.received.values_mut().filter(|own| *own == from) {
-                    *own = to.to_string();
-                }
-            }
-            None => self.received.retain(|_, own| own != from),
-        }
-    }
-
     /// Whether a ScMon was chosen before (a phone starts with this computer's own address,
     /// where there never is one).
     pub fn connected_once(&self) -> bool {
@@ -234,13 +221,8 @@ pub fn load() -> Settings {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| parse(&t))
         .unwrap_or_default();
-    if let Some(dir) = profiles::folder() {
-        let old = std::mem::take(&mut s.layout);
-        (s.profile, s.layout) = profiles::open(&dir, &s.profile, old);
-        // Closed while a layout for a phone was open: back to this computer's own.
-        if !crate::MOBILE && s.layout.device.is_some() {
-            (s.profile, s.layout) = profiles::own(&dir, &s.own_profile, "");
-        }
+    if let Some(l) = &mut s.layout {
+        l.normalize();
     }
     s
 }
@@ -260,13 +242,6 @@ fn parse(text: &str) -> Option<Settings> {
 pub fn save(s: &Settings) {
     // A test must never touch the settings of whoever runs it.
     if cfg!(test) {
-        return;
-    }
-    // First, and only with it the settings: they may still have a layout from before there were
-    // profiles, which nothing else has then.
-    if let Some(dir) = profiles::folder()
-        && profiles::write(&dir, &s.profile, &s.layout).is_err()
-    {
         return;
     }
     let Some(p) = path() else { return };
@@ -296,17 +271,18 @@ mod tests {
     }
 
     #[test]
-    fn a_received_profile_is_followed_by_its_name_here() {
-        let mut s = Settings::default();
-        s.received.insert("Desk".into(), "Desk 2".into());
-        s.received_renamed("Desk 2", Some("Mine"));
-        assert_eq!(s.received["Desk"], "Mine");
-        // Another one gets that name: what is sent next is a new profile.
-        s.received_renamed("Other", Some("Mine"));
-        assert!(s.received.is_empty());
-        s.received.insert("Desk".into(), "Desk".into());
-        s.received_renamed("Desk", None);
-        assert!(s.received.is_empty());
+    fn what_was_done_to_a_window_is_kept() {
+        let mut s = paired();
+        s.windows.insert(
+            "On Foot + Ship".into(),
+            WindowPlace {
+                rect: Some([1.0, 2.0, 300.0, 400.0]),
+                on_top: None,
+            },
+        );
+        s.layout = Some(crate::layout::Layout::default());
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert_eq!(parse(&text), Some(s));
     }
 
     #[test]

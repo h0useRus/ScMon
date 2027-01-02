@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use scmon_model::{Dashboard, DashboardHello, DashboardLayout};
+use scmon_model::{COPILOT, Dashboard, DashboardHello, DashboardKind, DashboardLayout};
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "dashboards.json";
@@ -22,6 +22,9 @@ struct Device {
     id: String,
     hello: DashboardHello,
     seen_unix_ms: i64,
+    /// It runs on this computer.
+    #[serde(skip)]
+    local: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     layout: Option<DashboardLayout>,
 }
@@ -145,6 +148,30 @@ impl State {
         all
     }
 
+    pub fn kind(&self, id: &str) -> Option<DashboardKind> {
+        let devices = self.lock();
+        devices.iter().find(|d| d.id == id).map(|d| d.hello.kind)
+    }
+
+    /// The dashboard `id` said hello from this computer, or from another one.
+    pub fn is_here(&self, id: &str, local: bool) {
+        if let Some(d) = self.lock().iter_mut().find(|d| d.id == id) {
+            d.local = local;
+        }
+    }
+
+    /// SC Co-Pilot's main window is open on this computer.
+    pub fn window(&self, now: i64) -> bool {
+        let open = |d: &Device| {
+            d.local
+                && d.hello.window
+                && d.hello.app == COPILOT
+                && d.hello.kind == DashboardKind::Computer
+                && d.shown(now).online
+        };
+        self.lock().iter().any(open)
+    }
+
     pub fn layout(&self, id: &str) -> Option<DashboardLayout> {
         let devices = self.lock();
         devices.iter().find(|d| d.id == id)?.layout.clone()
@@ -208,7 +235,6 @@ fn write(path: &Path, devices: &[Device]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use scmon_model::DashboardKind;
     use serde_json::json;
 
     fn phone() -> DashboardHello {
@@ -217,6 +243,7 @@ mod tests {
             app: "sccopilot".into(),
             kind: DashboardKind::Phone,
             size: [1249.0, 572.0],
+            window: false,
         }
     }
 
@@ -253,6 +280,28 @@ mod tests {
         assert_eq!(s.hello("a", phone(), at + 4).unwrap().revision, 0);
         assert_eq!(s.layout("a"), None);
         assert!(!s.list(at + 60_000)[0].online);
+    }
+
+    #[test]
+    fn only_a_window_here_counts() {
+        let s = State::default();
+        let open = |window| DashboardHello {
+            window,
+            kind: DashboardKind::Computer,
+            ..phone()
+        };
+        let p = DashboardHello {
+            window: true,
+            ..phone()
+        };
+        s.hello("p", p, 1000).unwrap();
+        s.is_here("p", true);
+        s.hello("a", open(true), 1000).unwrap();
+        assert!(!s.window(1000), "it may be anywhere");
+        s.is_here("a", true);
+        assert!(s.window(1000) && !s.window(1000 + ONLINE));
+        s.hello("a", open(false), 2000).unwrap();
+        assert!(!s.window(2000));
     }
 
     #[test]

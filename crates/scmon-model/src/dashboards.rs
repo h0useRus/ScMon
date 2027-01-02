@@ -29,6 +29,9 @@ pub struct DashboardHello {
     pub kind: DashboardKind,
     /// The room a layout has on it, width and height in its own points.
     pub size: [f32; 2],
+    /// SC Co-Pilot's main window is open, which opens and closes screens (`CoPilotStart`,
+    /// `CoPilotExit`).
+    pub window: bool,
 }
 
 /// A dashboard SC Monitor knows.

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Screen name="Telemetry" source="Tab" width="1200" height="900" mode="Windowed" runAt="CoPilotStart" closeAt="CoPilotExit">
+  <Layout name="Telemetry">
+    <Panel title="SESSION" x="0.008333" y="0.011111" w="0.983333" h="0.124444">
+      <Element kind="info.game" x="0.008475" y="0.285714" w="0.158192" h="0.625"/>
+      <Element kind="info.shard" x="0.173446" y="0.285714" w="0.158192" h="0.625"/>
+      <Element kind="info.mode" x="0.338418" y="0.285714" w="0.158192" h="0.625"/>
+      <Element kind="info.player" x="0.50339" y="0.285714" w="0.158192" h="0.625"/>
+      <Element kind="info.telemetry" x="0.668362" y="0.285714" w="0.158192" h="0.625"/>
+      <Element kind="info.scmon" x="0.833333" y="0.285714" w="0.158192" h="0.625"/>
+    </Panel>
+    <Panel title="LIVE" x="0.008333" y="0.146667" w="0.983333" h="0.411111">
+      <Element kind="chart.fps" x="0.008475" y="0.086486" w="0.240678" h="0.432432"/>
+      <Element kind="chart.frame" x="0.255932" y="0.086486" w="0.240678" h="0.432432"/>
+      <Element kind="chart.ping" x="0.50339" y="0.086486" w="0.240678" h="0.432432"/>
+      <Element kind="chart.server-fps" x="0.750847" y="0.086486" w="0.240678" h="0.432432"/>
+      <Element kind="chart.inbound" x="0.008475" y="0.540541" w="0.240678" h="0.432432"/>
+      <Element kind="chart.outbound" x="0.255932" y="0.540541" w="0.240678" h="0.432432"/>
+      <Element kind="chart.loss" x="0.50339" y="0.540541" w="0.240678" h="0.432432"/>
+      <Element kind="chart.vram" x="0.750847" y="0.540541" w="0.240678" h="0.432432"/>
+    </Panel>
+    <Element kind="shard-stats" x="0.008333" y="0.568889" w="0.983333" h="0.42"/>
+  </Layout>
+</Screen>

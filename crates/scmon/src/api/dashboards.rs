@@ -1,6 +1,8 @@
 //! The dashboards and the layouts sent to them ([`crate::dashboards`]).
 
-use axum::extract::{Path, State};
+use std::net::SocketAddr;
+
+use axum::extract::{ConnectInfo, Path, State};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use scmon_model::*;
@@ -74,10 +76,13 @@ pub async fn events() -> Json<Vec<DashboardEvent>> {
     responses((status = 200, body = Dashboard), (status = 400, body = ApiError)))]
 pub async fn hello(
     State(c): State<Ctx>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     Path(id): Path<String>,
     Json(body): Json<DashboardHello>,
 ) -> Result<Json<Dashboard>, Fail> {
-    Ok(Json(c.hub.dashboards.hello(&id, body, now())?))
+    let known = c.hub.dashboards.hello(&id, body, now())?;
+    c.hub.dashboards.is_here(&id, from.ip().is_loopback());
+    Ok(Json(known))
 }
 
 /// The layout sent to a dashboard.

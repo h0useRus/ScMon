@@ -150,8 +150,9 @@ impl Film {
         // The SHIP page in the second half; seen before the start too, so that its images are there.
         let card = t > LOOP_S * 0.55 || t < -0.3;
         let second = if card { MfdPage::Ship } else { MfdPage::Status };
-        for (mfd, page) in crate::actions::MFDS
-            .iter()
+        for (mfd, page) in app
+            .shown_mfds()
+            .into_iter()
             .zip([MfdPage::Navigation, second])
         {
             app.mfd_pages.insert(mfd, page);

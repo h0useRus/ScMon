@@ -19,6 +19,7 @@ pub struct View {
     pub heading_marker: Option<(HeadingMarker, i64)>,
     pub controls: Option<Controls>,
     pub messages: Messages,
+    pub screens: ScreensNow,
     /// The shard by Game.log, and the friendly name of the one the player is on.
     pub shard: (Option<String>, Option<String>),
 }
@@ -52,6 +53,7 @@ impl View {
                 .clone(),
             controls: *hub.controls.read().unwrap_or_else(|e| e.into_inner()),
             messages: hub.messages.now(),
+            screens: hub.stage.now(),
         }
     }
 
@@ -98,6 +100,9 @@ impl View {
     }
     pub fn system_forwarding(&self) -> Envelope<ForwardingStatus> {
         self.always(self.forwarding.clone())
+    }
+    pub fn system_screens(&self) -> Envelope<ScreensNow> {
+        self.always(self.screens.clone())
     }
     pub fn session(&self) -> Envelope<Session> {
         let header = self.snap.header.as_ref().map(|h| &h.value);
@@ -251,6 +256,7 @@ impl View {
             "system/status" => j(self.system_status()),
             "system/client" => j(self.system_client()),
             "system/forwarding" => j(self.system_forwarding()),
+            "system/screens" => j(self.system_screens()),
             "session" => j(self.session()),
             "session/performance" => j(self.session_performance()),
             "session/network" => j(self.session_network()),

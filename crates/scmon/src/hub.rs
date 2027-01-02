@@ -214,6 +214,10 @@ pub struct Hub {
     pub pc: crate::pc::State,
     /// The dashboards, and the layouts sent to them ([`crate::dashboards`]).
     pub dashboards: crate::dashboards::State,
+    /// The player's screens ([`crate::screens`]).
+    pub screens: crate::screens::State,
+    /// Which of them are open ([`crate::stage`]).
+    pub stage: crate::stage::State,
     /// Access tokens and the OAuth requests waiting for the player.
     pub access: crate::access::Access,
     pub started: Instant,
@@ -246,6 +250,8 @@ impl Hub {
             shards: Default::default(),
             pc: Default::default(),
             dashboards: crate::dashboards::State::load(),
+            screens: crate::screens::State::load(),
+            stage: Default::default(),
             access: Default::default(),
             started: Instant::now(),
         }

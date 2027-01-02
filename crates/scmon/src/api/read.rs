@@ -53,6 +53,8 @@ reads! {
         "The detected game client: channel, version, build, gRPC port, capabilities. `hint` when telemetry does not flow: `enable_user_cfg` (Game Telemetry in the game's options, or server.game.telemetry.enabled=1 in user.cfg), `enter_passphrase` (5.0+: the game refused the passphrase; copy it from Options > Comms, FOIP, VR & Head Tracking into SC Monitor's Game settings), `spawn_character`, `enable_actions`, `other_channel` (a game runs in `other_channel`, but SC Monitor is set to follow another one, `follows`).";
     system_forwarding: "/system/forwarding", "System", ForwardingStatus, system_forwarding,
         "Forwarding to a remote site and OSC: counters and the last error.";
+    system_screens: "/system/screens", "Screens", ScreensNow, system_screens,
+        "The player's screens that are open on this computer, the layout each shows, and the states of the game that hold now.";
     session: "/session", "Session", Session, session, "Game state, menu, game mode, shard.";
     session_performance: "/session/performance", "Session", Performance, session_performance,
         "Client frame times and VRAM (only when the game sends debug info).";

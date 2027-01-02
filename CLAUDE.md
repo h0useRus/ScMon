@@ -81,8 +81,14 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   ships.rs what is known of a vehicle's model (role, size, crew, dimensions) and its three views (assets/ships, by
   assets/vehicles/prep.py: a dimension the model's shape contradicts is left out), served at `/vehicle/model` and
   `/vehicle/model/images/{id}/{view}` (no `RESOURCES` entries);
+  screens.rs the player's screens, a file each (`screens/*.xml` next to the settings; scmon-model screens.rs the model,
+  screen_xml.rs the form, states.rs the states of the game), and those of our own in assets/screens (`@phone`, `@tablet`,
+  `@telemetry` = while the player has none; written by ScCoPilot's test `the_screens_of_scmon` with `SCREENS_WRITE=1`);
+  stage.rs which are open (`RunAt`, `CloseAt`, by hand) and which layout each shows (the last one that fits, else the
+  first): `/system/screens`, and ScCoPilot started for those in windows; api/screens.rs;
   dashboards.rs the dashboards that said hello and the layouts sent to them (`/dashboards`, api/dashboards.rs; no
-  `RESOURCES` entry), any program's: ScMon never looks into a layout. Kept in `dashboards.json` next to the settings. What
+  `RESOURCES` entry), for any program: ScMon never looks into such a layout, ScCoPilot uses only the hello and
+  `/dashboards/{id}/screen`. Kept in `dashboards.json` next to the settings. What
   the player does (`Travel`, scmon-model player.rs: `on_foot`, `ship_pilot` ...; an open name, clients only compare it) goes
   out as an event of that name once it holds 0.3 s (hub.rs `Place`);
   tray.rs `copilot_with_game` opens ScCoPilot (`--with-game`) with the telemetry (`[general] copilot_with_game`);
@@ -98,29 +104,23 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
 - crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, INTERACTION, TELEMETRY; only blocks with
   real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
-  app.rs shell, layout.rs the user's screens (every one a canvas, the built-in ones too; editor ops), screens.rs their changes,
-  the editor's bar and own windows (egui immediate viewports), widgets.rs painter widgets. legacy.rs takes over layouts
-  saved before that (columns > rows > blocks, hidden and floating blocks: only read; the profile's file is kept as `.toml.old`).
-  canvas.rs a canvas, elements placed freely (`Screen.canvas`), `built_in` = the three that come with the app, made of single
+  app.rs shell, widgets.rs painter widgets. boards.rs the screens as shown and edited here (`Board`, its layers are
+  canvases, `Op` every change; kept here until saved), sync.rs fetches and saves them, editor.rs the editor's list,
+  settings and questions, screens.rs their own windows (egui immediate viewports). A screen is laid out at once for the real size of its
+  window, whatever its proportions, never with margins; `scale` = how large letters, icons and lines are; sharp.rs lays the letters of a scaled layer out
+  again in the size they are seen in (egui would blur them).
+  Only read, and given to ScMon once by import.rs: layout.rs and profiles.rs (the profiles of before 0.7), legacy.rs (columns > rows > blocks).
+  canvas.rs a canvas, elements placed freely, `built_in` = the three that come with the app, made of single
   elements on panels (`PANEL`: a frame with the user's name for it, always under the others; what lies on it moves and is copied with it): MFDs (always square, each its
   own default page in a vehicle and on foot: `Element.page`, `foot_page`), the blocks, single buttons, lamps, charts, the same values as numbers only (`number.*`), the instruments (`flight.*`), the computer (usage.rs, asked only while shown), more times (`time.*`), the game's other actions (interaction.rs `MORE`, lit where the telemetry knows the switch), the clock, the cards of session-info and the parts of the BIOMETRICS, PLAYER and WEAPONS pages (bio.rs, playerview.rs `part`, weaponsview.rs `one_weapons`), each as often as wanted; snapping, the `wide` template;
-  `Screen.places` = when a screen is shown (names of ScMon's `Player.travel`; none = always); app.rs `follow_travel` turns to it,
-  fade.rs fades from one to the other.
-  The editor always works in the main window (`shown_screen`; a detached screen's own window shows it live), app.rs `place_table` = when each is shown;
-  a display that windows fill shows one of them at a time (`Layout::windows`, a tick goes over by `take_place`, `Places::nowhere` = without any), in one window (screens.rs `Windows`: another one would flash);
-  without the game the one edited last.
-  profiles.rs the profiles: each a whole `Layout` in a file of the folder `profiles` next to the settings, which no longer hold it.
-  devices.rs layouts for other screens: the dialog "Other screens", a layout in a phone's or tablet's size (`Layout.device`:
-  only canvases, `Canvas::device`, open here only while edited), sending it by ScMon; each ScCoPilot says hello and takes
-  what was sent to it, a computer as a new profile.
+  fade.rs fades from one layer or tab to the other.
+  devices.rs says hello to ScMon and asks for the phones and tablets a screen can be made for.
   presence.rs without the main window (Windows: cloaked, since eframe draws a hidden root only ten times a second) and closing
-  at once when ScMon says that the game is left (`game_running`, never the telemetry alone); `Screen.with_game` = with
-  `--with-game`, or once the main window is closed while the game runs, only the windows of such screens and those opened
-  since (`extra`): the main window, there or not, changes nothing of them. crt.rs the windows of screens go on with the
-  game and off with it like an old television (`ends`), nowhere else: from one to the other they fade. `Screen.default` = the first one of its
-  display, and where none is ticked; every display always has one (`one_default`). In tests `settings::save` writes nothing.
-  undo.rs undo and redo of the layout (every change goes through `apply_ops`, which keeps the layout before it; Z and Y, no Ctrl on
-  Windows, and two buttons; gone with another profile).
+  at once when ScMon says that the game is left (`game_running`, never the telemetry alone); started by ScMon for screens in windows (`--screens`; `--with-game` = the
+  player's setting, with the main window) only these are there until the user calls the main one. crt.rs the windows of screens go on with the
+  game and off with it like an old television (`ends`), nowhere else: from one layer to the other they fade. In tests `settings::save` writes nothing.
+  undo.rs undo and redo of the screens (every change goes through `apply_ops`; Z and Y, no Ctrl on
+  Windows, and two buttons).
   emergency.rs the buttons of EJECT, SELF DESTRUCT and EMERGENCY EXIT: a yellow and black hazard frame, the same in every skin
   (the ejection seat is our own drawing).
   guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the
@@ -168,10 +168,9 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   plugin) posted to `player/actions/{name}`, a tile enabled only when the game lists it. Icons are Phosphor (the
   StarDeck icons may not be reused).
   Android (phone and tablet; lib.rs holds the app, main.rs only starts it on the desktop): android.rs the activity
-  (NativeActivity, no Java), `crate::MOBILE`, `platform::phone()` (under 600 dp). mobile.rs the layouts without bars and
-  without the layout editor: MFDs at the sides, controls and lamps between them; the actions between them too (phone) or
-  in two rows under them (tablet; the red ones need a second tap, `Do::Arm`, and only the tablet, and who puts one
-  of them on a canvas, asks ScMon for the emergency scope, `ask_emergency`: the companion grant never has it). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
+  (NativeActivity, no Java), `crate::MOBILE`, `platform::phone()` (under 600 dp). mobile.rs the one screen ScMon has for the device, without bars and
+  without the editor (the red actions need a second tap, `Do::Arm`, and only who puts one
+  of them on a screen asks ScMon for the emergency scope, `ask_emergency`: the companion grant never has it). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
   address that gave it (`Settings::use_scmon`; a computer's name can be claimed by anyone), earlier ones are kept, and only after ScMon proved itself:
   `/oauth/identity`, an HMAC with the token's `identity_key` over a nonce and the address reached; client identity.rs).
 - LAN discovery: UDP on the API port (scmon-model discovery.rs the datagram, scmon discovery.rs answers only with

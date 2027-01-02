@@ -33,7 +33,7 @@ pub fn payload(hub: &Hub, cfg: &ForwardingSettings, kind: &str, last_seq: &mut u
         RESOURCES
             .iter()
             .copied()
-            .filter(|r| *r != "system/forwarding")
+            .filter(|r| !matches!(*r, "system/forwarding" | "system/screens"))
             .collect()
     } else {
         cfg.resources.iter().map(String::as_str).collect()

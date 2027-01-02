@@ -320,7 +320,7 @@ impl CoPilot {
         }
     }
 
-    /// An MFD (one of [crate::actions::MFDS]): the square display, its page's name between two
+    /// An MFD: the square display, its page's name between two
     /// arrows under it.
     pub(crate) fn mfd(&mut self, ui: &mut egui::Ui, todo: &mut Vec<Do>, id: &'static str) {
         let page = self.mfd_page(id);
@@ -351,118 +351,108 @@ impl CoPilot {
                 player.as_ref().map(|_| on_foot),
                 ui.input(|i| i.time),
             );
-        let bare = self.bare;
-        let title = format!("{} · {label}", self.block_name(id));
-        let body = |ui: &mut egui::Ui| {
-            let area = ui.available_rect_before_wrap();
-            ui.allocate_rect(area, egui::Sense::hover());
-            // Always square: the largest square that fits the block with the bar under it,
-            // centred; it scales only as a square (1.0 at 640 px).
-            let side = area.width().min(area.height() / (1.0 + MFD_BAR));
-            let all = Rect::from_center_size(area.center(), vec2(side, side * (1.0 + MFD_BAR)));
-            let rect = Rect::from_min_size(all.min, vec2(side, side));
-            let p = ui.painter().clone();
-            let k = (side / 640.0).clamp(0.35, 1.8);
-            if rect.width() < 150.0 || rect.height() < 150.0 {
-                p.text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    format!("{}  {}", sc_ui::icon::ARROWS_OUT, self.tr("mfd-too-small")),
-                    FontId::proportional(13.0),
-                    col::muted(),
-                );
-                return;
-            }
-            // The display, square corners like a cockpit MFD: a right click turns to the next
-            // page. Under it the page's name between the arrows.
-            p.rect_filled(rect, 0.0, col::deep());
-            p.skin_backdrop(rect);
-            p.rect_stroke(rect, 0.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
-            let resp = ui.interact(
-                rect,
-                egui::Id::unique(("mfd-next-page", id)),
-                egui::Sense::click(),
+        let area = ui.available_rect_before_wrap();
+        ui.allocate_rect(area, egui::Sense::hover());
+        // Always square: the largest square that fits the block with the bar under it,
+        // centred; it scales only as a square (1.0 at 640 px).
+        let side = area.width().min(area.height() / (1.0 + MFD_BAR));
+        let all = Rect::from_center_size(area.center(), vec2(side, side * (1.0 + MFD_BAR)));
+        let rect = Rect::from_min_size(all.min, vec2(side, side));
+        let p = ui.painter().clone();
+        let k = (side / 640.0).clamp(0.35, 1.8);
+        if rect.width() < 150.0 || rect.height() < 150.0 {
+            p.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                format!("{}  {}", sc_ui::icon::ARROWS_OUT, self.tr("mfd-too-small")),
+                FontId::proportional(13.0),
+                col::muted(),
             );
-            if resp.secondary_clicked() {
-                todo.push(Do::Action(Action::MfdNext(id)));
-            }
-            let bar = Rect::from_min_max(pos2(all.left(), rect.bottom() + 4.0 * k), all.max);
-            page_bar(ui, bar, id, label, k, todo);
+            return;
+        }
+        // The display, square corners like a cockpit MFD: a right click turns to the next
+        // page. Under it the page's name between the arrows.
+        p.rect_filled(rect, 0.0, col::deep());
+        p.skin_backdrop(rect);
+        p.rect_stroke(rect, 0.0, Stroke::new(1.0, col::line()), StrokeKind::Inside);
+        let resp = ui.interact(
+            rect,
+            egui::Id::unique(("mfd-next-page", id)),
+            egui::Sense::click(),
+        );
+        if resp.secondary_clicked() {
+            todo.push(Do::Action(Action::MfdNext(id)));
+        }
+        let bar = Rect::from_min_max(pos2(all.left(), rect.bottom() + 4.0 * k), all.max);
+        page_bar(ui, bar, id, label, k, todo);
 
-            // The content inside.
-            let display = rect;
-            let inner = display.shrink(6.0 * k);
-            // No telemetry (ScMon unreachable, not linked to the game, no named player yet):
-            // every page gives way to NO CONNECTION, or LOADING while the game loads.
-            let t = ui.input(|i| i.time);
-            if !linked && loading {
-                waiting_screen(&p, display, "LOADING", t);
-            } else if !linked {
-                no_connection(&p, display, k);
-            } else if connecting {
-                waiting_screen(&p, display, "CONNECTING", t);
-            }
-            match page {
-                _ if !linked || connecting => {}
-                MfdPage::Player => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
-                MfdPage::Status => {
-                    let veh = self.live.data::<Vehicle>("vehicle");
-                    let power = self.live.data::<Power>("vehicle/power");
-                    let ann = self.live.data::<Warnings>("vehicle/warnings");
-                    let quantum = self.live.data::<Quantum>("vehicle/quantum");
-                    let status = ship_status(power.as_ref(), ann.as_ref(), quantum.is_some());
-                    let look = self.ships.look(&self.client, ui.ctx(), veh.as_ref(), false);
-                    let data = crate::shipview::ShipData {
-                        name: veh.as_ref().map_or("", |v| v.name.as_str()),
-                        maker: veh.as_ref().map_or("", |v| v.manufacturer.as_str()),
-                        look: &look,
-                        hull: veh.as_ref().and_then(|v| v.health_ratio),
-                        faces: shields.as_ref().map(|s| s.faces.as_slice()),
-                        shield: shields.as_ref().map(|s| s.level_ratio),
-                        status: &status,
-                    };
-                    let fs = (13.0 * k).max(8.0);
-                    crate::shipview::ship_page(ui, inner, &data, fs, t);
-                    // The pilot's CrimeStat and the armistice zone, top left as on the visor.
-                    let player = self.live.data::<Player>("player");
-                    let loc = self.live.data::<Location>("player/location");
-                    let bh = fs * 2.4;
-                    let at = inner.left_top() + vec2(fs * 0.6, fs * 0.6);
-                    let br = Rect::from_min_size(at, vec2(bh * 0.85, bh));
-                    crate::playerview::crime_badge(&p, br, player.map(|p| p.crime_stat));
-                    if loc.is_some_and(|l| l.armistice_zone) {
-                        let c = pos2(br.right() + fs * 0.6 + bh * 0.45, br.center().y);
-                        crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::col::glow());
-                    }
-                }
-                MfdPage::Biometrics => self.mfd_bio(ui, inner),
-                MfdPage::Server => self.mfd_server(ui, inner, (13.0 * k).max(8.0)),
-                MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
-                MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
-                MfdPage::Ship => {
-                    let veh = self.live.data::<Vehicle>("vehicle");
-                    let look = self.ships.look(&self.client, ui.ctx(), veh.as_ref(), true);
-                    let fs = (13.0 * k).max(8.0);
-                    crate::shipview::ship_card(ui, inner, veh.as_ref(), &look, fs);
+        // The content inside.
+        let display = rect;
+        let inner = display.shrink(6.0 * k);
+        // No telemetry (ScMon unreachable, not linked to the game, no named player yet):
+        // every page gives way to NO CONNECTION, or LOADING while the game loads.
+        let t = ui.input(|i| i.time);
+        if !linked && loading {
+            waiting_screen(&p, display, "LOADING", t);
+        } else if !linked {
+            no_connection(&p, display, k);
+        } else if connecting {
+            waiting_screen(&p, display, "CONNECTING", t);
+        }
+        match page {
+            _ if !linked || connecting => {}
+            MfdPage::Player => self.mfd_player(ui, inner, (13.0 * k).max(8.0), todo),
+            MfdPage::Status => {
+                let veh = self.live.data::<Vehicle>("vehicle");
+                let power = self.live.data::<Power>("vehicle/power");
+                let ann = self.live.data::<Warnings>("vehicle/warnings");
+                let quantum = self.live.data::<Quantum>("vehicle/quantum");
+                let status = ship_status(power.as_ref(), ann.as_ref(), quantum.is_some());
+                let look = self.ships.look(&self.client, ui.ctx(), veh.as_ref(), false);
+                let data = crate::shipview::ShipData {
+                    name: veh.as_ref().map_or("", |v| v.name.as_str()),
+                    maker: veh.as_ref().map_or("", |v| v.manufacturer.as_str()),
+                    look: &look,
+                    hull: veh.as_ref().and_then(|v| v.health_ratio),
+                    faces: shields.as_ref().map(|s| s.faces.as_slice()),
+                    shield: shields.as_ref().map(|s| s.level_ratio),
+                    status: &status,
+                };
+                let fs = (13.0 * k).max(8.0);
+                crate::shipview::ship_page(ui, inner, &data, fs, t);
+                // The pilot's CrimeStat and the armistice zone, top left as on the visor.
+                let player = self.live.data::<Player>("player");
+                let loc = self.live.data::<Location>("player/location");
+                let bh = fs * 2.4;
+                let at = inner.left_top() + vec2(fs * 0.6, fs * 0.6);
+                let br = Rect::from_min_size(at, vec2(bh * 0.85, bh));
+                crate::playerview::crime_badge(&p, br, player.map(|p| p.crime_stat));
+                if loc.is_some_and(|l| l.armistice_zone) {
+                    let c = pos2(br.right() + fs * 0.6 + bh * 0.45, br.center().y);
+                    crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::col::glow());
                 }
             }
-            if !linked || connecting {
-                warnings.clear();
+            MfdPage::Biometrics => self.mfd_bio(ui, inner),
+            MfdPage::Server => self.mfd_server(ui, inner, (13.0 * k).max(8.0)),
+            MfdPage::Navigation => self.mfd_flight(ui, inner, op_mode),
+            MfdPage::Weapons => self.mfd_weapons(ui, inner, (13.0 * k).max(8.0), todo),
+            MfdPage::Ship => {
+                let veh = self.live.data::<Vehicle>("vehicle");
+                let look = self.ships.look(&self.client, ui.ctx(), veh.as_ref(), true);
+                let fs = (13.0 * k).max(8.0);
+                crate::shipview::ship_card(ui, inner, veh.as_ref(), &look, fs);
             }
-            // One being tried out shows on any of them, over the real ones.
-            if let Some(test) = test {
-                warnings.retain(|w| w.id != test.id);
-                warnings.insert(0, test);
-            }
-            if nav {
-                crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
-            }
-        };
-        // In its own window the MFD is the whole window: no card around it.
-        if bare {
-            body(ui);
-        } else {
-            cell_card(ui, &title, col::accent(), body);
+        }
+        if !linked || connecting {
+            warnings.clear();
+        }
+        // One being tried out shows on any of them, over the real ones.
+        if let Some(test) = test {
+            warnings.retain(|w| w.id != test.id);
+            warnings.insert(0, test);
+        }
+        if nav {
+            crate::pfd::warning_area(&p, display, inner, &warnings, (13.0 * k).max(8.0), t);
         }
     }
 
@@ -698,9 +688,6 @@ impl CoPilot {
     pub(crate) fn warning_lamps(&self, ui: &mut egui::Ui) {
         let t = ui.input(|i| i.time);
         let tiles = self.lamp_tiles();
-        if self.bare {
-            return tile_strip(ui, tiles, false, "", t, &mut Vec::new());
-        }
         cell_card(ui, "WARNINGS", col::accent(), |ui| {
             let cells = lamp_grid(tiles.len(), ui.available_size(), TILE_GAP);
             tile_grid(ui, tiles, cells, false, "", t, &mut Vec::new());
@@ -710,43 +697,12 @@ impl CoPilot {
     /// ACTIONS: the main ship commands in a strip (below the MFDs); a lit tile is on. Commands
     /// only on a click, never from telemetry.
     pub(crate) fn main_actions(&self, ui: &mut egui::Ui, todo: &mut Vec<Do>) {
-        let (mut tiles, writable) = (self.main_tiles(), self.writable());
-        if crate::MOBILE {
-            // A phone, two to a row: DOORS beside GEAR in place of FLIGHT READY.
-            tiles.remove(0);
-            tiles.insert(tiles.len() - 2, self.doors_tile());
-        }
+        let (tiles, writable) = (self.main_tiles(), self.writable());
         let t = ui.input(|i| i.time);
         let tip = self.readonly_tip();
-        if self.bare {
-            // Always two to a row, on a tablet's tall column too.
-            let cells = (2, tiles.len().div_ceil(2));
-            return tile_grid(ui, tiles, cells, writable, &tip, t, todo);
-        }
         cell_card(ui, "ACTIONS", col::accent(), |ui| {
             tile_strip(ui, tiles, writable, &tip, t, todo);
         });
-    }
-
-    /// The tablet's actions in two rows: the ship's switches, then the requests, the doors and
-    /// the dangerous ones.
-    pub(crate) fn tablet_actions(
-        &self,
-        first: &mut egui::Ui,
-        second: &mut egui::Ui,
-        todo: &mut Vec<Do>,
-    ) {
-        let (mut switches, mut more) = (self.main_tiles(), self.more_actions(first.ctx()));
-        // The two requests go to the second row, LIGHTS and QUANTUM to the first.
-        let mut rest = switches.split_off(switches.len() - 2);
-        switches.extend(more.drain(..2));
-        rest.append(&mut more);
-        let tip = self.readonly_tip();
-        let t = first.input(|i| i.time);
-        for (ui, tiles) in [(first, switches), (second, rest)] {
-            let cells = (tiles.len(), 1);
-            tile_grid(ui, tiles, cells, self.writable(), &tip, t, todo);
-        }
     }
 
     /// The ship's switches as single buttons, in the order of [crate::canvas::SHIP].

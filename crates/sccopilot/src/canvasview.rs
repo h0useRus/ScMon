@@ -8,15 +8,16 @@ use egui::{
     Vec2, emath::TSTransform, pos2, vec2,
 };
 use sc_ui::{col, icon};
+use scmon_model::ScreenSource;
 
 use crate::app::{CoPilot, MfdPage};
+use crate::boards::{At, Op};
 use crate::canvas::{
     self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, FLIGHT, INFO, LAMPS, MFD, NUMBERS, PANEL,
     PLAYER, SHIP, TAP, TIMES, WEAPONS,
 };
 use crate::guides::{Guide, Hold};
 use crate::interaction::{CHARACTER, EMOTES, MORE};
-use crate::layout::Op;
 use crate::telemetry;
 
 /// A new element dragged out of the list: its kind.
@@ -26,31 +27,23 @@ struct Fresh(String);
 /// What the editor holds on to between frames.
 #[derive(Default)]
 pub struct Editor {
-    /// The chosen element: its screen and number.
+    /// The chosen element: its layer and number.
     chosen: Option<(String, u32)>,
     /// The element being dragged or sized: where it was and where it is now.
     held: Option<(String, u32, Rect, Rect)>,
     /// What it lines up with.
     guides: Vec<Guide>,
-    /// The screen last edited, or whose tab was clicked: the editor opens with it.
-    pub canvas: Option<String>,
-    /// The canvas's size while it is dragged: applied when let go, as a smaller canvas moves and
-    /// shrinks what lies on it.
-    size: Option<[f32; 2]>,
-    /// The element (screen, number) one of whose numbers is dragged, and its place then: applied
+    /// The screen's size while it is dragged: applied when let go.
+    pub(crate) size: Option<[f32; 2]>,
+    /// The element (layer, number) one of whose numbers is dragged, and its place then: applied
     /// when let go too.
     place: Option<(String, u32, [f32; 4])>,
-    /// The name being typed, and its screen.
-    pub name: Option<(String, String)>,
-    /// The button that removes the screen was pressed once.
-    remove: Option<String>,
 }
 
 impl Editor {
-    /// The layout is another one now: nothing of it is held or half typed.
+    /// Another layer is edited, or another state of it: nothing of it is held.
     pub fn let_go(&mut self) {
         (self.held, self.size, self.place) = (None, None, None);
-        (self.name, self.remove) = (None, None);
         self.guides.clear();
     }
 }
@@ -80,18 +73,12 @@ fn place(r: Rect) -> [f32; 4] {
     [r.left(), r.top(), r.width(), r.height()]
 }
 
-/// An MFD of a canvas for the page table and the widgets, which know the MFDs by name: each
+/// An MFD of a layer for the page table and the widgets, which know the MFDs by name: each
 /// element has its own. The names are few and stay.
-fn mfd_key(screen: &str, id: u32) -> &'static str {
+pub(crate) fn mfd_key(layer: &str, id: u32) -> &'static str {
     use std::sync::Mutex;
     static KEYS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
-    // Known by these names to the actions.
-    if screen == canvas::BUILT_IN[0]
-        && let Some(k) = crate::actions::MFDS.get((id as usize).wrapping_sub(1))
-    {
-        return k;
-    }
-    let name = format!("{screen}.{id}");
+    let name = format!("{layer}.{id}");
     let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(k) = keys.iter().find(|k| **k == name) {
         return k;
@@ -130,20 +117,28 @@ impl CoPilot {
         }
     }
 
-    /// Canvas `si` in the space left in `ui`.
-    pub fn canvas_ui(&mut self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
+    /// The canvas of a layer in the space left in `ui`. `drag`: it lies in a window that is moved
+    /// by dragging it anywhere; whether that began.
+    pub fn canvas_ui(&mut self, ui: &mut egui::Ui, on: At, drag: bool, ops: &mut Vec<Op>) -> bool {
         let all = ui.available_rect_before_wrap();
         ui.allocate_rect(all, Sense::hover());
-        let Some((sid, canvas, pinned)) = self.settings.layout.screens.get(si).map(|s| {
-            let on_top = s.on_top.unwrap_or(self.settings.always_on_top);
-            (s.id.clone(), s.canvas.clone(), s.detached && on_top)
-        }) else {
-            return;
+        let Some((sid, mut canvas)) = self
+            .boards
+            .layer(on)
+            .map(|l| (l.id.clone(), l.canvas.clone()))
+        else {
+            return false;
         };
-        let size = Vec2::from(canvas.size);
+        let mut size = Vec2::from(canvas.size);
         let scale = (all.width() / size.x).min(all.height() / size.y);
         if !(scale.is_finite() && scale > 0.001) {
-            return;
+            return false;
+        }
+        // Edited in the shape it has in its file. Else it fills the place it has: everything by its
+        // share of the width and the height, letters and icons by the smaller one.
+        if !self.editing {
+            size = all.size() / scale;
+            canvas.scale_to(size.into());
         }
         let origin = Rect::from_center_size(all.center(), size * scale)
             .min
@@ -161,12 +156,7 @@ impl CoPilot {
                 .max_rect(Rect::from_min_size(Pos2::ZERO, size)),
         );
         child.set_clip_rect(to_global.inverse() * all.intersect(ui.clip_rect()));
-        if pinned
-            && !self.editing
-            && crate::screens::drag_window(&mut child, true, ("drag-canvas", &sid))
-        {
-            self.by_hand = Some((sid.clone(), None));
-        }
+        let dragged = drag && crate::screens::drag_window(&mut child, true, ("drag-canvas", &sid));
         if self.editing {
             self.canvas_back(&mut child, &canvas, scale);
         }
@@ -216,7 +206,7 @@ impl CoPilot {
                 self.element(&mut at, r, &e.kind, key, &mut shared, &mut todo);
             }
             if self.editing {
-                let hot = self.element_editor(&mut child, si, &sid, &canvas, e, r, scale, ops);
+                let hot = self.element_editor(&mut child, on, &sid, &canvas, e, r, scale, ops);
                 let chosen = self.editor.chosen.as_ref();
                 // One at a time: of the one under the pointer, else of the chosen one.
                 if hot || tag.is_none() && chosen.is_some_and(|(s, id)| *s == sid && *id == e.id) {
@@ -232,19 +222,19 @@ impl CoPilot {
             if self.editor.held.as_ref().is_some_and(|h| h.0 == sid) {
                 draw_guides(child.painter(), &self.editor.guides, scale);
             }
-            if let Some(d) = &self.settings.layout.device {
-                // The button for the controls lies here on the device, in its points.
-                let k = [0, 1].map(|i| canvas.size[i] / d.size[i].max(1.0));
-                let k = k[0].max(k[1]);
+            if self.boards.list[on.b].body.source == ScreenSource::Application {
+                // The button for the controls lies here on the device.
                 let at = pos2(canvas.size[0] / 2.0, 0.0);
-                let r = Rect::from_center_size(at, Vec2::from(canvas::HANDLE) * vec2(k, 2.0 * k));
+                let r = Rect::from_center_size(at, Vec2::from(canvas::HANDLE) * vec2(1.0, 2.0));
                 let r = r.intersect(Rect::from_min_size(Pos2::ZERO, size));
                 handle(child.painter(), r);
             }
-            self.canvas_drop(&mut child, si, &canvas, to_global, scale, ops);
-            self.canvas_keys(&child, si, &sid, &canvas, ops);
+            self.canvas_drop(&mut child, on, &canvas, to_global, scale, ops);
+            self.canvas_keys(&child, on, &sid, &canvas, ops);
         }
+        crate::sharp::text(ui.ctx(), layer, scale);
         self.apply(todo);
+        dragged
     }
 
     /// Draws one element in `r`; `mfd`: the name of an MFD's page.
@@ -258,9 +248,7 @@ impl CoPilot {
         todo: &mut Vec<crate::ship::Do>,
     ) {
         if let Some(key) = mfd {
-            self.bare = true;
             self.mfd(at, todo, key);
-            self.bare = false;
         } else if let Some(i) = SHIP.iter().position(|(id, _)| *id == kind) {
             let tiles = shared
                 .tiles
@@ -344,7 +332,7 @@ impl CoPilot {
     fn element_editor(
         &mut self,
         ui: &mut egui::Ui,
-        si: usize,
+        on: At,
         sid: &str,
         c: &Canvas,
         e: &Element,
@@ -395,7 +383,7 @@ impl CoPilot {
             if resp.drag_stopped()
                 && let Some((_, id, _, now)) = self.editor.held.take()
             {
-                ops.push(Op::Canvas(si, Edit::Drop(id, place(now))));
+                ops.push(Op::Canvas(on, Edit::Drop(id, place(now))));
             }
         }
         let chosen = self
@@ -438,7 +426,7 @@ impl CoPilot {
     fn canvas_drop(
         &mut self,
         ui: &mut egui::Ui,
-        si: usize,
+        on: At,
         c: &Canvas,
         to_global: TSTransform,
         scale: f32,
@@ -468,32 +456,33 @@ impl CoPilot {
         );
         if released {
             egui::DragAndDrop::clear_payload(ui.ctx());
-            self.add_element(si, &fresh.0, Some([at.x, at.y]), ops);
+            self.add_element(on, &fresh.0, Some([at.x, at.y]), ops);
         }
     }
 
     /// Puts a new element there and chooses it.
-    fn add_element(&mut self, si: usize, kind: &str, at: Option<[f32; 2]>, ops: &mut Vec<Op>) {
-        ops.push(Op::Canvas(si, Edit::Add(kind.to_string(), at)));
-        self.choose_next(si);
+    fn add_element(&mut self, on: At, kind: &str, at: Option<[f32; 2]>, ops: &mut Vec<Op>) {
+        ops.push(Op::Canvas(on, Edit::Add(kind.to_string(), at)));
+        self.choose_next(on);
     }
 
     /// Chooses the element about to be added (the number after the highest).
-    fn choose_next(&mut self, si: usize) {
-        let Some(s) = self.settings.layout.screens.get(si) else {
+    fn choose_next(&mut self, on: At) {
+        let Some(s) = self.boards.layer(on) else {
             return;
         };
         let ids = s.canvas.elements.iter().map(|e| e.id);
         let next = ids.max().unwrap_or(0) + 1;
+        let sid = s.id.clone();
         // A number used before may still have the page it was turned to.
-        self.mfd_pages.remove(mfd_key(&s.id, next));
-        self.foot_pages.remove(mfd_key(&s.id, next));
-        self.editor.chosen = Some((s.id.clone(), next));
+        self.mfd_pages.remove(mfd_key(&sid, next));
+        self.foot_pages.remove(mfd_key(&sid, next));
+        self.editor.chosen = Some((sid, next));
     }
 
     /// The chosen element by the keyboard: the arrows move it by a step, with Alt by a point, with
     /// Ctrl they size it by a point, with Shift they scale it; Delete removes it.
-    fn canvas_keys(&mut self, ui: &egui::Ui, si: usize, sid: &str, c: &Canvas, ops: &mut Vec<Op>) {
+    fn canvas_keys(&mut self, ui: &egui::Ui, on: At, sid: &str, c: &Canvas, ops: &mut Vec<Op>) {
         let Some(e) = self
             .editor
             .chosen
@@ -543,72 +532,38 @@ impl CoPilot {
             }
         }
         if r != e.rect {
-            ops.push(Op::Canvas(si, Edit::Place(e.id, r)));
+            ops.push(Op::Canvas(on, Edit::Place(e.id, r)));
         }
         if pressed(egui::Key::Delete) {
             self.editor.held = None;
-            ops.push(Op::Canvas(si, Edit::Remove(e.id)));
+            ops.push(Op::Canvas(on, Edit::Remove(e.id)));
         }
     }
 
-    /// The MFDs of a screen start on their default pages.
-    pub fn forget_pages(&mut self, sid: &str) {
-        let own = format!("{sid}.");
-        let named = sid == canvas::BUILT_IN[0];
-        let gone = |k: &str| k.starts_with(&own) || named && crate::actions::is_mfd(k);
-        self.mfd_pages.retain(|k, _| !gone(k));
-        self.foot_pages.retain(|k, _| !gone(k));
+    /// The MFDs of a layer start on their default pages.
+    pub fn forget_pages(&mut self, layer: &str) {
+        let own = format!("{layer}.");
+        self.mfd_pages.retain(|k, _| !k.starts_with(&own));
+        self.foot_pages.retain(|k, _| !k.starts_with(&own));
     }
 
-    /// A new canvas may have the id of one that is gone: nothing of that one is left.
-    pub fn forget_canvas(&mut self, sid: &str) {
-        self.forget_pages(sid);
-        // A name typed for another one is still to be applied ([Self::settle_name]).
-        self.editor = Editor {
-            name: self.editor.name.take(),
-            ..Default::default()
-        };
+    /// The MFDs of the layer shown in the main window, in order.
+    #[cfg(debug_assertions)]
+    pub(crate) fn shown_mfds(&self) -> Vec<&'static str> {
+        let layer = self.shown_tab().map(|b| self.boards.shown(b));
+        let layer = layer.and_then(|at| self.boards.layer(at));
+        layer.map_or(Vec::new(), |l| {
+            let mfds = l.canvas.elements.iter().filter(|e| e.kind == MFD);
+            mfds.map(|e| mfd_key(&l.id, e.id)).collect()
+        })
     }
 
-    /// A name still being typed when the editor went on to another screen or was closed.
-    pub fn settle_name(&mut self) {
-        let screens = &self.settings.layout.screens;
-        let edited = self.edited_canvas().map(|si| &screens[si].id);
-        if self
-            .editor
-            .name
-            .as_ref()
-            .is_some_and(|n| edited != Some(&n.0))
-        {
-            self.apply_name();
-        }
-    }
-
-    /// The name being typed becomes that of its screen.
-    pub fn apply_name(&mut self) {
-        let screens = &self.settings.layout.screens;
-        if let Some((sid, name)) = self.editor.name.take()
-            && let Some(si) = screens.iter().position(|s| s.id == sid)
-            && name.trim() != self.screen_name(si)
-        {
-            self.apply_ops(vec![Op::Rename(si, name)]);
-        }
-    }
-
-    /// The canvas the editor works on.
-    pub fn edited_canvas(&self) -> Option<usize> {
-        self.shown_screen().filter(|_| self.editing)
-    }
-
-    /// Beside the canvas in the editor: the chosen element, the canvas's size and the list of
-    /// the elements there are.
-    pub fn canvas_tools(&mut self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
+    /// Beside the canvas in the editor: the chosen element, and the list of the elements there are.
+    pub fn canvas_tools(&mut self, ui: &mut egui::Ui, on: At, ops: &mut Vec<Op>) {
         let Some((sid, c)) = self
-            .settings
-            .layout
-            .screens
-            .get(si)
-            .map(|s| (s.id.clone(), s.canvas.clone()))
+            .boards
+            .layer(on)
+            .map(|l| (l.id.clone(), l.canvas.clone()))
         else {
             return;
         };
@@ -620,7 +575,6 @@ impl CoPilot {
             .take()
             .filter(|(s, id, _)| chosen.is_some_and(|c| c.0 == *s && c.1 == *id))
             .filter(|(s, id, _)| *s == sid && c.get(*id).is_some());
-        self.device_tools(ui);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -630,13 +584,8 @@ impl CoPilot {
                     .as_ref()
                     .filter(|(s, _)| *s == sid)
                     .and_then(|(_, id)| c.get(*id));
-                match chosen {
-                    Some(e) => self.element_tools(ui, si, &sid, e, ops),
-                    None => {
-                        heading(ui, &self.tr("screen-new"));
-                        self.canvas_name(ui, si, &sid, ops);
-                        self.canvas_size(ui, si, &c, ops);
-                    }
+                if let Some(e) = chosen {
+                    self.element_tools(ui, on, &sid, e, ops);
                 }
                 heading(ui, &self.tr("canvas-elements"));
                 ui.label(
@@ -647,15 +596,15 @@ impl CoPilot {
                 let mut shared = Shared::default();
                 let blocks: Vec<&str> = [MFD, PANEL].into_iter().chain(canvas::blocks()).collect();
                 let blocks = blocks.into_iter().map(String::from);
-                self.chips(ui, si, None, 2, blocks, &mut shared, ops);
+                self.chips(ui, on, None, 2, blocks, &mut shared, ops);
                 let ship = SHIP.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-ship"), 3, ship, &mut shared, ops);
+                self.chips(ui, on, Some("canvas-ship"), 3, ship, &mut shared, ops);
                 let weapons = WEAPONS.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-weapons"), 3, weapons, &mut shared, ops);
+                self.chips(ui, on, Some("canvas-weapons"), 3, weapons, &mut shared, ops);
                 let lamps = LAMPS.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-lamps"), 3, lamps, &mut shared, ops);
+                self.chips(ui, on, Some("canvas-lamps"), 3, lamps, &mut shared, ops);
                 let flight = FLIGHT.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-flight"), 3, flight, &mut shared, ops);
+                self.chips(ui, on, Some("canvas-flight"), 3, flight, &mut shared, ops);
                 let (game, pc) = (..telemetry::PC, telemetry::PC..);
                 for (title, list) in [
                     ("canvas-charts", &CHARTS[game]),
@@ -664,19 +613,19 @@ impl CoPilot {
                     ("canvas-pc-numbers", &NUMBERS[pc]),
                 ] {
                     let kinds = list.iter().map(|(id, _)| id.to_string());
-                    self.chips(ui, si, Some(title), 3, kinds, &mut shared, ops);
+                    self.chips(ui, on, Some(title), 3, kinds, &mut shared, ops);
                 }
                 let info = INFO.iter().chain(&TIMES).map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-info"), 3, info, &mut shared, ops);
+                self.chips(ui, on, Some("canvas-info"), 3, info, &mut shared, ops);
                 let bio = BIO.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-bio"), 3, bio, &mut shared, ops);
+                self.chips(ui, on, Some("canvas-bio"), 3, bio, &mut shared, ops);
                 let player = PLAYER.iter().map(|(id, _)| id.to_string());
-                self.chips(ui, si, Some("canvas-player"), 3, player, &mut shared, ops);
+                self.chips(ui, on, Some("canvas-player"), 3, player, &mut shared, ops);
                 let tap = |(_, action, _): &(&str, &'static str, &str)| format!("{TAP}{action}");
                 let own = CHARACTER.iter().map(tap);
                 self.chips(
                     ui,
-                    si,
+                    on,
                     Some("block-character-actions"),
                     3,
                     own,
@@ -685,10 +634,10 @@ impl CoPilot {
                 );
                 for (title, list) in MORE {
                     let kinds = list.iter().map(tap);
-                    self.chips(ui, si, Some(title), 3, kinds, &mut shared, ops);
+                    self.chips(ui, on, Some(title), 3, kinds, &mut shared, ops);
                 }
                 let emotes = EMOTES.iter().flat_map(|(_, l)| l.iter().map(tap));
-                self.chips(ui, si, Some("block-emotes"), 3, emotes, &mut shared, ops);
+                self.chips(ui, on, Some("block-emotes"), 3, emotes, &mut shared, ops);
             });
     }
 
@@ -697,7 +646,7 @@ impl CoPilot {
     fn chips(
         &mut self,
         ui: &mut egui::Ui,
-        si: usize,
+        on: At,
         title: Option<&str>,
         columns: usize,
         kinds: impl Iterator<Item = String>,
@@ -728,7 +677,7 @@ impl CoPilot {
                     r.dnd_set_drag_payload(Fresh(kind.clone()));
                 }
                 if r.clicked() {
-                    self.add_element(si, kind, None, ops);
+                    self.add_element(on, kind, None, ops);
                 }
             }
         }
@@ -777,6 +726,7 @@ impl CoPilot {
             self.element(&mut child, r, kind, key, shared, &mut Vec::new());
         }
         ui.input_mut(|i| i.smooth_scroll_delta = wheel);
+        crate::sharp::text(ui.ctx(), layer, scale);
         // Over what the element itself takes.
         let resp = child
             .interact(
@@ -802,7 +752,7 @@ impl CoPilot {
     fn element_tools(
         &mut self,
         ui: &mut egui::Ui,
-        si: usize,
+        on: At,
         sid: &str,
         e: &Element,
         ops: &mut Vec<Op>,
@@ -817,7 +767,7 @@ impl CoPilot {
             if let Some(p) = page_buttons(ui, &MfdPage::ALL, e.page()) {
                 self.mfd_pages.insert(mfd_key(sid, e.id), p);
                 self.foot_pages.remove(mfd_key(sid, e.id));
-                ops.push(Op::Canvas(si, Edit::Page(e.id, p)));
+                ops.push(Op::Canvas(on, Edit::Page(e.id, p)));
             }
             ui.add_space(4.0);
             ui.label(
@@ -828,7 +778,7 @@ impl CoPilot {
             let foot = e.foot_page().unwrap_or_else(|| e.page().on_foot());
             if let Some(p) = page_buttons(ui, &MfdPage::ON_FOOT, foot) {
                 self.foot_pages.insert(mfd_key(sid, e.id), p);
-                ops.push(Op::Canvas(si, Edit::FootPage(e.id, p)));
+                ops.push(Op::Canvas(on, Edit::FootPage(e.id, p)));
             }
             ui.add_space(4.0);
         }
@@ -841,7 +791,7 @@ impl CoPilot {
                 .char_limit(40)
                 .desired_width(200.0);
             if ui.add(field).changed() {
-                ops.push(Op::Canvas(si, Edit::Title(e.id, title)));
+                ops.push(Op::Canvas(on, Edit::Title(e.id, title)));
             }
             let hint = RichText::new(self.tr("canvas-panel-hint"));
             ui.add(egui::Label::new(hint.color(col::muted()).size(11.0)).wrap());
@@ -873,7 +823,7 @@ impl CoPilot {
             });
         self.editor.place = held.then(|| (sid.to_string(), e.id, r));
         if !held && r != e.rect {
-            ops.push(Op::Canvas(si, Edit::Place(e.id, r)));
+            ops.push(Op::Canvas(on, Edit::Place(e.id, r)));
         }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -882,123 +832,21 @@ impl CoPilot {
                 ui.button(format!("{glyph}  {}", self.tr(key))).clicked()
             };
             let copy = button(ui, icon::COPY, "canvas-copy");
+            let clip = e.kind == PANEL && button(ui, icon::CLIPBOARD, "panel-copy");
             if button(ui, icon::STACK, "canvas-front") {
-                ops.push(Op::Canvas(si, Edit::Front(e.id)));
+                ops.push(Op::Canvas(on, Edit::Front(e.id)));
             }
             if button(ui, icon::TRASH, "canvas-remove") {
-                ops.push(Op::Canvas(si, Edit::Remove(e.id)));
+                ops.push(Op::Canvas(on, Edit::Remove(e.id)));
+            }
+            if clip {
+                self.clip = self.boards.layer(on).and_then(|l| l.canvas.clip(e.id));
             }
             if copy {
-                ops.push(Op::Canvas(si, Edit::Copy(e.id)));
-                self.choose_next(si);
+                ops.push(Op::Canvas(on, Edit::Copy(e.id)));
+                self.choose_next(on);
             }
         });
-    }
-
-    /// The canvas's name, and the button that removes it (pressed twice).
-    fn canvas_name(&mut self, ui: &mut egui::Ui, si: usize, sid: &str, ops: &mut Vec<Op>) {
-        let now = self.screen_name(si);
-        // One typed for another canvas waits for [Self::settle_name].
-        let typed = self.editor.name.take_if(|n| n.0 == sid);
-        let mut name = typed.map_or_else(|| now.clone(), |n| n.1);
-        let sure = self.editor.remove.as_deref() == Some(sid);
-        let last = self.settings.layout.screens.len() == 1;
-        ui.horizontal(|ui| {
-            let r = ui.add(sc_ui::text_field(&mut name).desired_width(150.0));
-            if r.has_focus() && self.editor.name.is_none() {
-                self.editor.name = Some((sid.to_string(), name));
-            } else if r.lost_focus() && name.trim() != now {
-                ops.push(Op::Rename(si, name));
-            }
-            if last {
-                return;
-            }
-            let text = match sure {
-                true => format!("{}  {}", icon::TRASH, self.tr("canvas-remove-sure")),
-                false => icon::TRASH.to_string(),
-            };
-            let r = ui.button(text).on_hover_text(self.tr("screen-delete"));
-            if r.clicked() && sure {
-                self.editor.remove = None;
-                ops.push(Op::RemoveScreen(si));
-            } else if r.clicked() {
-                self.editor.remove = Some(sid.to_string());
-            } else if sure && r.clicked_elsewhere() {
-                self.editor.remove = None;
-            }
-        });
-        ui.add_space(4.0);
-    }
-
-    /// The canvas's size, by hand or as one of the displays; and the canvas filling that display.
-    fn canvas_size(&mut self, ui: &mut egui::Ui, si: usize, c: &Canvas, ops: &mut Vec<Op>) {
-        let mut size = self.editor.size.unwrap_or(c.size);
-        ui.horizontal(|ui| {
-            let value = |v| {
-                egui::DragValue::new(v)
-                    .speed(2.0)
-                    .max_decimals(0)
-                    .range(canvas::SIDES.0..=canvas::SIDES.1)
-                    .update_while_editing(false)
-            };
-            let [w, h] = &mut size;
-            let a = ui.add(value(w));
-            ui.label(RichText::new("×").color(col::muted()));
-            let b = ui.add(value(h));
-            let hint = self.tr("canvas-size-hint");
-            let (a, b) = (a.on_hover_text(&hint), b.on_hover_text(&hint));
-            let held = a.dragged() || b.dragged();
-            self.editor.size = held.then_some(size);
-            let size = if size == c.size {
-                size
-            } else {
-                c.size_by_hand(size)
-            };
-            if !held && size != c.size {
-                ops.push(Op::Canvas(si, Edit::Size(size)));
-            }
-        });
-        if self.settings.layout.device.is_some() {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(self.tr("canvas-devices"))
-                    .color(col::muted())
-                    .size(12.0),
-            );
-            if let Some(device) = self.device_sizes(ui) {
-                ops.push(Op::Device(device));
-            }
-            return;
-        }
-        let monitors = crate::platform::monitors();
-        if monitors.is_empty() {
-            return;
-        }
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(self.tr("canvas-displays"))
-                .color(col::muted())
-                .size(12.0),
-        );
-        for m in monitors {
-            ui.horizontal(|ui| {
-                let [w, h] = [m.rect[2], m.rect[3]];
-                let same = c.size == c.size_for([w, h]);
-                let text = format!("{}  {w:.0} × {h:.0}", icon::MONITOR);
-                let r = ui
-                    .selectable_label(same, text)
-                    .on_hover_text(self.tr("canvas-as-display"));
-                if r.clicked() && !same {
-                    ops.push(Op::Canvas(si, Edit::Size([w, h])));
-                }
-                let text = format!("{}  {}", icon::ARROW_SQUARE_OUT, self.tr("canvas-show"));
-                if ui.button(text).clicked() {
-                    // Windows are placed in points, by the scale of the display they are on.
-                    let k = ui.ctx().zoom_factor() * m.scale;
-                    ops.push(Op::Fill(si, m.rect.map(|v| v / k), m.rect));
-                }
-            });
-        }
     }
 }
 
@@ -1073,7 +921,7 @@ fn draw_guides(p: &egui::Painter, guides: &[Guide], scale: f32) {
     }
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(text).color(col::accent()).size(14.0).strong());
     ui.add_space(2.0);
@@ -1082,12 +930,13 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boards::tests::{body, with_boards};
 
     /// The editor without a window: a canvas shown at half its size, the list beside it.
     struct Desk {
         ctx: egui::Context,
         app: CoPilot,
-        si: usize,
+        at: At,
         t: f64,
     }
 
@@ -1103,15 +952,14 @@ mod tests {
                 ..Default::default()
             };
             let mut app = CoPilot::new(&cc, settings);
-            app.settings
-                .layout
-                .apply(Op::AddCanvas("Test".into(), canvas, None));
+            with_boards(&mut app, &[body("Test", &[canvas])]);
             app.editing = true;
-            let si = app.settings.layout.screens.len() - 1;
+            let at = At { b: 0, l: 0 };
+            app.edit(at);
             let mut d = Self {
                 ctx,
                 app,
-                si,
+                at,
                 t: 0.0,
             };
             d.frame(Vec::new());
@@ -1128,20 +976,17 @@ mod tests {
                 ..Default::default()
             };
             let mut ops = Vec::new();
-            let (app, si) = (&mut self.app, self.si);
+            let (app, at) = (&mut self.app, self.at);
             let mut out = self.ctx.run_ui(input, |ui| {
                 let part = |x: f32, w: f32| {
                     UiBuilder::new().max_rect(Rect::from_min_size(pos2(x, 0.0), vec2(w, VIEW.y)))
                 };
-                app.canvas_tools(&mut ui.new_child(part(VIEW.x, 300.0)), si, &mut ops);
-                app.canvas_ui(&mut ui.new_child(part(0.0, VIEW.x)), si, &mut ops);
+                app.canvas_tools(&mut ui.new_child(part(VIEW.x, 300.0)), at, &mut ops);
+                app.canvas_ui(&mut ui.new_child(part(0.0, VIEW.x)), at, false, &mut ops);
             });
             // Nothing is painted here.
             out.textures_delta.clear();
-            // Not by `apply_ops`, which saves the settings.
-            for op in ops {
-                self.app.settings.layout.apply(op);
-            }
+            self.app.apply_ops(ops);
         }
 
         /// On the view from a point of the canvas.
@@ -1152,7 +997,11 @@ mod tests {
         }
 
         fn canvas(&self) -> &Canvas {
-            &self.app.settings.layout.screens[self.si].canvas
+            &self.app.boards.layer(self.at).unwrap().canvas
+        }
+
+        fn sid(&self) -> String {
+            self.app.boards.layer(self.at).unwrap().id.clone()
         }
 
         fn drag(&mut self, from: Pos2, to: Pos2) {
@@ -1204,7 +1053,7 @@ mod tests {
         c.apply(Edit::Place(2, [600.0, 100.0, 300.0, 300.0]));
         let mut d = Desk::new(c);
         let press = |d: &mut Desk, id: u32, key, modifiers| {
-            let sid = d.app.settings.layout.screens[d.si].id.clone();
+            let sid = d.sid();
             d.app.editor.chosen = Some((sid, id));
             d.frame(vec![
                 egui::Event::ModifiersChanged(modifiers),
@@ -1245,7 +1094,7 @@ mod tests {
         let mut d = Desk::new(c);
         let r = d.canvas().elements[0].rect;
         let place = rect(r);
-        d.app.editor.held = Some(("screen-1".into(), 1, place, place));
+        d.app.editor.held = Some((d.sid(), 1, place, place));
         d.frame(Vec::new());
         assert!(d.app.editor.held.is_none());
     }
@@ -1304,7 +1153,7 @@ mod tests {
         c.apply(Edit::FootPage(1, MfdPage::Server));
         c.apply(Edit::Page(2, MfdPage::Status));
         let mut d = Desk::new(c);
-        let sid = d.app.settings.layout.screens[d.si].id.clone();
+        let sid = d.sid();
         let pages = |d: &Desk| [1, 2].map(|id| d.app.mfd_page(mfd_key(&sid, id)));
         assert_eq!(pages(&d), [MfdPage::Weapons, MfdPage::Status]);
         // On foot the one chosen for it, else the one that goes with the vehicle's.
@@ -1327,7 +1176,7 @@ mod tests {
         assert_eq!(d.canvas().elements[0].kind, MFD);
         // The search may have clicked one of this computer's displays, which sets the size: a
         // new canvas. And the element's options push the list down: none chosen, as it was.
-        d.app.settings.layout.screens[d.si].canvas = Canvas::new([2608.0, 720.0]);
+        d.app.boards.list[0].body.layers[0].canvas = Canvas::new([2608.0, 720.0]);
         d.app.editor.chosen = None;
         d.frame(Vec::new());
         d.drag(chip, d.at(2000.0, 360.0));

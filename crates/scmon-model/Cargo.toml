@@ -8,8 +8,11 @@ license.workspace = true
 [features]
 # OpenAPI schemas for the gateway; the dashboard does not need them.
 openapi = ["dep:utoipa"]
+# The screens' files: only the gateway reads and writes them.
+xml = ["dep:roxmltree"]
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 utoipa = { workspace = true, optional = true }
+roxmltree = { workspace = true, optional = true }
