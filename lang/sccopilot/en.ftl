@@ -243,6 +243,7 @@ canvas-mfd = MFD
 canvas-panel = Panel
 canvas-panel-hint = Put elements on it: they move along with the panel.
 canvas-ship = Ship buttons
+canvas-systems = Main systems: switch and warning lamp in one
 canvas-weapons = Weapons, one each
 canvas-lamps = Warning lamps, one each
 canvas-charts = Live values with a chart, one each

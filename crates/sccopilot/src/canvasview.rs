@@ -14,7 +14,7 @@ use crate::app::{CoPilot, MfdPage};
 use crate::boards::{At, Op};
 use crate::canvas::{
     self, BIO, CHARTS, CLOCK, Canvas, Edit, Element, FLIGHT, INFO, LAMPS, MFD, NUMBERS, PANEL,
-    PLAYER, SHIP, TAP, TIMES, WEAPONS,
+    PLAYER, SHIP, SYSTEM_KINDS, SYSTEMS, TAP, TIMES, WEAPONS,
 };
 use crate::guides::{Guide, Hold};
 use crate::interaction::{CHARACTER, EMOTES, MORE};
@@ -53,6 +53,7 @@ impl Editor {
 struct Shared {
     tiles: Option<Vec<crate::ship::Tile>>,
     lamps: Option<Vec<crate::ship::Tile>>,
+    systems: Option<[crate::ship::System; SYSTEM_KINDS]>,
     cards: Option<[crate::telemetry::Card; 6]>,
     body: Option<crate::bio::BioData>,
 }
@@ -99,6 +100,7 @@ impl CoPilot {
         }
         let mut named = SHIP
             .iter()
+            .chain(&SYSTEMS)
             .chain(&LAMPS)
             .chain(&CHARTS)
             .chain(&NUMBERS)
@@ -255,6 +257,10 @@ impl CoPilot {
             if let Some(t) = tiles.get(i) {
                 self.ship_button(at, r.size(), t, todo);
             }
+        } else if let Some(i) = SYSTEMS.iter().position(|(id, _)| *id == kind) {
+            let systems = shared.systems.get_or_insert_with(|| self.systems());
+            let own_lamp = i >= SYSTEM_KINDS;
+            self.system_button(at, r.size(), &systems[i % SYSTEM_KINDS], own_lamp, todo);
         } else if let Some(i) = LAMPS.iter().position(|(id, _)| *id == kind) {
             let lamps = shared.lamps.get_or_insert_with(|| self.lamp_tiles());
             self.ship_button(at, r.size(), &lamps[i], todo);
@@ -634,6 +640,9 @@ impl CoPilot {
                 self.chips(ui, on, None, 2, blocks, &mut shared, ops);
                 let ship = SHIP.iter().map(|(id, _)| id.to_string());
                 self.chips(ui, on, Some("canvas-ship"), 3, ship, &mut shared, ops);
+                let systems = SYSTEMS.iter().map(|(id, _)| id.to_string());
+                let title = Some("canvas-systems");
+                self.chips(ui, on, title, SYSTEM_KINDS, systems, &mut shared, ops);
                 let weapons = WEAPONS.iter().map(|(id, _)| id.to_string());
                 self.chips(ui, on, Some("canvas-weapons"), 3, weapons, &mut shared, ops);
                 let lamps = LAMPS.iter().map(|(id, _)| id.to_string());
@@ -1208,6 +1217,7 @@ mod tests {
         kinds.extend(canvas::blocks().map(String::from));
         for (id, _) in SHIP
             .iter()
+            .chain(&SYSTEMS)
             .chain(&LAMPS)
             .chain(&CHARTS)
             .chain(&NUMBERS)
