@@ -14,6 +14,8 @@ mod character;
 mod connect;
 mod crt;
 mod devices;
+#[cfg(windows)]
+mod directx;
 mod editor;
 mod emergency;
 mod fade;
@@ -97,7 +99,20 @@ include!("../../scmon/src/icon_art.rs");
 /// The desktop app; returns when its window closes.
 #[cfg(not(target_os = "android"))]
 pub fn run() -> eframe::Result {
-    if !platform::claim_instance() {
+    #[cfg(windows)]
+    let again = std::env::args().any(|a| a == directx::AGAIN);
+    #[cfg(not(windows))]
+    let again = false;
+    let mut first = platform::claim_instance();
+    // The copy that starts this one again is still closing.
+    for _ in 0..50 {
+        if first || !again {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        first = platform::claim_instance();
+    }
+    if !first {
         // Started by hand once more: the one that runs shows its main window.
         if std::env::args().any(|a| a == WITH_GAME) {
             platform::call_with_game();
@@ -123,7 +138,7 @@ pub fn run() -> eframe::Result {
         viewport = viewport.with_always_on_top();
     }
     // Started by ScMon with the game, it leaves the game the keyboard.
-    if by_scmon {
+    if by_scmon || again {
         viewport = viewport.with_active(false);
     }
     // Taking pictures, it leaves the keyboard to who works or plays meanwhile.
@@ -134,6 +149,10 @@ pub fn run() -> eframe::Result {
         options.viewport = viewport.clone();
         let settings = settings.clone();
         let start: eframe::AppCreator<'_> = Box::new(move |cc| {
+            #[cfg(windows)]
+            if let Some(state) = &cc.wgpu_render_state {
+                directx::watch(state);
+            }
             let mut app = app::CoPilot::new(cc, settings);
             if by_scmon {
                 app.start_by_scmon(screens);
@@ -143,40 +162,17 @@ pub fn run() -> eframe::Result {
         eframe::run_native(APP_NAME, options, start)
     };
     #[cfg(windows)]
-    match run(directx()) {
-        // No window came up: this computer has no DirectX 12 that will do.
-        Err(eframe::Error::Wgpu(_)) => {}
-        done => return done,
+    if !std::env::args().any(|a| a == directx::OPENGL) {
+        match run(directx::options()) {
+            // No window came up: this computer has no DirectX 12 that will do.
+            Err(eframe::Error::Wgpu(_)) => {}
+            done => return done,
+        }
     }
     run(eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     })
-}
-
-/// Draws with DirectX 12: NVIDIA's OpenGL driver (621.24) loses about half a kilobyte with each
-/// picture it puts on the screen, several hundred megabytes an hour with a few screens open.
-#[cfg(windows)]
-fn directx() -> eframe::NativeOptions {
-    use eframe::{egui_wgpu, wgpu};
-    let mut options = eframe::NativeOptions {
-        renderer: eframe::Renderer::Wgpu,
-        ..Default::default()
-    };
-    if let egui_wgpu::WgpuSetup::CreateNew(new) = &mut options.wgpu_options.wgpu_setup {
-        new.instance_descriptor.backends = wgpu::Backends::DX12;
-        // No debug layer, which takes a few hundred megabytes itself.
-        new.instance_descriptor.flags = wgpu::InstanceFlags::empty();
-        // The graphics card of the main display.
-        new.power_preference = wgpu::PowerPreference::None;
-        let usual = new.device_descriptor.clone();
-        new.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor {
-            // Else it sets much more aside than a few windows ever need.
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            ..usual(adapter)
-        });
-    }
-    options
 }
 
 #[cfg(test)]
