@@ -217,31 +217,27 @@ impl CoPilot {
                 self.editor.let_go();
             }
             self.changes.keep(&key, before, &op, Instant::now());
-            self.place_again(b, &op);
             if emergency && !self.may_emergency() {
                 self.ask_emergency();
             }
         }
     }
 
-    /// What the player chooses here counts more than where a window was moved by hand.
-    fn place_again(&mut self, b: usize, op: &Op) {
+    /// The screen is saved as `new`: a place, size or pin chosen here counts more than where its
+    /// window was moved by hand.
+    pub(crate) fn place_again(&mut self, b: usize, new: &Body) {
         let board = &self.boards.list[b];
-        let Some(own) = self.settings.windows.get_mut(&board.file) else {
+        let (Some(was), Some(own)) = (board.in_file(), self.settings.windows.get_mut(&board.file))
+        else {
             return;
         };
-        let was = own.clone();
-        match op {
-            Op::Source(..) => (own.rect, own.on_top) = (None, None),
-            Op::Size(..) | Op::Mode(..) => own.rect = None,
-            Op::OnTop(..) => own.on_top = None,
-            _ => return,
-        }
-        if *own == was {
-            return;
-        }
-        if own.rect != was.rect {
+        let moved = (was.source, was.monitor, was.size, was.mode)
+            != (new.source, new.monitor, new.size, new.mode);
+        if moved && own.rect.take().is_some() {
             self.windows.renew(&board.key);
+        }
+        if was.on_top != new.on_top {
+            own.on_top = None;
         }
         crate::settings::save(&self.settings);
     }
@@ -1136,14 +1132,16 @@ mod tests {
             rect: Some([1.0, 2.0, 300.0, 400.0]),
             on_top: Some(true),
         };
-        let own = |app: &CoPilot| {
-            let w = &app.settings.windows["A"];
-            (w.rect.is_some(), w.on_top.is_some())
-        };
         let mut after = |op: Op| {
             app.settings.windows.insert("A".into(), moved.clone());
             app.apply_ops(vec![op]);
-            own(&app)
+            // Not before it is saved: it may be undone.
+            assert_eq!(app.settings.windows["A"], moved);
+            let body = app.boards.list[0].body.clone();
+            app.place_again(0, &body);
+            app.boards.revert();
+            let w = &app.settings.windows["A"];
+            (w.rect.is_some(), w.on_top.is_some())
         };
         assert_eq!(after(Op::Rename(0, "B".into())), (true, true));
         assert_eq!(after(Op::OnTop(0, false)), (true, false));

@@ -301,47 +301,77 @@ pub fn ask_main() {
     CALLED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The event by which a second copy calls the first.
+/// The events by which a second copy calls the first: `main`, `game`.
 #[cfg(windows)]
-fn main_event() -> windows::core::HSTRING {
-    windows::core::HSTRING::from(if cfg!(debug_assertions) {
-        "Local\\ScCoPilot.debug.main"
-    } else {
-        "Local\\ScCoPilot.main"
-    })
+fn event_name(what: &str) -> windows::core::HSTRING {
+    let debug = if cfg!(debug_assertions) { ".debug" } else { "" };
+    windows::core::HSTRING::from(format!("Local\\ScCoPilot{debug}.{what}"))
 }
 
-/// Asks the copy that runs already for its main window.
+/// Sets the event of the copy that runs already.
 #[cfg(windows)]
-pub fn call_main() {
+fn set_event(what: &str) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
-    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     // SAFETY: plain calls; the handle is closed here.
     unsafe {
-        // This copy was just started by the user: it may give the front away.
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &main_event()) {
+        if let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &event_name(what)) {
             let _ = SetEvent(e);
             let _ = CloseHandle(e);
         }
     }
 }
 
+/// Whether the event, which `cell` keeps for as long as the process, was set since the last time.
+#[cfg(windows)]
+fn was_set(cell: &std::sync::OnceLock<Option<isize>>, what: &str) -> bool {
+    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    // SAFETY: an event of ours; it resets itself.
+    let event = cell.get_or_init(|| unsafe {
+        let e = CreateEventW(None, false, false, &event_name(what)).ok()?;
+        Some(e.0 as isize)
+    });
+    event.is_some_and(|e| unsafe { WaitForSingleObject(HANDLE(e as _), 0) } == WAIT_OBJECT_0)
+}
+
+/// Tells the copy that runs already that the player wants the app with the game that has begun.
+/// Only where the main window can be hidden.
+#[cfg(windows)]
+pub fn call_with_game() {
+    set_event("game");
+}
+
+/// Whether that was told since the last time; it can be told from the first call on.
+#[cfg(windows)]
+pub fn with_game_called() -> bool {
+    static EVENT: std::sync::OnceLock<Option<isize>> = std::sync::OnceLock::new();
+    was_set(&EVENT, "game")
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
+pub fn call_with_game() {}
+
+#[cfg(not(windows))]
+pub fn with_game_called() -> bool {
+    false
+}
+
+/// Asks the copy that runs already for its main window.
+#[cfg(windows)]
+pub fn call_main() {
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // This copy was just started by the user: it may give the front away.
+    // SAFETY: plain call.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    set_event("main");
+}
+
 /// Whether the main window was asked for since the last time.
 #[cfg(windows)]
 pub fn main_called() -> bool {
-    use std::sync::OnceLock;
-    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-    static EVENT: OnceLock<Option<isize>> = OnceLock::new();
-    // SAFETY: an event of ours (it resets itself), kept as long as the process.
-    let event = EVENT.get_or_init(|| unsafe {
-        let e = CreateEventW(None, false, false, &main_event()).ok()?;
-        Some(e.0 as isize)
-    });
-    let told =
-        event.is_some_and(|e| unsafe { WaitForSingleObject(HANDLE(e as _), 0) } == WAIT_OBJECT_0);
+    static EVENT: std::sync::OnceLock<Option<isize>> = std::sync::OnceLock::new();
+    let told = was_set(&EVENT, "main");
     CALLED.swap(false, std::sync::atomic::Ordering::Relaxed) || told
 }
 

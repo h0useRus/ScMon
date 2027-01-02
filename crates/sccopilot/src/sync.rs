@@ -176,7 +176,10 @@ impl CoPilot {
                     self.settings.windows.entry(file).or_default().rect = Some(rect);
                 }
                 self.settings.imported = true;
-                self.settings.layout = None;
+                // It is in no file of its own.
+                if left.is_empty() {
+                    self.settings.layout = None;
+                }
                 self.settings.page = tab;
                 settings::save(&self.settings);
                 if !left.is_empty() {
@@ -266,6 +269,9 @@ impl CoPilot {
     }
 
     fn keep_saved(&mut self, key: &str, body: crate::boards::Body, e: &ScreenEntry) {
+        if let Some(b) = self.boards.find(key) {
+            self.place_again(b, &body);
+        }
         self.boards.saved(key, body, e);
         self.dialog = None;
         let text = self

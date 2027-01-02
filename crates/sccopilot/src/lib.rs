@@ -98,11 +98,15 @@ include!("../../scmon/src/icon_art.rs");
 pub fn run() -> eframe::Result {
     if !platform::claim_instance() {
         // Started by hand once more: the one that runs shows its main window.
-        if !std::env::args().any(|a| a == WITH_GAME || a == SCREENS) {
+        if std::env::args().any(|a| a == WITH_GAME) {
+            platform::call_with_game();
+        } else if !std::env::args().any(|a| a == SCREENS) {
             platform::call_main();
         }
         return Ok(());
     }
+    // Another copy may come before the first frame.
+    platform::with_game_called();
     let screens = std::env::args().any(|a| a == SCREENS);
     let by_scmon = screens || std::env::args().any(|a| a == WITH_GAME);
     let settings = settings::load();

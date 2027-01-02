@@ -413,6 +413,11 @@ impl Board {
         self.saved.as_ref() != Some(&self.body)
     }
 
+    /// What its file says; `None`: it has none.
+    pub fn in_file(&self) -> Option<&Body> {
+        self.saved.as_ref()
+    }
+
     /// As it was saved; `false`: it never was.
     fn revert(&mut self) -> bool {
         if let Some(b) = &self.saved {

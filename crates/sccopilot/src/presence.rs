@@ -27,6 +27,8 @@ pub struct Presence {
     /// The windows of the screens are enough: started by ScMon, or the main window was closed while
     /// they were there.
     behind: bool,
+    /// The user closed the main window in this game.
+    closed: bool,
     /// The user wants the main window now, though the setting is off for it.
     pub called: bool,
     /// The main window is hidden now.
@@ -79,6 +81,13 @@ impl CoPilot {
         self.presence.behind = screens;
     }
 
+    /// It ran already for a screen when the game began with which the player wants it.
+    fn game_began(&mut self) {
+        self.presence.game = true;
+        // One closed by hand does not come back when the game changes servers.
+        self.presence.behind &= self.presence.closed;
+    }
+
     /// Whether some screen has a window of its own, now or as soon as the player is in the world.
     fn own_windows(&self) -> bool {
         let soon = |b: usize| {
@@ -115,6 +124,7 @@ impl CoPilot {
             return false;
         }
         self.presence.behind = true;
+        self.presence.closed = true;
         self.presence.called = false;
         self.editing = false;
         self.show_settings = false;
@@ -138,6 +148,9 @@ impl CoPilot {
             self.presence.called = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             crate::platform::front(crate::APP_NAME);
+        }
+        if crate::platform::with_game_called() {
+            self.game_began();
         }
         // Connected, but without the screens, is as silent.
         let silent = match self.live.connected && self.boards.have.is_some() {
@@ -193,6 +206,7 @@ impl CoPilot {
             .filter(|_| self.live.connected)
             .map(|s| s.game_running);
         self.presence.game |= running == Some(true);
+        self.presence.closed &= running != Some(false);
         // Without a game there was none to leave, and the main window may be in use.
         let gone = self.presence.with_game
             && self.presence.gone(running, now)
@@ -286,6 +300,15 @@ mod tests {
         app.start_by_scmon(false);
         now_open(&mut app, &["Window"]);
         assert!(app.main_wanted(none), "the player wants it with the game");
+        app.start_by_scmon(true);
+        app.game_began();
+        assert!(app.main_wanted(none), "the game came after a screen");
+        if crate::platform::HIDES_MAIN {
+            assert!(app.hides_instead(none));
+            app.game_began();
+            assert!(!app.main_wanted(none), "closed by hand");
+        }
+        app.presence = Presence::default();
         app.start_by_scmon(true);
         // Nothing is known yet: no window that goes away again.
         let have = app.boards.have.take();

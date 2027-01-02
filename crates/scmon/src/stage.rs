@@ -85,7 +85,8 @@ impl Settle {
         }
         let mut now = now.clone();
         if in_world && !now.iter().any(|s| is_place_state(s)) {
-            now.extend(self.told.iter().filter(|s| is_place_state(s)));
+            let place = |s: &&&str| is_place_state(s) || **s == "eva";
+            now.extend(self.told.iter().filter(place));
         }
         let other: Vec<&'static str> = self.told.symmetric_difference(&now).copied().collect();
         self.turning.retain(|s, _| other.contains(s));
@@ -105,8 +106,8 @@ impl Settle {
 struct Stage {
     going: Going,
     settle: Settle,
-    /// Whether each screen of this computer is open.
-    open: BTreeMap<String, bool>,
+    /// Whether each screen of this computer is open, and what went on when that was last looked at.
+    open: BTreeMap<String, (bool, Going)>,
     list: Vec<ScreenEntry>,
     now: ScreensNow,
 }
@@ -124,17 +125,18 @@ impl Stage {
     /// as if everything had begun just now. Whether one in a window of its own has opened.
     fn turn(&mut self, going: Going) -> bool {
         let mut window = false;
-        let before = std::mem::replace(&mut self.going, going);
+        self.going = going;
         let mut open = BTreeMap::new();
         for (e, s) in self.on_computer() {
             let was = self.open.get(&e.file).copied();
-            let begins = going.runs(s.run_at) && (was.is_none() || !before.runs(s.run_at));
-            let ends = going.over(s.close_at) && !before.over(s.close_at);
-            let is = begins || was.unwrap_or(false) && !ends;
-            window |= begins && was != Some(true) && s.source != ScreenSource::Tab;
-            open.insert(e.file.clone(), is);
+            let begins = going.runs(s.run_at) && was.is_none_or(|(_, b)| !b.runs(s.run_at));
+            let ends = going.over(s.close_at) && was.is_some_and(|(_, b)| !b.over(s.close_at));
+            let was = was.is_some_and(|(is, _)| is);
+            let is = begins || was && !ends;
+            window |= begins && !was && s.source != ScreenSource::Tab;
+            open.insert(e.file.clone(), (is, going));
         }
-        // One whose file cannot be read just now is as it was once it can.
+        // One whose file cannot be read just now goes on from here once it can.
         for e in self.list.iter().filter(|e| e.screen.is_none()) {
             if let Some(was) = self.open.get(&e.file) {
                 open.insert(e.file.clone(), *was);
@@ -146,7 +148,7 @@ impl Stage {
 
     fn tell(&mut self, revision: String) {
         let states: Vec<String> = self.settle.told.iter().map(|s| s.to_string()).collect();
-        let shown = |e: &ScreenEntry| self.open.get(&e.file) == Some(&true);
+        let shown = |e: &ScreenEntry| self.open.get(&e.file).is_some_and(|o| o.0);
         let open = self.on_computer().filter(|(e, _)| shown(e));
         let open = open.map(|(e, s)| OpenScreen {
             file: e.file.clone(),
@@ -179,7 +181,7 @@ impl State {
     pub fn by_hand(&self, file: &str, open: bool) -> Option<ScreenSource> {
         let mut stage = self.lock();
         let source = stage.on_computer().find(|(e, _)| e.file == file)?.1.source;
-        *stage.open.get_mut(file)? = open;
+        stage.open.get_mut(file)?.0 = open;
         let revision = stage.now.revision.clone();
         stage.tell(revision);
         Some(source)
@@ -317,13 +319,7 @@ pub async fn run(hub: Arc<Hub>) {
         let going = |g: Going| g.next(telemetry, running, state, copilot);
         // Somebody has to show it; one that runs goes on as it is.
         if hub.stage.step(going, &states(&view)) {
-            // Started with the game too, whichever start comes first.
-            let with_game = telemetry && hub.settings().general.copilot_with_game;
-            crate::tray::start_copilot(&[if with_game {
-                "--with-game"
-            } else {
-                "--screens"
-            }]);
+            crate::tray::start_copilot(&["--screens"]);
         }
     }
 }
@@ -407,12 +403,23 @@ mod tests {
         let good = s.0.lock().unwrap().list.clone();
         let mut bad = good.clone();
         bad.iter_mut().for_each(|e| e.screen = None);
-        s.screens(bad);
+        s.screens(bad.clone());
         go(world);
         assert!(open(&s).is_empty() && s.by_hand("Hand", false).is_none());
-        s.screens(good);
+        s.screens(good.clone());
         go(world);
         assert_eq!(open(&s), ["Hand", "Tab", "World"]);
+        // What ends and begins meanwhile counts once they can be read.
+        s.screens(bad.clone());
+        go(Going::default());
+        s.screens(good.clone());
+        go(Going::default());
+        assert_eq!(open(&s), ["Hand"]);
+        s.screens(bad);
+        go(GAME);
+        s.screens(good);
+        go(GAME);
+        assert_eq!(open(&s), ["Game", "Hand"]);
         go(Going::default());
         assert_eq!(open(&s), ["Hand"]);
         go(GAME);
@@ -491,8 +498,14 @@ mod tests {
         s.update(&set(&["menu_open"]), true, at(2000));
         s.update(&set(&["menu_open"]), true, at(9000));
         assert_eq!(s.told, set(&["menu_open", "on_foot"]));
-        s.update(&set(&["main_menu"]), false, at(9100));
-        s.update(&set(&["main_menu"]), false, at(9500));
+        // Nor does it end the EVA.
+        s.update(&set(&["eva", "on_foot"]), true, at(9010));
+        s.update(&set(&["eva", "on_foot"]), true, at(9020 + 300));
+        s.update(&set(&["menu_open"]), true, at(9400));
+        s.update(&set(&["menu_open"]), true, at(9800));
+        assert!(s.told.contains("eva"));
+        s.update(&set(&["main_menu"]), false, at(9900));
+        s.update(&set(&["main_menu"]), false, at(10300));
         assert_eq!(s.told, set(&["main_menu"]));
     }
 
