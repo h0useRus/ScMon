@@ -169,21 +169,17 @@ impl CoPilot {
         let mut shared = Shared::default();
         let mut tag = None;
         let held = self.editor.held.clone().filter(|h| h.0 == sid);
-        // What goes along with a panel that is moved.
-        let with = held.as_ref().map(|(_, id, start, now)| {
-            let moved = (start.size() - now.size()).length() < 0.01;
-            let with = if moved {
-                canvas.carried(*id)
-            } else {
-                Vec::new()
-            };
-            (with, now.min - start.min)
-        });
+        // What goes along with a panel that is moved, or is scaled with it.
+        let with = held
+            .as_ref()
+            .map_or(Vec::new(), |(_, id, _, now)| canvas.along(*id, place(*now)));
         for e in &canvas.elements {
-            let r = match (&held, &with) {
-                (Some((_, id, _, now)), _) if *id == e.id => *now,
-                (_, Some((with, by))) if with.contains(&e.id) => rect(e.rect).translate(*by),
-                _ => rect(e.rect),
+            let r = match &held {
+                Some((_, id, _, now)) if *id == e.id => *now,
+                _ => {
+                    let to = with.iter().find(|(id, _)| *id == e.id);
+                    rect(to.map_or(e.rect, |(_, r)| *r))
+                }
             };
             let mut at = child.new_child(
                 UiBuilder::new()
@@ -463,11 +459,34 @@ impl CoPilot {
     /// Puts a new element there and chooses it.
     fn add_element(&mut self, on: At, kind: &str, at: Option<[f32; 2]>, ops: &mut Vec<Op>) {
         ops.push(Op::Canvas(on, Edit::Add(kind.to_string(), at)));
-        self.choose_next(on);
+        self.choose_next(on, 1);
     }
 
-    /// Chooses the element about to be added (the number after the highest).
-    fn choose_next(&mut self, on: At) {
+    /// Copies an element, a panel with what lies on it.
+    fn copy_element(&mut self, ctx: &egui::Context, on: At, id: u32) {
+        let Some(clip) = self.boards.layer(on).and_then(|l| l.canvas.clip(id)) else {
+            return;
+        };
+        let e = &clip[0];
+        // Also there as text: with nothing in the system's clipboard, Ctrl+V does not come here.
+        ctx.copy_text(match e.title.trim() {
+            "" => self.element_name(&e.kind),
+            title => title.to_string(),
+        });
+        self.clip = Some(clip);
+    }
+
+    /// Puts what was copied on this layer and chooses it.
+    pub(crate) fn paste_element(&mut self, on: At, ops: &mut Vec<Op>) {
+        if let Some(clip) = self.clip.clone() {
+            let count = clip.len() as u32;
+            ops.push(Op::Canvas(on, Edit::Paste(clip)));
+            self.choose_next(on, count);
+        }
+    }
+
+    /// Chooses the first of `count` elements about to be added (the number after the highest).
+    fn choose_next(&mut self, on: At, count: u32) {
         let Some(s) = self.boards.layer(on) else {
             return;
         };
@@ -475,14 +494,27 @@ impl CoPilot {
         let next = ids.max().unwrap_or(0) + 1;
         let sid = s.id.clone();
         // A number used before may still have the page it was turned to.
-        self.mfd_pages.remove(mfd_key(&sid, next));
-        self.foot_pages.remove(mfd_key(&sid, next));
+        for id in next..next + count {
+            self.mfd_pages.remove(mfd_key(&sid, id));
+            self.foot_pages.remove(mfd_key(&sid, id));
+        }
         self.editor.chosen = Some((sid, next));
     }
 
     /// The chosen element by the keyboard: the arrows move it by a step, with Alt by a point, with
-    /// Ctrl they size it by a point, with Shift they scale it; Delete removes it.
+    /// Ctrl they size it by a point, with Shift they scale it; Delete removes it. Ctrl+C copies it,
+    /// Ctrl+V puts it on the layer shown.
     fn canvas_keys(&mut self, ui: &egui::Ui, on: At, sid: &str, c: &Canvas, ops: &mut Vec<Op>) {
+        if self.dialog.is_some() || ui.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        let asked = |f: fn(&egui::Event) -> bool| ui.input(|i| i.events.iter().any(f));
+        // Whatever is in the system's clipboard by now.
+        let paste = asked(|e| matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+        if paste && self.editor.held.is_none() {
+            self.paste_element(on, ops);
+            return;
+        }
         let Some(e) = self
             .editor
             .chosen
@@ -492,8 +524,8 @@ impl CoPilot {
         else {
             return;
         };
-        if ui.memory(|m| m.focused().is_some()) {
-            return;
+        if asked(|e| matches!(e, egui::Event::Copy)) {
+            self.copy_element(ui.ctx(), on, e.id);
         }
         let pressed = |k| ui.input(|i| i.key_pressed(k));
         let keys = ui.input(|i| i.modifiers);
@@ -521,11 +553,11 @@ impl CoPilot {
                 r[2] = r[2].min(c.size[0] - r[0]);
                 r[3] = r[3].min(c.size[1] - r[1]);
                 if square {
-                    r = c.scaled(MFD, e.rect, r[2] / e.rect[2]);
+                    r = c.scaled(e.id, e.rect, r[2] / e.rect[2]);
                 }
             } else if keys.shift {
                 // Up and to the right larger.
-                r = c.scaled(&e.kind, r, 1.0 + (dx - dy) / r[2].max(1.0));
+                r = c.scaled(e.id, r, 1.0 + (dx - dy) / r[2].max(1.0));
             } else {
                 r[0] += dx;
                 r[1] += dy;
@@ -798,6 +830,11 @@ impl CoPilot {
             if ui.add(sc_ui::switch(&mut shown, label)).changed() {
                 ops.push(Op::Canvas(on, Edit::HideTitle(e.id, !shown)));
             }
+            let mut group = e.group;
+            let label = self.tr("panel-group");
+            if ui.add(sc_ui::switch(&mut group, label)).changed() {
+                ops.push(Op::Canvas(on, Edit::Group(e.id, group)));
+            }
             let hint = RichText::new(self.tr("canvas-panel-hint"));
             ui.add(egui::Label::new(hint.color(col::muted()).size(11.0)).wrap());
             ui.add_space(4.0);
@@ -837,7 +874,7 @@ impl CoPilot {
                 ui.button(format!("{glyph}  {}", self.tr(key))).clicked()
             };
             let copy = button(ui, icon::COPY, "canvas-copy");
-            let clip = e.kind == PANEL && button(ui, icon::CLIPBOARD, "panel-copy");
+            let clip = button(ui, icon::CLIPBOARD, "panel-copy");
             if button(ui, icon::STACK, "canvas-front") {
                 ops.push(Op::Canvas(on, Edit::Front(e.id)));
             }
@@ -845,11 +882,13 @@ impl CoPilot {
                 ops.push(Op::Canvas(on, Edit::Remove(e.id)));
             }
             if clip {
-                self.clip = self.boards.layer(on).and_then(|l| l.canvas.clip(e.id));
+                self.copy_element(ui.ctx(), on, e.id);
             }
             if copy {
+                let canvas = self.boards.layer(on).map(|l| &l.canvas);
+                let count = canvas.map_or(0, |c| c.carried(e.id).len()) as u32 + 1;
                 ops.push(Op::Canvas(on, Edit::Copy(e.id)));
-                self.choose_next(on);
+                self.choose_next(on, count);
             }
         });
     }
@@ -1090,6 +1129,48 @@ mod tests {
         let r = press(&mut d, 2, Key::ArrowDown, ctrl);
         assert!((r[2] - w - 1.0).abs() < 0.01, "{r:?}");
         assert!((r[3] / r[2] - h / w).abs() < 1e-3, "{r:?}");
+    }
+
+    #[test]
+    fn a_panel_is_copied_with_the_keyboard() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add(PANEL.into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 400.0, 300.0]));
+        c.apply(Edit::Add("ship.gear".into(), Some([300.0, 250.0])));
+        let mut d = Desk::new(c);
+        let paste = || egui::Event::Paste("PANEL".into());
+        // Nothing was copied.
+        d.frame(vec![paste()]);
+        assert_eq!(d.canvas().elements.len(), 2);
+        d.app.editor.chosen = Some((d.sid(), 1));
+        d.frame(vec![egui::Event::Copy]);
+        d.frame(vec![paste()]);
+        // The new one is chosen, and has its own button.
+        assert_eq!(d.app.editor.chosen.as_ref().map(|c| c.1), Some(3));
+        assert_eq!(d.canvas().carried(3), [4]);
+        assert_eq!(d.canvas().carried(1), [2]);
+        // With nothing chosen too; one step back takes all of it away.
+        d.app.editor.chosen = None;
+        d.frame(vec![paste()]);
+        assert_eq!(d.canvas().elements.len(), 6);
+        d.app.undo(true);
+        assert_eq!(d.canvas().elements.len(), 4);
+    }
+
+    #[test]
+    fn a_group_is_scaled_with_the_pointer() {
+        let mut c = Canvas::new([2608.0, 720.0]);
+        c.apply(Edit::Add(PANEL.into(), None));
+        c.apply(Edit::Place(1, [100.0, 100.0, 400.0, 200.0]));
+        c.apply(Edit::Add("ship.gear".into(), Some([300.0, 220.0])));
+        c.apply(Edit::Group(1, true));
+        let mut d = Desk::new(c);
+        let gear = |d: &Desk| d.canvas().get(2).unwrap().rect;
+        let before = gear(&d);
+        d.drag(d.at(494.0, 294.0), d.at(894.0, 494.0));
+        let k = d.canvas().get(1).unwrap().rect[2] / 400.0;
+        assert!(k > 1.8, "{k}");
+        assert!((gear(&d)[2] / before[2] - k).abs() < 0.01);
     }
 
     #[test]

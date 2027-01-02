@@ -115,7 +115,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   again in the size they are seen in (egui would blur them).
   Only read, and given to ScMon once by import.rs: layout.rs and profiles.rs (the profiles of before 0.7), legacy.rs (columns > rows > blocks).
   canvas.rs a canvas, elements placed freely, `built_in` = the three that come with the app, made of single
-  elements on panels (`PANEL`: a frame with the user's name for it, always under the others; what lies on it moves and is copied with it): MFDs (always square, each its
+  elements on panels (`PANEL`: a frame with the user's name for it, always under the others; what lies on it moves and is copied with it, and is scaled with it when they are a `group`): MFDs (always square, each its
   own default page in a vehicle and on foot: `Element.page`, `foot_page`), the blocks, single buttons, lamps, charts, the same values as numbers only (`number.*`), the instruments (`flight.*`), the computer (usage.rs, asked only while shown), more times (`time.*`), the game's other actions (interaction.rs `MORE`, lit where the telemetry knows the switch), the clock, the cards of session-info and the parts of the BIOMETRICS, PLAYER and WEAPONS pages (bio.rs, playerview.rs `part`, weaponsview.rs `one_weapons`), each as often as wanted; snapping, the `wide` template;
   fade.rs fades from one layer or tab to the other.
   devices.rs says hello to ScMon and asks for the phones and tablets a screen can be made for.
@@ -124,7 +124,7 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   player's setting, with the main window) only these are there until the user calls the main one. crt.rs the windows of screens go on with the
   game and off with it like an old television (`ends`), nowhere else: from one layer to the other they fade. In tests `settings::save` writes nothing.
   undo.rs undo and redo of the screens (every change goes through `apply_ops`; Z and Y, no Ctrl on
-  Windows, and two buttons).
+  Windows, and two buttons). Ctrl+C and Ctrl+V of the editor's elements are the user's exception to that (`canvas_keys`).
   emergency.rs the buttons of EJECT, SELF DESTRUCT and EMERGENCY EXIT: a yellow and black hazard frame, the same in every skin
   (the ejection seat is our own drawing).
   guides.rs the editor's guide lines and snapping. `keep_screen_on` (Windows): no screen saver; our windows then carry the

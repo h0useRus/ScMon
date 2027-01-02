@@ -49,6 +49,9 @@ pub fn write(s: &ScreenProfile) -> String {
                     if p.hide_title {
                         attr(o, "hideTitle", "true");
                     }
+                    if p.group {
+                        attr(o, "group", "true");
+                    }
                     area(o, &p.area);
                     o.push_str(">\n");
                     p.elements.iter().for_each(|e| element(o, "      ", e));
@@ -157,6 +160,7 @@ fn layout(n: Node) -> Result<ScreenLayout, String> {
                 items.push(ScreenItem::Panel(ScreenPanel {
                     title: string(c, "title"),
                     hide_title: matches!(c.attribute("hideTitle"), Some("true" | "1")),
+                    group: matches!(c.attribute("group"), Some("true" | "1")),
                     area: place(c)?,
                     elements: of(c, "Element").map(one).collect::<Result<_, _>>()?,
                 }));
@@ -258,6 +262,7 @@ mod tests {
                         ScreenItem::Panel(ScreenPanel {
                             title: "ACTIONS".into(),
                             hide_title: true,
+                            group: true,
                             area: element("").area,
                             elements: vec![element("ship.gear"), element("ship.power")],
                         }),
@@ -291,6 +296,7 @@ mod tests {
             panic!("the panel first");
         };
         assert_eq!((&a.title, a.elements.len()), (&b.title, 2));
+        assert!(a.hide_title && a.group);
         assert!((a.area.y - b.area.y).abs() < 1e-6);
         assert!(matches!(&back.layouts[0].items[1],
             ScreenItem::Element(e) if e.foot_page.as_deref() == Some("player")));
