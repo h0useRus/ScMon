@@ -46,13 +46,14 @@ pub enum Told {
     Destroyed(Wreck),
     /// Who died with which vehicle.
     Died(String, String),
-    /// A quantum target chosen: its id, in which vehicle.
-    Target(String, String),
+    /// A quantum target chosen: its id, the class and the id of the vehicle it was chosen in.
+    Target(String, String, String),
     /// A route to this id is being looked for.
     Routing(String),
     /// The name of where that route goes.
     RouteTo(String),
-    NoRoute,
+    /// The vehicle with this id has no route (the log tells it of other players' ones too).
+    NoRoute(String),
     TargetGone,
     /// The name of a place by its id.
     Point(String, String),
@@ -167,15 +168,17 @@ fn notice(line: &str) -> Option<Told> {
 
 fn quantum(line: &str) -> Option<Told> {
     if line.contains("Selected Quantum Target - Local>") {
-        let c =
-            re!(r"\| *([^|\[\]]+)\[\d+\]\|[^|]*\|.*has selected point (\d+) as").captures(line)?;
-        return Some(Told::Target(c[2].into(), map::strip_id(c[1].trim()).into()));
+        let c = re!(r"\| *([^|\[\]]+)\[(\d+)\]\|[^|]*\|.*has selected point (\d+) as")
+            .captures(line)?;
+        let class = map::strip_id(c[1].trim()).into();
+        return Some(Told::Target(c[3].into(), class, c[2].into()));
     }
     if line.contains("Arrived at Final Destination") {
         return Some(Told::TargetGone);
     }
     if line.contains("No Route loaded") {
-        return Some(Told::NoRoute);
+        let c = re!(r"\| *[^|\[\]]+\[(\d+)\]\|").captures(line)?;
+        return Some(Told::NoRoute(c[1].into()));
     }
     if let Some(c) =
         re!(r"while routing from .+? to (.+?)(?: Routing around)? Obstructing").captures(line)
@@ -194,7 +197,7 @@ struct Kept {
     /// The time of the last line about them, Unix ms: not taken twice from the same log.
     injuries_unix_ms: i64,
     /// Names of places by the game's id.
-    points: BTreeMap<String, String>,
+    points: BTreeMap<u64, String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +205,8 @@ struct Target {
     id: String,
     /// The class of the vehicle it was chosen in.
     ship: String,
+    /// The id of that vehicle.
+    vehicle: String,
     /// As known when the jump was planned: it does not change on the way.
     name: Option<String>,
     at: i64,
@@ -245,6 +250,14 @@ fn unhurt(health: Option<Gauge>) -> Option<bool> {
     health.filter(|h| h.max > 0.0).map(|h| h.max >= 99.9)
 }
 
+impl Target {
+    /// Whether the player's vehicle, of this class, is the one it was chosen in; an unknown one may be.
+    fn chosen_in(&self, class: &str) -> bool {
+        let class = map::strip_id(class);
+        class.is_empty() || class.eq_ignore_ascii_case(&self.ship)
+    }
+}
+
 impl Now {
     /// The injuries, as far as they agree with the health: none when it says that there are some
     /// the log did not tell of.
@@ -256,8 +269,7 @@ impl Now {
     /// The target chosen in a vehicle of this class: its name, if the log ever told it.
     pub fn target(&self, class: &str) -> Option<Option<Place>> {
         let t = self.target.as_ref()?;
-        let class = map::strip_id(class);
-        if !class.is_empty() && !class.eq_ignore_ascii_case(&t.ship) {
+        if !t.chosen_in(class) {
             return None;
         }
         Some(t.name.as_ref().map(|name| Place {
@@ -351,12 +363,13 @@ impl State {
         }
     }
 
-    /// Where the jump goes, or went to a moment ago.
-    pub fn target_name(&self, now: i64) -> Option<String> {
+    /// Where the jump of a vehicle of this class goes, or went to a moment ago.
+    pub fn target_name(&self, class: &str, now: i64) -> Option<String> {
         let s = self.lock();
         let last = s.last_target.as_ref();
         let last = last.filter(|(_, gone)| now - gone < SETTLED).map(|l| &l.0);
-        s.target.as_ref().or(last)?.name.clone()
+        let target = s.target.as_ref().or(last)?;
+        target.chosen_in(class).then(|| target.name.clone())?
     }
 
     /// Whether the player began to bleed since this was last asked.
@@ -400,7 +413,9 @@ impl Inner {
     }
 
     fn name(&mut self, id: String, name: String) {
-        let Some(kept) = self.kept() else { return };
+        let (Ok(id), Some(kept)) = (id.parse(), self.kept()) else {
+            return;
+        };
         kept.points.insert(id, name);
         // The game counts its ids up: the lowest are the oldest.
         while kept.points.len() > POINTS {
@@ -440,6 +455,9 @@ impl Inner {
             Told::Jurisdiction(name) => self.jurisdiction = Some(name),
             Told::Monitored(space) => self.monitored = Some(space),
             Told::Destroyed(wreck) => {
+                if self.target.as_ref().is_some_and(|t| t.vehicle == wreck.id) {
+                    self.target = None;
+                }
                 let me = self.me.as_ref().map(|(id, _)| id.as_str());
                 if me.is_some_and(|me| wreck.owner == me || wreck.driver == me) {
                     return Some(wreck);
@@ -455,10 +473,17 @@ impl Inner {
                     return self.wrecks.remove(i);
                 }
             }
-            Told::Target(id, ship) => {
-                let name = self.kept().and_then(|k| k.points.get(&id).cloned());
+            Told::Target(id, ship, vehicle) => {
+                let point = id.parse().ok();
+                let name = self.kept().and_then(|k| k.points.get(&point?).cloned());
                 self.routing = Some(id.clone());
-                self.target = Some(Target { id, ship, name, at });
+                self.target = Some(Target {
+                    id,
+                    ship,
+                    vehicle,
+                    name,
+                    at,
+                });
             }
             Told::Routing(id) => self.routing = Some(id),
             Told::RouteTo(name) => {
@@ -468,8 +493,14 @@ impl Inner {
                 }
                 self.name(id, name);
             }
-            Told::NoRoute => {
-                if self.target.as_ref().is_some_and(|t| at - t.at > ROUTED) {
+            Told::NoRoute(vehicle) => {
+                // Not about another point that was only looked at on the map.
+                let about = |t: &Target| {
+                    t.vehicle == vehicle
+                        && self.routing.as_ref() == Some(&t.id)
+                        && at - t.at > ROUTED
+                };
+                if self.target.as_ref().is_some_and(about) {
                     self.lose_target(at);
                 }
             }
@@ -723,13 +754,25 @@ mod tests {
         let other = route.replace("Everus Harbor", "Lorville");
         feed(&s, &[look, other]);
         assert_eq!(name(&s).as_deref(), Some("Everus Harbor"));
-        let none = |at| {
-            s.take(vec![(at, Told::NoRoute)], AT);
+        let none = |at, vehicle: &str| {
+            let line = format!(
+                "{T}<Failed to get starmap route data!> [ItemNavigation][CL][1] | AUTH | DRAK_Golem_OX_{vehicle}[{vehicle}]|CSCItemNavigation::GetStarmapRouteSegmentData|No Route loaded! [Team_CGP4][QuantumTravel]"
+            );
+            s.take(vec![(at, read(&line).unwrap().1)], AT);
             s.now().target(class).is_none()
         };
-        assert!(!none(AT + 500) && none(AT + 10_000));
-        assert_eq!(s.target_name(AT + 11_000).as_deref(), Some("Everus Harbor"));
-        assert_eq!(s.target_name(AT + 60_000), None);
+        let mine = "1000000001";
+        assert!(!none(AT + 10_000, mine), "about the one looked at");
+        feed(&s, &[target("900")]);
+        assert!(!none(AT + 500, mine) && !none(AT + 10_000, "1000000002"));
+        assert!(none(AT + 10_000, mine));
+        let name_at = |class, at| s.target_name(class, at);
+        assert_eq!(
+            name_at(class, AT + 11_000).as_deref(),
+            Some("Everus Harbor")
+        );
+        assert_eq!(name_at("DRAK_Corsair", AT + 11_000), None, "another ship");
+        assert_eq!(name_at(class, AT + 60_000), None);
         // The name is known the next time, also one of a place seen before.
         feed(&s, &[target("901")]);
         assert_eq!(name(&s).as_deref(), Some("Lorville"));
@@ -748,6 +791,25 @@ mod tests {
     }
 
     #[test]
+    fn the_target_goes_with_the_ship() {
+        let s = state();
+        feed(&s, &[me(), target("900"), destroyed("1001", "0", "50")]);
+        assert!(s.now().target("DRAK_Golem_OX").is_some(), "another one");
+        feed(&s, &[destroyed("1001", "0", "1000000001")]);
+        assert_eq!(s.now().target("DRAK_Golem_OX"), None);
+    }
+
+    #[test]
+    fn the_oldest_names_go_first() {
+        let s = state();
+        let point = |id: u64| (AT, Told::Point(id.to_string(), id.to_string()));
+        s.take((0..POINTS as u64).map(|i| point(900 + i)).collect(), AT);
+        s.take(vec![point(10_000)], AT);
+        let kept = &s.lock().kept["LIVE"].points;
+        assert!(kept.len() == POINTS && !kept.contains_key(&900) && kept.contains_key(&10_000));
+    }
+
+    #[test]
     fn kept_in_a_file() {
         let path = std::env::temp_dir().join(format!("scmon-gamelog-{}.json", std::process::id()));
         let kept = BTreeMap::from([(
@@ -758,7 +820,7 @@ mod tests {
                     ..Default::default()
                 },
                 injuries_unix_ms: 5,
-                points: BTreeMap::from([("900".into(), "Everus Harbor".into())]),
+                points: BTreeMap::from([(900, "Everus Harbor".into())]),
             },
         )]);
         write(&path, &kept).unwrap();

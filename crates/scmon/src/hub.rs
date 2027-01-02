@@ -324,7 +324,10 @@ impl Hub {
             if detail.is_none()
                 && matches!(kind, QuantumStarted | QuantumArrived | QuantumInterrupted)
             {
-                detail = self.gamelog.target_name(crate::now_ms());
+                let snap = self.snapshot();
+                let vehicle = snap.vehicle.and_then(|v| crate::map::vehicle(&v.value));
+                let class = vehicle.map(|v| v.class_name).unwrap_or_default();
+                detail = self.gamelog.target_name(&class, crate::now_ms());
             }
             self.emit(kind, EventSource::Derived, detail);
         }
