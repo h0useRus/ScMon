@@ -14,6 +14,8 @@ mod character;
 mod connect;
 mod crt;
 mod devices;
+#[cfg(windows)]
+mod directx;
 mod editor;
 mod emergency;
 mod fade;
@@ -97,7 +99,20 @@ include!("../../scmon/src/icon_art.rs");
 /// The desktop app; returns when its window closes.
 #[cfg(not(target_os = "android"))]
 pub fn run() -> eframe::Result {
-    if !platform::claim_instance() {
+    #[cfg(windows)]
+    let again = std::env::args().any(|a| a == directx::AGAIN);
+    #[cfg(not(windows))]
+    let again = false;
+    let mut first = platform::claim_instance();
+    // The copy that starts this one again is still closing.
+    for _ in 0..50 {
+        if first || !again {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        first = platform::claim_instance();
+    }
+    if !first {
         // Started by hand once more: the one that runs shows its main window.
         if std::env::args().any(|a| a == WITH_GAME) {
             platform::call_with_game();
@@ -123,27 +138,41 @@ pub fn run() -> eframe::Result {
         viewport = viewport.with_always_on_top();
     }
     // Started by ScMon with the game, it leaves the game the keyboard.
-    if by_scmon {
+    if by_scmon || again {
         viewport = viewport.with_active(false);
     }
     // Taking pictures, it leaves the keyboard to who works or plays meanwhile.
     if cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_SHOTS").is_some() {
         viewport = viewport.with_active(false);
     }
-    eframe::run_native(
-        APP_NAME,
-        eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        },
-        Box::new(move |cc| {
+    let run = |mut options: eframe::NativeOptions| {
+        options.viewport = viewport.clone();
+        let settings = settings.clone();
+        let start: eframe::AppCreator<'_> = Box::new(move |cc| {
+            #[cfg(windows)]
+            if let Some(state) = &cc.wgpu_render_state {
+                directx::watch(state);
+            }
             let mut app = app::CoPilot::new(cc, settings);
             if by_scmon {
                 app.start_by_scmon(screens);
             }
             Ok(Box::new(app))
-        }),
-    )
+        });
+        eframe::run_native(APP_NAME, options, start)
+    };
+    #[cfg(windows)]
+    if !std::env::args().any(|a| a == directx::OPENGL) {
+        match run(directx::options()) {
+            // No window came up: this computer has no DirectX 12 that will do.
+            Err(eframe::Error::Wgpu(_)) => {}
+            done => return done,
+        }
+    }
+    run(eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    })
 }
 
 #[cfg(test)]

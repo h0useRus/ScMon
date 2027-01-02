@@ -2,7 +2,7 @@
 
 #[cfg(windows)]
 pub fn claim_instance() -> bool {
-    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::core::HSTRING;
     // Several record the promo picture at once (tools/promo).
@@ -16,8 +16,15 @@ pub fn claim_instance() -> bool {
     });
     // SAFETY: plain kernel object call; the handle lives as long as the process.
     unsafe {
-        let m = CreateMutexW(None, false, &name);
-        m.is_err() || GetLastError() != ERROR_ALREADY_EXISTS
+        let Ok(m) = CreateMutexW(None, false, &name) else {
+            return true;
+        };
+        let taken = GetLastError() == ERROR_ALREADY_EXISTS;
+        if taken {
+            // Held here too, the name would stay taken when the other copy ends.
+            let _ = CloseHandle(m);
+        }
+        !taken
     }
 }
 
