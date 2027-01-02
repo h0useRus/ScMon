@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use scmon_client::Error;
 use scmon_model::{
-    CloseAt, GameStateGroup, OpenScreen, RunAt, SCREEN_SCALES, ScreenDevice, ScreenElement,
-    ScreenEntry, ScreenItem, ScreenLayout, ScreenMode, ScreenProfile, ScreenSource, ScreensNow,
+    CloseAt, GameStateGroup, OpenScreen, RunAt, SCREEN_SCALES, SCREEN_SIDES, ScreenDevice,
+    ScreenElement, ScreenEntry, ScreenItem, ScreenLayout, ScreenMode, ScreenProfile, ScreenSource,
+    ScreensNow,
 };
 
 use crate::canvas::{Canvas, Edit, Element, PANEL};
@@ -33,6 +34,17 @@ pub struct Layer {
     pub canvas: Canvas,
 }
 
+/// The canvases of a screen as they were before its size changed. They say nothing of the screen
+/// itself: two with others are the same.
+#[derive(Debug, Clone, Default)]
+pub struct Before(Option<Vec<Canvas>>);
+
+impl PartialEq for Before {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// What a screen's file says.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Body {
@@ -46,6 +58,9 @@ pub struct Body {
     pub scale: Option<f32>,
     /// The size and scale a change of the size is measured by, so that there and back is the same.
     pub base: Option<([f32; 2], f32)>,
+    /// What each change of the size starts from: an MFD stays square, and would get smaller with
+    /// every one.
+    pub before: Before,
     pub mode: ScreenMode,
     pub on_top: Option<bool>,
     pub run_at: RunAt,
@@ -190,6 +205,7 @@ impl Body {
             size,
             scale: s.scale,
             base: Some((size, scale)),
+            before: Before::default(),
             mode: s.mode,
             on_top: s.always_on_top,
             run_at: s.run_at,
@@ -259,7 +275,7 @@ impl Body {
 
     /// All that is on it gets larger or smaller with it, also the letters.
     pub fn resize(&mut self, to: [f32; 2]) {
-        let (least, most) = crate::canvas::SIDES;
+        let (least, most) = SCREEN_SIDES;
         let now = (self.size, self.scale.unwrap_or(1.0));
         let (from, scale) = *self.base.get_or_insert(now);
         self.size = to.map(|v| v.round().clamp(least, most));
@@ -271,9 +287,13 @@ impl Body {
         let to = to.clamp(SCREEN_SCALES.0, SCREEN_SCALES.1);
         self.scale = ((to - 1.0).abs() > 1e-4).then_some(to);
         let room = self.room();
-        for l in &mut self.layers {
+        let now = || self.layers.iter().map(|l| l.canvas.clone()).collect();
+        let before = self.before.0.take().unwrap_or_else(now);
+        for (l, c) in self.layers.iter_mut().zip(&before) {
+            l.canvas = c.clone();
             l.canvas.scale_to(room);
         }
+        self.before.0 = Some(before);
     }
 
     /// The id of a new layer.
@@ -284,6 +304,14 @@ impl Body {
     }
 
     fn apply(&mut self, op: Op, key: &str) {
+        if let Op::Canvas(..)
+        | Op::AddLayer(..)
+        | Op::CopyLayer(..)
+        | Op::RemoveLayer(_)
+        | Op::MoveLayer(..) = op
+        {
+            self.before = Before::default();
+        }
         match op {
             Op::Canvas(at, edit) => {
                 if let Some(l) = self.layers.get_mut(at.l) {
@@ -371,6 +399,15 @@ impl Board {
         })
     }
 
+    /// Gives one just read another key.
+    fn call(&mut self, key: String) {
+        for (i, l) in self.body.layers.iter_mut().enumerate() {
+            l.id = format!("{key}/{i}");
+        }
+        self.saved = Some(self.body.clone());
+        self.key = key;
+    }
+
     /// Changed since it was saved.
     pub fn dirty(&self) -> bool {
         self.saved.as_ref() != Some(&self.body)
@@ -393,6 +430,22 @@ impl Board {
     }
 }
 
+/// What another list of ScMon changed.
+#[derive(Debug, Default, PartialEq)]
+pub struct Taken {
+    /// The ids of the layers that are others now, or gone.
+    pub layers: Vec<String>,
+    /// The keys of their screens.
+    pub boards: Vec<String>,
+}
+
+impl Taken {
+    fn add(&mut self, b: Board) {
+        self.layers.extend(b.body.layers.into_iter().map(|l| l.id));
+        self.boards.push(b.key);
+    }
+}
+
 /// Where the windows of the screens are, by their files.
 pub type Places = Vec<(String, [f32; 4])>;
 
@@ -406,8 +459,9 @@ pub enum Answer {
     Deleted(String, Result<(), Error>),
     /// A screen opened or closed by hand.
     Told(Result<(), Error>),
-    /// The screens of before are with ScMon: the places of their windows, and the tab to show.
-    Imported(Result<(Places, String), Error>),
+    /// The screens of before are with ScMon: the places of their windows, the tab to show,
+    /// and the names of those it does not take.
+    Imported(Result<(Places, String, Vec<String>), Error>),
 }
 
 /// So long windows stay as they are without an answer from ScMon: it may only restart.
@@ -547,40 +601,48 @@ impl Boards {
         At { b, l: l.min(last) }
     }
 
-    /// Takes over the list of ScMon. What is changed here stays; the ids of the layers that are
-    /// others now come back.
-    pub fn take(&mut self, entries: Vec<ScreenEntry>) -> Vec<String> {
-        let mut gone = Vec::new();
+    /// Takes over the list of ScMon. What is changed here stays.
+    pub fn take(&mut self, entries: Vec<ScreenEntry>) -> Taken {
+        let mut gone = Taken::default();
         self.broken = entries
             .iter()
             .filter_map(|e| Some((e.file.clone(), e.error.clone()?)))
             .collect();
         let mut old = std::mem::take(&mut self.list);
         for e in &entries {
-            let Some(mut new) = Board::of(e) else {
-                continue;
-            };
+            let new = Board::of(e);
             let was = old.iter().position(|o| o.file == e.file);
             let Some(mut was) = was.map(|i| old.remove(i)) else {
+                let Some(mut new) = new else {
+                    continue;
+                };
+                // One that lost its file still has the key.
+                if old.iter().chain(&self.list).any(|o| o.key == new.key) {
+                    self.made += 1;
+                    new.call(format!("new:{}", self.made));
+                }
                 self.list.push(new);
                 continue;
             };
-            if was.revision == new.revision {
+            if was.revision == e.revision {
                 self.list.push(was);
                 continue;
             }
+            // Also when the file cannot be read just now.
             if was.dirty() {
-                was.theirs = Some(new.revision);
+                // The player was told of another change, not of this one.
+                if was.theirs.as_ref().is_some_and(|t| *t != e.revision) {
+                    was.warned = false;
+                }
+                was.theirs = Some(e.revision.clone());
                 self.list.push(was);
                 continue;
             }
-            new.key = was.key;
-            for (i, l) in new.body.layers.iter_mut().enumerate() {
-                l.id = format!("{}/{i}", new.key);
+            if let Some(mut new) = new {
+                new.call(was.key.clone());
+                self.list.push(new);
             }
-            new.saved = Some(new.body.clone());
-            gone.extend(was.body.layers.into_iter().map(|l| l.id));
-            self.list.push(new);
+            gone.add(was);
         }
         // Changed here, but the file is gone: it can be saved again.
         for mut b in old {
@@ -591,7 +653,7 @@ impl Boards {
                 (b.theirs, b.warned) = (None, false);
                 self.list.push(b);
             } else {
-                gone.extend(b.body.layers.into_iter().map(|l| l.id));
+                gone.add(b);
             }
         }
         gone
@@ -621,9 +683,10 @@ impl Boards {
         key
     }
 
-    /// A name that no screen has.
+    /// A name that no screen of the player's has.
     pub fn free_name(&self, name: &str) -> String {
-        let taken = |n: &String| self.list.iter().any(|b| b.body.name == *n);
+        let own = || self.list.iter().filter(|b| !b.built_in);
+        let taken = |n: &String| own().any(|b| b.body.name == *n);
         std::iter::once(name.to_string())
             .chain((2..).map(|i| format!("{name} {i}")))
             .find(|n| !taken(n))
@@ -651,9 +714,10 @@ impl Boards {
         }
     }
 
-    /// New ones to which nothing was done go.
-    pub fn drop_untouched(&mut self) {
-        let same = |b: &Board| b.saved.is_none() && b.first.as_ref() == Some(&b.body);
+    /// New ones to which nothing was done go, but for that of this key.
+    pub fn drop_untouched(&mut self, but: &str) {
+        let same =
+            |b: &Board| b.key != but && b.saved.is_none() && b.first.as_ref() == Some(&b.body);
         self.list.retain(|b| !same(b));
     }
 
@@ -790,6 +854,21 @@ pub mod tests {
     }
 
     #[test]
+    fn an_mfd_has_its_size_again() {
+        let c = Canvas::built_in("mfds").unwrap();
+        let mut b = Body::of(&body("A", std::slice::from_ref(&c)).profile(), "A");
+        let first = b.clone();
+        let [w, h] = b.size;
+        // Each side by itself, as it is typed, and a display on its side.
+        for to in [[w * 2.0, h], [w * 2.0, h * 2.0], [h, w], [w, h]] {
+            b.apply(Op::Size(0, to), "A");
+        }
+        assert_eq!(b, first);
+        b.apply(Op::Size(0, [200.0, 1000.0]), "A");
+        assert_eq!(b.size, [200.0, 1000.0], "a narrow strip");
+    }
+
+    #[test]
     fn scmon_says_what_is_shown() {
         let mut bs = Boards {
             here: true,
@@ -841,12 +920,28 @@ pub mod tests {
         let mut other = a.clone();
         other.name = "Theirs".into();
         let gone = bs.take(vec![entry("a", "2", &other), entry("b", "2", &other)]);
-        assert_eq!(gone, ["b/0"]);
+        assert_eq!(
+            (&*gone.layers, &*gone.boards),
+            (&["b/0".to_string()][..], &["b".to_string()][..])
+        );
         assert_eq!(bs.list[0].body.name, "Mine");
         assert_eq!(
             (&*bs.list[1].body.name, &*bs.list[0].revision),
             ("Theirs", "1")
         );
+        // Told of that change; of the next one not yet. A file that cannot be read is one too.
+        bs.list[0].warned = true;
+        bs.take(vec![entry("a", "2", &other), entry("b", "2", &other)]);
+        assert!(bs.list[0].warned);
+        let broken = ScreenEntry {
+            file: "a".into(),
+            revision: "2b".into(),
+            error: Some("a tag is open".into()),
+            ..Default::default()
+        };
+        bs.take(vec![broken, entry("b", "2", &other)]);
+        assert!(!bs.list[0].warned && bs.list[0].file == "a");
+        assert_eq!(bs.list[0].theirs.as_deref(), Some("2b"));
         // Saved, changed again during that.
         let sent = bs.list[0].body.clone();
         bs.apply(Op::Rename(0, "More".into()));
@@ -859,6 +954,13 @@ pub mod tests {
         bs.take(Vec::new());
         assert_eq!(bs.list.len(), 1);
         assert!(bs.list[0].file.is_empty() && bs.dirty());
+        // The file is there again: another screen, and both can be chosen.
+        bs.take(vec![entry("a", "4", &a)]);
+        let keys: Vec<&str> = bs.list.iter().map(|b| &*b.key).collect();
+        assert!(keys.len() == 2 && keys[0] != keys[1], "{keys:?}");
+        assert_ne!(bs.list[0].body.layers[0].id, bs.list[1].body.layers[0].id);
+        bs.take(Vec::new());
+        assert_eq!(bs.list.len(), 1);
         bs.revert();
         assert!(bs.list.is_empty());
     }

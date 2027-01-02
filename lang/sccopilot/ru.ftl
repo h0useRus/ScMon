@@ -111,6 +111,7 @@ screens-open = Что сейчас открыто
 screens-no-tab = В этом окне нет открытых экранов
 screens-no-tab-hint = Откройте экран кнопкой со списком экранов наверху или создайте новый.
 screens-unsaved = Ещё не сохранено
+screens-left = Эти экраны не удалось перенести: { $names }. Их старые файлы остались.
 screens-discard = Не сохранять
 scmon-too-old = Этот SC Monitor слишком старый для этого SC Co-Pilot: обновите его.
 canvas-new = Новый экран

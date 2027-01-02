@@ -113,8 +113,17 @@ impl CoPilot {
                 self.name_built_in(&mut list);
                 self.boards.asking = false;
                 self.boards.have = Some(revision);
-                for id in self.boards.take(list) {
-                    self.forget_pages(&id);
+                let gone = self.boards.take(list);
+                for id in &gone.layers {
+                    self.forget_pages(id);
+                }
+                // A step back would bring the file's version of before.
+                for key in &gone.boards {
+                    self.changes.forget(key);
+                }
+                if self.editing && self.edited_at().is_none() {
+                    self.editor.let_go();
+                    self.edit_first();
                 }
             }
             Answer::List(_, Err(e)) => {
@@ -133,7 +142,7 @@ impl CoPilot {
             }
             Answer::Saved(key, _, Err(e)) => {
                 self.boards.saving = false;
-                self.leave = None;
+                self.stay();
                 let new = self.boards.find(&key);
                 let new = new.is_none_or(|b| self.boards.list[b].file.is_empty());
                 if refused(&e, "changed") {
@@ -161,7 +170,7 @@ impl CoPilot {
             }
             Answer::Told(Err(e)) => self.say_error(&e),
             Answer::Told(Ok(())) => {}
-            Answer::Imported(Ok((places, tab))) => {
+            Answer::Imported(Ok((places, tab, left))) => {
                 self.boards.importing = false;
                 for (file, rect) in places {
                     self.settings.windows.entry(file).or_default().rect = Some(rect);
@@ -170,6 +179,11 @@ impl CoPilot {
                 self.settings.layout = None;
                 self.settings.page = tab;
                 settings::save(&self.settings);
+                if !left.is_empty() {
+                    let args = [("names", left.join(", ").into())];
+                    let text = self.i18n.trf("screens-left", &args);
+                    self.toast = Some((text, col::warn(), Instant::now()));
+                }
             }
             Answer::Imported(Err(e)) => {
                 self.boards.importing = false;
@@ -203,10 +217,10 @@ impl CoPilot {
     }
 
     fn say_error(&mut self, e: &Error) {
-        let access = matches!(e, Error::Api { status, error }
-            if *status == 401 || error.error == "insufficient_scope");
+        let out = matches!(e, Error::Api { status: 401, .. });
+        let access = out || refused(e, "insufficient_scope");
         if access {
-            self.refused = true;
+            self.refused = self.needs_token(out);
         }
         let text = match access {
             true => self.tr("toast-no-access"),
@@ -346,7 +360,7 @@ impl CoPilot {
             let come: Vec<_> = profiles::predefined().into_iter().map(|(_, l)| l).collect();
             let name = |k: &str| names.get(k).cloned().unwrap_or_else(|| k.to_string());
             let all = import::all(&old, &active, &come, name);
-            let mut places = Vec::new();
+            let (mut places, mut left) = (Vec::new(), Vec::new());
             // The first one of the profile that was in use.
             let mut tab = String::new();
             for i in &all {
@@ -359,10 +373,12 @@ impl CoPilot {
                         }
                         places.extend(i.window.map(|w| (file, w)));
                     }
+                    // One that ScMon does not take keeps none of the others back.
+                    Err(Error::Api { status: 400, .. }) => left.push(i.file.clone()),
                     Err(e) => return Answer::Imported(Err(e)),
                 }
             }
-            Answer::Imported(Ok((places, tab)))
+            Answer::Imported(Ok((places, tab, left)))
         });
     }
 

@@ -64,13 +64,17 @@ pub async fn states() -> Json<Vec<GameStateGroup>> {
 }
 
 fn by_hand(c: &Ctx, file: &str, open: bool) -> Result<StatusCode, Fail> {
-    match c.hub.stage.by_hand(file, open) {
-        true => Ok(StatusCode::NO_CONTENT),
-        false => Err(Refused::Unknown.into()),
+    let source = c.hub.stage.by_hand(file, open).ok_or(Refused::Unknown)?;
+    // Somebody has to show a window.
+    let window = open && source != ScreenSource::Tab;
+    if window && !cfg!(test) && !c.hub.dashboards.copilot_here(crate::now_ms()) {
+        crate::tray::start_copilot(&["--screens"]);
     }
+    Ok(StatusCode::NO_CONTENT)
 }
 
-/// Opens a screen of this computer now, until its `close_at`.
+/// Opens a screen of this computer now, until its `close_at`. SC Co-Pilot is started for one in a
+/// window of its own; a tab is there when its main window is.
 #[utoipa::path(post, path = "/screens/{file}/open", tag = "Screens",
     params(("file" = String, Path, description = "As in `/screens`")),
     responses((status = 204), (status = 404, body = ApiError)))]

@@ -116,8 +116,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   fade.rs fades from one layer or tab to the other.
   devices.rs says hello to ScMon and asks for the phones and tablets a screen can be made for.
   presence.rs without the main window (Windows: cloaked, since eframe draws a hidden root only ten times a second) and closing
-  at once when ScMon says that the game is left (`game_running`, never the telemetry alone); started by ScMon for screens in windows (`--with-game`) only these are
-  there until the user calls the main one. crt.rs the windows of screens go on with the
+  at once when ScMon says that the game is left (`game_running`, never the telemetry alone); started by ScMon for screens in windows (`--screens`; `--with-game` = the
+  player's setting, with the main window) only these are there until the user calls the main one. crt.rs the windows of screens go on with the
   game and off with it like an old television (`ends`), nowhere else: from one layer to the other they fade. In tests `settings::save` writes nothing.
   undo.rs undo and redo of the screens (every change goes through `apply_ops`; Z and Y, no Ctrl on
   Windows, and two buttons).
@@ -169,8 +169,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   StarDeck icons may not be reused).
   Android (phone and tablet; lib.rs holds the app, main.rs only starts it on the desktop): android.rs the activity
   (NativeActivity, no Java), `crate::MOBILE`, `platform::phone()` (under 600 dp). mobile.rs the one screen ScMon has for the device, without bars and
-  without the editor (the red actions need a second tap, `Do::Arm`, and only the tablet, and who puts one
-  of them on a screen, asks ScMon for the emergency scope, `ask_emergency`: the companion grant never has it). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
+  without the editor (the red actions need a second tap, `Do::Arm`, and only who puts one
+  of them on a screen asks ScMon for the emergency scope, `ask_emergency`: the companion grant never has it). connect.rs finds ScMon on the local network or takes a typed address; a token goes only to the
   address that gave it (`Settings::use_scmon`; a computer's name can be claimed by anyone), earlier ones are kept, and only after ScMon proved itself:
   `/oauth/identity`, an HMAC with the token's `identity_key` over a nonce and the address reached; client identity.rs).
 - LAN discovery: UDP on the API port (scmon-model discovery.rs the datagram, scmon discovery.rs answers only with

@@ -85,25 +85,25 @@ pub fn all(
 /// tabs that were never there at the same time.
 fn one(l: &Layout, name: &impl Fn(&str) -> String) -> Vec<(ScreenProfile, Option<[f32; 4]>)> {
     let called = |s: &Screen| match s.builtin_key() {
-        Some(key) if s.name.is_empty() => name(key),
-        _ if s.name.is_empty() => name("screen-new"),
-        _ => s.name.clone(),
+        Some(key) if s.name.trim().is_empty() => name(key),
+        _ if s.name.trim().is_empty() => name("screen-new"),
+        _ => short(&s.name),
     };
     if let Some(d) = &l.device {
         let all: Vec<&Screen> = l.screens.iter().collect();
         let screen = ScreenProfile {
-            name: match d.name.is_empty() {
+            name: match d.name.trim().is_empty() {
                 true => name(if d.phone {
                     "device-phone"
                 } else {
                     "device-tablet"
                 }),
-                false => d.name.clone(),
+                false => short(&d.name),
             },
             source: ScreenSource::Application,
             device: (!d.id.is_empty()).then(|| ScreenDevice {
                 id: d.id.clone(),
-                name: d.name.clone(),
+                name: short(&d.name),
             }),
             width: d.size[0],
             height: d.size[1],
@@ -170,7 +170,7 @@ fn layouts(all: &[&Screen], called: &impl Fn(&Screen) -> String) -> ScreenProfil
     // One shape for all of them: each is as large as it can be in it.
     let [width, height] = all[first].canvas.size;
     ScreenProfile {
-        name: names.join(" + "),
+        name: short(&names.join(" + ")),
         width,
         height,
         layouts: order()
@@ -186,6 +186,16 @@ fn layouts(all: &[&Screen], called: &impl Fn(&Screen) -> String) -> ScreenProfil
             .collect(),
         ..Default::default()
     }
+}
+
+/// A name as ScMon takes it: there was no limit before.
+fn short(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).collect();
+    if name.chars().count() <= 60 {
+        return name;
+    }
+    let cut: String = name.chars().take(59).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// `rect` as a part of `on`, never a hair beyond it.
@@ -222,7 +232,7 @@ pub fn items(c: &Canvas, size: [f32; 2]) -> Vec<ScreenItem> {
     // The panels are under the rest, one on another over it.
     let panels = c.elements.iter().filter(|e| e.kind == PANEL).map(|p| {
         ScreenItem::Panel(ScreenPanel {
-            title: p.title.clone(),
+            title: short(&p.title),
             area: part(at(p.rect), whole),
             elements: on(p.id).map(|e| element(e, at(p.rect))).collect(),
         })
@@ -310,6 +320,26 @@ mod tests {
             let off = (0..4).map(|k| (a.1[k] - b.1[k]).abs()).fold(0.0, f32::max);
             assert!(a.0 == b.0 && off < 0.05, "{a:?} {b:?}");
         }
+    }
+
+    #[test]
+    fn long_names_are_cut() {
+        let one = |n: u32| {
+            let places = Places::default();
+            on_display(
+                &format!("{n} {}", "long ".repeat(40)),
+                [2608.0, 720.0],
+                places,
+            )
+        };
+        let l = Layout {
+            screens: (0..4).map(one).collect(),
+            ..Default::default()
+        };
+        // Each is looked at as ScMon does.
+        assert!(!import(&[("Mine", l)], "Mine").is_empty());
+        assert_eq!(short("a\tb"), "ab");
+        assert_eq!(short(&"я".repeat(61)).chars().count(), 60);
     }
 
     #[test]

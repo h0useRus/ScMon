@@ -20,6 +20,8 @@ pub enum Leave {
     Done,
     /// The main window closes.
     Close,
+    /// The settings name another ScMon.
+    Settings,
 }
 
 /// A question over the editor.
@@ -81,13 +83,20 @@ impl CoPilot {
         let Some(b) = self.boards.list.get(at.b) else {
             return;
         };
-        // One that comes with ScMon stays as it is: a copy of it is changed.
+        // One that comes with ScMon stays as it is: a copy of it is changed. One only looked at
+        // goes with the next.
         let key = match b.built_in {
             true => {
-                let body = b.body.clone();
+                let mut body = b.body.clone();
+                self.boards.drop_untouched("");
+                body.name = self.boards.free_name(&body.name);
                 self.boards.add_for_now(body)
             }
-            false => b.key.clone(),
+            false => {
+                let key = b.key.clone();
+                self.boards.drop_untouched(&key);
+                key
+            }
         };
         self.edit_at = (key, at.l);
         self.editor.let_go();
@@ -135,7 +144,7 @@ impl CoPilot {
     /// Asks what to do with the changes that are not saved; `false`: there are none.
     pub(crate) fn leave_asked(&mut self, what: Leave) -> bool {
         // A copy made only by opening the editor is no work to lose.
-        self.boards.drop_untouched();
+        self.boards.drop_untouched("");
         let asks = self.boards.dirty();
         if asks {
             self.dialog = Some(Dialog::Leave(what));
@@ -156,11 +165,21 @@ impl CoPilot {
             self.settings.page = self.boards.list[b].file.clone();
             crate::settings::save(&self.settings);
         }
-        if what == Leave::Close {
-            let root = egui::ViewportId::ROOT;
-            let ctx = &self.cmd.ctx;
-            ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Close);
+        match what {
+            Leave::Done => {}
+            Leave::Close => {
+                let root = egui::ViewportId::ROOT;
+                let ctx = &self.cmd.ctx;
+                ctx.send_viewport_cmd_to(root, egui::ViewportCommand::Close);
+            }
+            Leave::Settings => self.save_draft(),
         }
+    }
+
+    /// The editor is not left after all, nor the app.
+    pub(crate) fn stay(&mut self) {
+        self.leave = None;
+        self.presence.quit = false;
     }
 
     // ------------------------------------------------------------------- changes
@@ -198,10 +217,33 @@ impl CoPilot {
                 self.editor.let_go();
             }
             self.changes.keep(&key, before, &op, Instant::now());
+            self.place_again(b, &op);
             if emergency && !self.may_emergency() {
                 self.ask_emergency();
             }
         }
+    }
+
+    /// What the player chooses here counts more than where a window was moved by hand.
+    fn place_again(&mut self, b: usize, op: &Op) {
+        let board = &self.boards.list[b];
+        let Some(own) = self.settings.windows.get_mut(&board.file) else {
+            return;
+        };
+        let was = own.clone();
+        match op {
+            Op::Source(..) => (own.rect, own.on_top) = (None, None),
+            Op::Size(..) | Op::Mode(..) => own.rect = None,
+            Op::OnTop(..) => own.on_top = None,
+            _ => return,
+        }
+        if *own == was {
+            return;
+        }
+        if own.rect != was.rect {
+            self.windows.renew(&board.key);
+        }
+        crate::settings::save(&self.settings);
     }
 
     fn one_layer(&self, name: String, canvas: Canvas) -> Body {
@@ -257,6 +299,14 @@ impl CoPilot {
 
     // --------------------------------------------------------------------- words
 
+    /// The displays a screen can be on: those of ScMon's computer, known only there.
+    fn displays(&self) -> Vec<crate::platform::Monitor> {
+        match self.boards.here {
+            true => crate::platform::monitors(),
+            false => Vec::new(),
+        }
+    }
+
     /// Where a screen is shown.
     pub(crate) fn place_of(&self, source: ScreenSource, monitor: Option<[i32; 4]>) -> String {
         match (source, monitor) {
@@ -264,11 +314,11 @@ impl CoPilot {
             (ScreenSource::Window, _) => self.tr("source-window"),
             (ScreenSource::Monitor, Some([.., w, h])) => {
                 let size = format!("{w} × {h}");
-                let all = crate::platform::monitors();
+                let all = self.displays();
                 let n = all.iter().position(|m| Some(pixels(m)) == monitor);
                 // Two of a size are told apart by their number, from left to right.
                 let Some(n) = n else {
-                    // Linux does not tell which there are.
+                    // Linux does not tell which there are, nor does another computer.
                     if all.is_empty() {
                         return size;
                     }
@@ -565,7 +615,7 @@ impl CoPilot {
         monitor: Option<[i32; 4]>,
     ) -> Option<(ScreenSource, Option<[i32; 4]>)> {
         let mut all = vec![(ScreenSource::Tab, None), (ScreenSource::Window, None)];
-        let displays = crate::platform::monitors();
+        let displays = self.displays();
         all.extend(
             displays
                 .iter()
@@ -694,7 +744,7 @@ impl CoPilot {
     /// The size, by hand or as one of the displays.
     fn board_size(&mut self, ui: &mut egui::Ui, b: usize, body: &Body, ops: &mut Vec<Op>) {
         let mut size = self.editor.size.unwrap_or(body.size);
-        let (least, most) = crate::canvas::SIDES;
+        let (least, most) = scmon_model::SCREEN_SIDES;
         ui.horizontal(|ui| {
             let value = |v| {
                 egui::DragValue::new(v)
@@ -718,7 +768,7 @@ impl CoPilot {
         if body.source != ScreenSource::Application {
             ui.horizontal_wrapped(|ui| {
                 let mut sizes: Vec<[f32; 2]> = Vec::new();
-                for m in crate::platform::monitors() {
+                for m in self.displays() {
                     let size = [m.rect[2], m.rect[3]];
                     if !sizes.contains(&size) {
                         sizes.push(size);
@@ -925,7 +975,7 @@ impl CoPilot {
             });
         let cancel = !open || ctx.input(|i| i.key_pressed(egui::Key::Escape));
         match (pressed, d) {
-            _ if cancel => self.leave = None,
+            _ if cancel => self.stay(),
             (None, d) => self.dialog = Some(d),
             (Some(0), Dialog::File(key, file)) => {
                 // It stays until the file is there: the name may be taken.
@@ -958,7 +1008,7 @@ impl CoPilot {
                 }
                 self.left_editor(what);
             }
-            _ => self.leave = None,
+            _ => self.stay(),
         }
     }
 }
@@ -1050,5 +1100,75 @@ mod tests {
         assert_eq!(app.edited_at(), Some(at(3)));
         app.apply_ops(vec![Op::RemoveLayer(at(3))]);
         assert_eq!(app.edited_at(), Some(at(2)));
+    }
+
+    #[test]
+    fn looking_at_those_of_scmon_leaves_nothing() {
+        let mut app = app();
+        let entry = |file: &str| ScreenEntry {
+            file: file.into(),
+            built_in: true,
+            screen: Some(empty_profile(file)),
+            ..Default::default()
+        };
+        app.boards.take(vec![entry("@phone"), entry("@tablet")]);
+        app.start_editing();
+        for file in ["@phone", "@tablet", "@phone"] {
+            let b = app.boards.list.iter().position(|b| b.file == file);
+            app.edit(At {
+                b: b.unwrap(),
+                l: 0,
+            });
+            assert_eq!(app.boards.list.len(), 3);
+            let at = app.edited_at().unwrap();
+            assert_eq!(app.boards.list[at.b].body.name, file);
+        }
+        // A click on its own layer keeps it.
+        app.edit(app.edited_at().unwrap());
+        assert_eq!(app.boards.list.len(), 3);
+    }
+
+    #[test]
+    fn what_is_chosen_here_counts_more_than_a_window_moved_by_hand() {
+        let mut app = app();
+        with_boards(&mut app, &[body("A", &[Canvas::new([800.0, 600.0])])]);
+        let moved = crate::settings::WindowPlace {
+            rect: Some([1.0, 2.0, 300.0, 400.0]),
+            on_top: Some(true),
+        };
+        let own = |app: &CoPilot| {
+            let w = &app.settings.windows["A"];
+            (w.rect.is_some(), w.on_top.is_some())
+        };
+        let mut after = |op: Op| {
+            app.settings.windows.insert("A".into(), moved.clone());
+            app.apply_ops(vec![op]);
+            own(&app)
+        };
+        assert_eq!(after(Op::Rename(0, "B".into())), (true, true));
+        assert_eq!(after(Op::OnTop(0, false)), (true, false));
+        assert_eq!(after(Op::Size(0, [700.0, 500.0])), (false, true));
+        let there = Op::Source(0, ScreenSource::Monitor, Some([0, 0, 800, 600]));
+        assert_eq!(after(there), (false, false));
+    }
+
+    #[test]
+    fn another_scmon_waits_for_the_answer_about_unsaved_screens() {
+        let mut app = app();
+        with_boards(&mut app, &[body("A", &[Canvas::new([800.0, 600.0])])]);
+        app.start_editing();
+        app.apply_ops(vec![Op::Rename(0, "B".into())]);
+        app.open_settings();
+        app.draft.url = "http://127.0.0.1:1".into();
+        app.presence.quit = true;
+        assert!(app.leave_asked(Leave::Settings));
+        // Cancelled: all is as it was, and closing the main window later is not the end.
+        app.stay();
+        assert!(app.editing && app.boards.dirty() && !app.presence.quit);
+        assert_ne!(app.settings.url, app.draft.url);
+        app.boards.revert();
+        app.left_editor(Leave::Settings);
+        assert!(!app.editing && app.boards.list.is_empty());
+        assert_eq!(app.settings.url, app.draft.url);
     }
 }

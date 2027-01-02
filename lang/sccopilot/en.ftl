@@ -111,6 +111,7 @@ screens-open = What is open now
 screens-no-tab = No screen is open in this window
 screens-no-tab-hint = Open one with the button for the screens at the top, or make a new one.
 screens-unsaved = Not saved yet
+screens-left = These screens could not be taken over: { $names }. Their old files stay.
 screens-discard = Do not save
 scmon-too-old = This SC Monitor is too old for this SC Co-Pilot: update it.
 canvas-new = New screen

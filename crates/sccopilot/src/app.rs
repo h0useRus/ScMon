@@ -257,7 +257,7 @@ pub struct CoPilot {
     /// The search for ScMon on the local network (phones and tablets).
     pub finder: crate::connect::Finder,
     pub show_settings: bool,
-    draft: Settings,
+    pub(crate) draft: Settings,
     fullscreen: bool,
     skin: crate::skin::Switcher,
     /// Renders every skin to files (`SCCOPILOT_PREVIEW=folder`).
@@ -476,9 +476,9 @@ impl CoPilot {
             self.name_device();
         }
         let own = self.settings.device_id.clone();
-        // EJECT, SELF DESTRUCT and EMERGENCY EXIT: a tablet has them, else only who put them on a
-        // canvas asks for them. The player sees this right in ScMon's request.
-        let emergency = crate::MOBILE && !crate::platform::phone() || self.has_emergency();
+        // EJECT, SELF DESTRUCT and EMERGENCY EXIT: only who put them on a screen asks for them. The
+        // player sees this right in ScMon's request.
+        let emergency = self.has_emergency();
         let (tx, rx) = mpsc::channel();
         let (base, cancel, ctx) = (
             self.settings.url.clone(),
@@ -518,6 +518,13 @@ impl CoPilot {
     fn given(&self) -> bool {
         scmon_client::token_scopes(&self.settings.token)
             .is_some_and(|l| l.iter().any(|s| s == EMERGENCY))
+    }
+
+    /// Whether ScMon's refusal calls for another token; `out`: it does not take this one at all. A
+    /// right the player left out of a token they gave is no reason: ScCoPilot's own would have it,
+    /// and not the emergency actions.
+    pub(crate) fn needs_token(&self, out: bool) -> bool {
+        out || !(self.given() && self.own_possible())
     }
 
     /// Asks the player for that right, in ScMon's window.
@@ -670,9 +677,7 @@ impl CoPilot {
                 Err(scmon_client::Error::Api { status, error })
                     if status == 401 || error.error == "insufficient_scope" =>
                 {
-                    // A right the player left out of a token they gave is no reason for another
-                    // token: ScCoPilot's own would have it, and not the emergency actions.
-                    self.refused = status == 401 || !(self.given() && self.own_possible());
+                    self.refused = self.needs_token(status == 401);
                     (
                         format!("{label}: {}", self.tr("toast-no-access")),
                         sc_ui::col::warn(),
@@ -1222,54 +1227,68 @@ impl CoPilot {
         if !open {
             self.show_settings = false;
         }
-        if save {
-            let reconnect =
-                self.draft.url != self.settings.url || self.draft.token != self.settings.token;
-            let lang_changed = self.draft.language != self.settings.language;
-            if self.draft.url != self.settings.url {
-                self.drop_requests();
-            }
-            // A token typed in has no key.
-            if self.draft.token != self.settings.token {
-                self.draft.identity_key.clear();
-            }
-            // Another address, the token left as it was: that one is not for the new ScMon.
-            if self.draft.url != self.settings.url && self.draft.token == self.settings.token {
-                let url = std::mem::replace(&mut self.draft.url, self.settings.url.clone());
-                self.draft.use_scmon(url, None);
-            }
-            self.draft.layout = self.settings.layout.clone();
-            self.draft.page = self.settings.page.clone();
-            self.draft.profile = self.settings.profile.clone();
-            self.draft.imported = self.settings.imported;
-            self.draft.windows = self.settings.windows.clone();
-            self.draft.device_id = self.settings.device_id.clone();
-            self.draft.journal_hidden = self.settings.journal_hidden.clone();
-            self.settings = self.draft.clone();
-            settings::save(&self.settings);
-            if !crate::MOBILE {
-                ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
-                if self.settings.always_on_top {
-                    egui::WindowLevel::AlwaysOnTop
-                } else {
-                    egui::WindowLevel::Normal
-                },
-            ));
-            if lang_changed {
-                let lang = if self.settings.language.is_empty() {
-                    crate::platform::system_language().to_string()
-                } else {
-                    self.settings.language.clone()
-                };
-                self.i18n.set_language(&lang);
-            }
-            if reconnect {
-                self.reconnect(ctx);
-            }
+        // Another ScMon has other screens.
+        if save
+            && self.draft.url != self.settings.url
+            && self.leave_asked(crate::editor::Leave::Settings)
+        {
             self.show_settings = false;
+            save = false;
         }
+        if save {
+            self.save_draft();
+        }
+    }
+
+    /// What was chosen in the settings counts.
+    pub(crate) fn save_draft(&mut self) {
+        let ctx = &self.cmd.ctx.clone();
+        let reconnect =
+            self.draft.url != self.settings.url || self.draft.token != self.settings.token;
+        let lang_changed = self.draft.language != self.settings.language;
+        if self.draft.url != self.settings.url {
+            self.drop_requests();
+        }
+        // A token typed in has no key.
+        if self.draft.token != self.settings.token {
+            self.draft.identity_key.clear();
+        }
+        // Another address, the token left as it was: that one is not for the new ScMon.
+        if self.draft.url != self.settings.url && self.draft.token == self.settings.token {
+            let url = std::mem::replace(&mut self.draft.url, self.settings.url.clone());
+            self.draft.use_scmon(url, None);
+        }
+        self.draft.layout = self.settings.layout.clone();
+        self.draft.page = self.settings.page.clone();
+        self.draft.profile = self.settings.profile.clone();
+        self.draft.imported = self.settings.imported;
+        self.draft.windows = self.settings.windows.clone();
+        self.draft.device_id = self.settings.device_id.clone();
+        self.draft.journal_hidden = self.settings.journal_hidden.clone();
+        self.settings = self.draft.clone();
+        settings::save(&self.settings);
+        if !crate::MOBILE {
+            ctx.set_zoom_factor(self.settings.zoom.clamp(0.6, 2.0));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+            if self.settings.always_on_top {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            },
+        ));
+        if lang_changed {
+            let lang = if self.settings.language.is_empty() {
+                crate::platform::system_language().to_string()
+            } else {
+                self.settings.language.clone()
+            };
+            self.i18n.set_language(&lang);
+        }
+        if reconnect {
+            self.reconnect(ctx);
+        }
+        self.show_settings = false;
     }
 
     /// Shown when no tab is open.

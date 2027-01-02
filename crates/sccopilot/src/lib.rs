@@ -63,6 +63,9 @@ pub const VERSION: &str = env!("SCMON_VERSION");
 /// ScMon starts it with this when the game's telemetry comes: it closes when that is gone.
 #[cfg(not(target_os = "android"))]
 const WITH_GAME: &str = "--with-game";
+/// Started by ScMon for the screens in windows of their own.
+#[cfg(not(target_os = "android"))]
+const SCREENS: &str = "--screens";
 pub const DONATE_URL: &str = "https://www.paypal.com/paypalme/h0userus";
 
 pub const LANGUAGES: &[(&str, &str)] = &[
@@ -95,12 +98,13 @@ include!("../../scmon/src/icon_art.rs");
 pub fn run() -> eframe::Result {
     if !platform::claim_instance() {
         // Started by hand once more: the one that runs shows its main window.
-        if !std::env::args().any(|a| a == WITH_GAME) {
+        if !std::env::args().any(|a| a == WITH_GAME || a == SCREENS) {
             platform::call_main();
         }
         return Ok(());
     }
-    let with_game = std::env::args().any(|a| a == WITH_GAME);
+    let screens = std::env::args().any(|a| a == SCREENS);
+    let by_scmon = screens || std::env::args().any(|a| a == WITH_GAME);
     let settings = settings::load();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
@@ -114,7 +118,7 @@ pub fn run() -> eframe::Result {
         viewport = viewport.with_always_on_top();
     }
     // Started by ScMon with the game, it leaves the game the keyboard.
-    if with_game {
+    if by_scmon {
         viewport = viewport.with_active(false);
     }
     // Taking pictures, it leaves the keyboard to who works or plays meanwhile.
@@ -129,8 +133,8 @@ pub fn run() -> eframe::Result {
         },
         Box::new(move |cc| {
             let mut app = app::CoPilot::new(cc, settings);
-            if with_game {
-                app.start_with_game();
+            if by_scmon {
+                app.start_by_scmon(screens);
             }
             Ok(Box::new(app))
         }),

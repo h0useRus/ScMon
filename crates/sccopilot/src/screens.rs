@@ -161,7 +161,9 @@ impl CoPilot {
     /// A screen for a display that is not connected now.
     pub(crate) fn display_missing(&self, b: usize) -> bool {
         let on_one = |b: &crate::boards::Board| b.body.source == ScreenSource::Monitor;
-        self.boards.list.get(b).is_some_and(on_one) && self.display_of(b).is_none()
+        self.boards.here
+            && self.boards.list.get(b).is_some_and(on_one)
+            && self.display_of(b).is_none()
     }
 
     /// Whether a screen's window can be there.

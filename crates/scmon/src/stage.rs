@@ -72,7 +72,9 @@ struct Settle {
 }
 
 impl Settle {
-    fn update(&mut self, now: &BTreeSet<&'static str>, at: Instant) {
+    /// `in_world`: the player is somewhere, also while the game does not say where (in its menus,
+    /// or changing servers).
+    fn update(&mut self, now: &BTreeSet<&'static str>, in_world: bool, at: Instant) {
         // The first ones, and another place, which has settled already (`Hub::place`), at once.
         if self.told.is_empty() {
             self.told = now.clone();
@@ -81,7 +83,11 @@ impl Settle {
             self.told.retain(|s| !is_place_state(s));
             self.told.insert(place);
         }
-        let other: Vec<&'static str> = self.told.symmetric_difference(now).copied().collect();
+        let mut now = now.clone();
+        if in_world && !now.iter().any(|s| is_place_state(s)) {
+            now.extend(self.told.iter().filter(|s| is_place_state(s)));
+        }
+        let other: Vec<&'static str> = self.told.symmetric_difference(&now).copied().collect();
         self.turning.retain(|s, _| other.contains(s));
         for s in other {
             let since = *self.turning.entry(s).or_insert(at);
@@ -128,6 +134,12 @@ impl Stage {
             window |= begins && was != Some(true) && s.source != ScreenSource::Tab;
             open.insert(e.file.clone(), is);
         }
+        // One whose file cannot be read just now is as it was once it can.
+        for e in self.list.iter().filter(|e| e.screen.is_none()) {
+            if let Some(was) = self.open.get(&e.file) {
+                open.insert(e.file.clone(), *was);
+            }
+        }
         self.open = open;
         window
     }
@@ -162,16 +174,15 @@ impl State {
         self.lock().now.clone()
     }
 
-    /// The player opens or closes a screen; `false`: there is none of this name on this computer.
-    pub fn by_hand(&self, file: &str, open: bool) -> bool {
+    /// The player opens or closes a screen: where it is shown. `None`: there is none of this name
+    /// on this computer.
+    pub fn by_hand(&self, file: &str, open: bool) -> Option<ScreenSource> {
         let mut stage = self.lock();
-        let Some(is) = stage.open.get_mut(file) else {
-            return false;
-        };
-        *is = open;
+        let source = stage.on_computer().find(|(e, _)| e.file == file)?.1.source;
+        *stage.open.get_mut(file)? = open;
         let revision = stage.now.revision.clone();
         stage.tell(revision);
-        true
+        Some(source)
     }
 
     /// Another list of screens.
@@ -184,7 +195,8 @@ impl State {
         let mut stage = self.lock();
         let next = going(stage.going);
         let window = stage.turn(next);
-        stage.settle.update(states, Instant::now());
+        let in_world = next.game && !states.contains("main_menu");
+        stage.settle.update(states, in_world, Instant::now());
         let revision = revision(&stage.list);
         stage.tell(revision);
         window
@@ -305,7 +317,13 @@ pub async fn run(hub: Arc<Hub>) {
         let going = |g: Going| g.next(telemetry, running, state, copilot);
         // Somebody has to show it; one that runs goes on as it is.
         if hub.stage.step(going, &states(&view)) {
-            crate::tray::start_copilot(&["--with-game"]);
+            // Started with the game too, whichever start comes first.
+            let with_game = telemetry && hub.settings().general.copilot_with_game;
+            crate::tray::start_copilot(&[if with_game {
+                "--with-game"
+            } else {
+                "--screens"
+            }]);
         }
     }
 }
@@ -381,8 +399,18 @@ mod tests {
         go(world);
         assert_eq!(open(&s), ["Game", "Tab", "World"]);
         // Closed by hand it stays closed until the next game.
-        assert!(s.by_hand("Game", false) && s.by_hand("Hand", true));
-        assert!(!s.by_hand("Nope", true));
+        assert!(s.by_hand("Game", false).is_some() && s.by_hand("Hand", true).is_some());
+        assert!(s.by_hand("Nope", true).is_none());
+        go(world);
+        assert_eq!(open(&s), ["Hand", "Tab", "World"]);
+        // Their files cannot be read for a moment.
+        let good = s.0.lock().unwrap().list.clone();
+        let mut bad = good.clone();
+        bad.iter_mut().for_each(|e| e.screen = None);
+        s.screens(bad);
+        go(world);
+        assert!(open(&s).is_empty() && s.by_hand("Hand", false).is_none());
+        s.screens(good);
         go(world);
         assert_eq!(open(&s), ["Hand", "Tab", "World"]);
         go(Going::default());
@@ -444,21 +472,28 @@ mod tests {
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);
         let set = |l: &[&'static str]| l.iter().copied().collect::<BTreeSet<_>>();
-        s.update(&set(&["ship_pilot", "mode_scm"]), t);
+        s.update(&set(&["ship_pilot", "mode_scm"]), false, t);
         assert_eq!(s.told, set(&["ship_pilot", "mode_scm"]), "at once");
         // A flicker of 100 ms is none.
-        s.update(&set(&["ship_pilot", "mode_scm", "hit"]), at(100));
-        s.update(&set(&["ship_pilot", "mode_scm"]), at(200));
-        s.update(&set(&["ship_pilot", "mode_scm", "hit"]), at(300));
-        s.update(&set(&["ship_pilot", "mode_scm", "hit"]), at(500));
+        s.update(&set(&["ship_pilot", "mode_scm", "hit"]), false, at(100));
+        s.update(&set(&["ship_pilot", "mode_scm"]), false, at(200));
+        s.update(&set(&["ship_pilot", "mode_scm", "hit"]), false, at(300));
+        s.update(&set(&["ship_pilot", "mode_scm", "hit"]), false, at(500));
         assert!(!s.told.contains("hit"));
         // One mode takes over from the other without a gap.
-        s.update(&set(&["ship_pilot", "mode_nav"]), at(1000));
+        s.update(&set(&["ship_pilot", "mode_nav"]), false, at(1000));
         assert!(s.told.contains("mode_scm"));
-        s.update(&set(&["ship_pilot", "mode_nav"]), at(1300));
+        s.update(&set(&["ship_pilot", "mode_nav"]), false, at(1300));
         assert_eq!(s.told, set(&["ship_pilot", "mode_nav"]));
-        s.update(&set(&["on_foot"]), at(1400));
+        s.update(&set(&["on_foot"]), false, at(1400));
         assert!(s.told.contains("on_foot") && !s.told.contains("ship_pilot"));
+        // A menu of the game says nothing of the place, and it is none of the world.
+        s.update(&set(&["menu_open"]), true, at(2000));
+        s.update(&set(&["menu_open"]), true, at(9000));
+        assert_eq!(s.told, set(&["menu_open", "on_foot"]));
+        s.update(&set(&["main_menu"]), false, at(9100));
+        s.update(&set(&["main_menu"]), false, at(9500));
+        assert_eq!(s.told, set(&["main_menu"]));
     }
 
     #[test]
