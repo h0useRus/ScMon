@@ -14,7 +14,7 @@ name = "scmon-mock"
 path = "src/bin/mock.rs"
 
 [dependencies]
-scmon-model = { workspace = true, features = ["openapi"] }
+scmon-model = { workspace = true, features = ["openapi", "xml"] }
 sc-ui.workspace = true
 sc-voice.workspace = true
 gob-i18n.workspace = true

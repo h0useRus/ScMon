@@ -7,12 +7,14 @@ mod actions;
 mod android;
 mod app;
 mod bio;
+mod boards;
 mod canvas;
 mod canvasview;
 mod character;
 mod connect;
 mod crt;
 mod devices;
+mod editor;
 mod emergency;
 mod fade;
 #[cfg(debug_assertions)]
@@ -22,6 +24,7 @@ mod film;
 #[cfg_attr(not(feature = "globe"), allow(dead_code))]
 mod globe;
 mod guides;
+mod import;
 mod interaction;
 mod layout;
 mod legacy;
@@ -38,12 +41,14 @@ mod qtd;
 mod screens;
 mod settings;
 mod shards;
+mod sharp;
 mod ship;
 mod ships;
 mod shipview;
 #[cfg(debug_assertions)]
 mod shots;
 mod skin;
+mod sync;
 mod telemetry;
 mod undo;
 mod units;

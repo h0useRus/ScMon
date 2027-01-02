@@ -1,15 +1,13 @@
-//! When the main window is there, and when the app goes by itself: without a main window only the
-//! screens in windows of their own are shown, until something needs it or the user calls it;
-//! started by ScMon with the game, the app closes once the player has left the game.
+//! When the main window is there, and when the app goes by itself. ScMon starts the app for the
+//! screens that open in windows of their own, or with the game: then these windows are all there
+//! is until the user calls the main one, and the app closes once nothing is left to show.
 
-use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use scmon_model::SystemStatus;
+use scmon_model::{RunAt, SystemStatus};
 
 use crate::app::CoPilot;
-use crate::layout::Screen;
 
 /// So long a ScMon that has just answered may say that no game runs: it looks for it first.
 const LOOKS: Duration = Duration::from_secs(5);
@@ -17,15 +15,16 @@ const LOOKS: Duration = Duration::from_secs(5);
 const NO_SCMON: Duration = Duration::from_secs(60);
 /// So long nothing is shown at the start while there is no answer from ScMon.
 const WAIT: Duration = Duration::from_secs(8);
+/// So long the app stays with nothing to show.
+const IDLE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Presence {
-    /// Started by ScMon as the telemetry came.
+    /// Started by ScMon.
     pub with_game: bool,
-    /// And the player had chosen screens for that: only their windows.
-    chosen: bool,
-    /// Besides them, the screens and blocks whose windows the player opened since.
-    pub extra: HashSet<String>,
+    /// The windows of the screens are enough: started by ScMon, or the main window was closed while
+    /// they were there.
+    behind: bool,
     /// The user wants the main window now, though the setting is off for it.
     pub called: bool,
     /// The main window is hidden now.
@@ -34,12 +33,16 @@ pub struct Presence {
     pub quit: bool,
     /// The screens go out since then; after that the app closes.
     pub ends: Option<Instant>,
+    /// Since when the app runs.
+    began: Option<Instant>,
     /// Without a game since then, and whether ScMon says so.
     lost: Option<(Instant, bool)>,
     /// This ScMon has seen the game.
     seen: bool,
     /// Without an answer from ScMon since then.
     silent: Option<Instant>,
+    /// Nothing is shown since then.
+    idle: Option<Instant>,
 }
 
 impl Presence {
@@ -66,67 +69,37 @@ impl Presence {
 }
 
 impl CoPilot {
-    /// Whether some screen has a window of its own, for wherever the player is.
-    fn own_windows(&self) -> bool {
-        let l = &self.settings.layout;
-        let screen = |s: &Screen| s.detached && s.can_show() && self.screen_comes(s);
-        l.screens.iter().any(screen)
-    }
-
-    /// Whether a screen's window may be there: with the game only those chosen for it, and what
-    /// the player opened since. The main window changes nothing of that, there or not.
-    pub fn screen_comes(&self, s: &Screen) -> bool {
-        !self.chosen_only() || s.with_game || self.presence.extra.contains(&s.id)
-    }
-
-    /// The player opens a screen's window from the main one: it is to be seen,
-    /// whatever was chosen for the game, and the main window stays.
-    pub fn open_too(&mut self, id: String) {
-        if self.chosen_only() {
-            self.presence.extra.insert(id);
-            self.presence.called = true;
-        }
-    }
-
-    /// Whether some screen chosen for the game can be there.
-    fn some_chosen(&self) -> bool {
-        let chosen = |s: &Screen| s.with_game && s.detached && s.can_show();
-        self.settings.layout.screens.iter().any(chosen)
-    }
-
-    /// ScMon started the app with the game. What is chosen later counts from the next time on, or
-    /// once the main window is closed: nothing goes away while the player sets it up.
+    #[cfg(not(target_os = "android"))]
     pub fn start_with_game(&mut self) {
         self.presence.with_game = true;
-        self.presence.chosen = self.some_chosen();
+        self.presence.behind = true;
     }
 
-    /// Only the windows of the screens chosen for the game, and no main window. Not in another
-    /// profile without any; but still when the last of them was closed (it is in the main window
-    /// then).
-    fn chosen_only(&self) -> bool {
-        crate::platform::HIDES_MAIN
-            && self.presence.chosen
-            && self.settings.layout.screens.iter().any(|s| s.with_game)
+    /// Whether some screen has a window of its own, now or as soon as the player is in the world.
+    fn own_windows(&self) -> bool {
+        let soon = |b: usize| {
+            let at = self.boards.list[b].body.run_at;
+            self.presence.with_game && matches!(at, RunAt::GameStart | RunAt::WorldEnter)
+        };
+        (0..self.boards.list.len()).any(|b| self.has_window(b) && (self.boards.open(b) || soon(b)))
     }
 
-    /// The game runs, as ScMon says.
-    fn game_runs(&self) -> bool {
-        let status = self.live.data::<SystemStatus>("system/status");
-        self.live.connected && status.is_some_and(|s| s.game_running)
+    /// Whether some such window is there now.
+    fn some_open(&self) -> bool {
+        (0..self.boards.list.len()).any(|b| self.has_window(b) && self.boards.open(b))
     }
 
-    /// Whether the main window is to be there.
+    /// Whether the main window is to be there. `silent`: so long without an answer.
     fn main_wanted(&self, silent: Duration) -> bool {
         if self.presence.ends.is_some() {
             return false;
         }
-        !(self.settings.without_main || self.chosen_only())
-            || self.presence.called
-            || self.editing
-            || self.refused
-            || !self.own_windows()
-            || silent > WAIT
+        let always = !(self.settings.without_main || self.presence.behind);
+        if always || self.presence.called || self.editing || self.refused || silent > WAIT {
+            return true;
+        }
+        // Not before it is known which screens there are.
+        self.boards.have.is_some() && !self.own_windows()
     }
 
     /// The main window was asked to close: whether it only goes away, and the app stays.
@@ -134,11 +107,7 @@ impl CoPilot {
         if self.presence.quit || !self.may_hide() {
             return false;
         }
-        // Started by hand, or chosen since: while the game runs the chosen screens stay, and go
-        // with the game.
-        if !self.settings.without_main && !self.chosen_only() {
-            self.start_with_game();
-        }
+        self.presence.behind = true;
         self.presence.called = false;
         self.editing = false;
         self.show_settings = false;
@@ -146,12 +115,9 @@ impl CoPilot {
         !self.main_wanted(silent)
     }
 
-    /// Without a main window the one asked for can go again.
+    /// The app can go on without the main window.
     pub fn may_hide(&self) -> bool {
-        let without = self.settings.without_main
-            || self.chosen_only()
-            || self.game_runs() && self.some_chosen();
-        crate::platform::HIDES_MAIN && without && self.own_windows()
+        crate::platform::HIDES_MAIN && self.some_open()
     }
 
     /// Once a frame, also while nothing is drawn.
@@ -160,20 +126,25 @@ impl CoPilot {
             return;
         }
         let now = Instant::now();
+        let began = *self.presence.began.get_or_insert(now);
         if crate::platform::main_called() {
             self.presence.called = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             crate::platform::front(crate::APP_NAME);
         }
-        let silent = match self.live.connected {
+        // Connected, but without the screens, is as silent.
+        let silent = match self.live.connected && self.boards.have.is_some() {
             true => {
                 self.presence.silent = None;
                 Duration::ZERO
             }
             false => now.duration_since(*self.presence.silent.get_or_insert(now)),
         };
-        if ctx.input(|i| i.viewport().close_requested()) && self.hides_instead(silent) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            let asks = self.editing && self.leave_asked(crate::editor::Leave::Close);
+            if asks || self.hides_instead(silent) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
         }
         if self
             .presence
@@ -183,18 +154,9 @@ impl CoPilot {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if self.presence.ends.is_some() {
             ctx.request_repaint();
-        }
-        // Without access nothing is known of the telemetry: the player may be about to allow it.
-        let asking = self.live.denied.is_some() || self.auth.is_some();
-        if asking {
-            self.presence.lost = None;
-        } else if self.presence.with_game && !self.editing && !self.presence.ends.is_some() {
-            let status = self.live.data::<SystemStatus>("system/status");
-            let status = status.filter(|_| self.live.connected);
-            if self.presence.gone(status.map(|s| s.game_running), now) {
-                self.presence.quit = true;
-                self.presence.ends = Some(now);
-            }
+        } else if self.nothing_left(now) && now.duration_since(began) > IDLE {
+            self.presence.quit = true;
+            self.presence.ends = Some(now);
         }
         if !crate::platform::HIDES_MAIN {
             return;
@@ -210,12 +172,42 @@ impl CoPilot {
         }
         self.presence.hidden = hide;
     }
+
+    /// Whether the app goes: the game it came with is left, or the main window is away, and no
+    /// screen is open any more.
+    fn nothing_left(&mut self, now: Instant) -> bool {
+        // Without access nothing is known of the telemetry: the player may be about to allow it.
+        if self.live.denied.is_some() || self.auth.is_some() {
+            (self.presence.lost, self.presence.idle) = (None, None);
+            return false;
+        }
+        let status = self.live.data::<SystemStatus>("system/status");
+        let running = status
+            .filter(|_| self.live.connected)
+            .map(|s| s.game_running);
+        let gone = self.presence.with_game && self.presence.gone(running, now);
+        if self.editing || self.some_open() || self.windows.any() {
+            self.presence.idle = None;
+            return false;
+        }
+        if gone {
+            return true;
+        }
+        // While the game runs the next screen may open at any time.
+        if !self.presence.hidden || running != Some(false) {
+            self.presence.idle = None;
+            return false;
+        }
+        now.duration_since(*self.presence.idle.get_or_insert(now)) > IDLE
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::Op;
+    use crate::boards::tests::{body, now_open, with_boards};
+    use crate::canvas::Canvas;
+    use scmon_model::ScreenSource;
 
     #[test]
     fn it_goes_once_the_game_is_left() {
@@ -239,89 +231,28 @@ mod tests {
         assert!(p.gone(Some(false), at(6)));
     }
 
-    #[test]
-    fn with_the_game_only_the_chosen_windows() {
-        if !crate::platform::HIDES_MAIN {
-            return;
-        }
-        let ctx = egui::Context::default();
-        let cc = eframe::CreationContext::_new_kittest(ctx);
+    fn app() -> CoPilot {
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
         let mut app = CoPilot::new(&cc, Default::default());
-        let none = Duration::ZERO;
-        let at = [0.0, 0.0, 800.0, 600.0];
-        // Two on one display, the third in a window of its own.
-        for op in [
-            Op::Fill(0, at, at),
-            Op::Fill(1, at, at),
-            Op::Detach(2, true),
-        ] {
-            app.settings.layout.apply(op);
-        }
-        app.settings.layout.screens[0].places = Default::default();
-        // Nothing chosen: all as ever, also when one is chosen meanwhile.
-        app.start_with_game();
-        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
-        app.settings.layout.apply(Op::WithGame(1, true));
-        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
-        // The next time.
-        app.start_with_game();
-        assert!(!app.main_wanted(none));
-        assert_eq!(app.open_windows(), [false, true, false]);
-        // The player opens the main window and closes it again: they stay as they are.
-        app.presence.called = true;
-        assert!(app.main_wanted(none));
-        assert_eq!(app.open_windows(), [false, true, false]);
-        assert!(app.hides_instead(none));
-        assert!(!app.main_wanted(none));
-        assert_eq!(app.open_windows(), [false, true, false]);
-        // One more opened from it stays too.
-        app.open_too(app.settings.layout.screens[2].id.clone());
-        assert!(app.main_wanted(none) && app.hides_instead(none));
-        assert_eq!(app.open_windows(), [false, true, true]);
-        app.presence.extra.clear();
-        // Closed: it is in the main window, the others stay away.
-        app.apply_ops(vec![Op::Detach(1, false)]);
-        assert!(app.main_wanted(none) && app.open_windows() == [false; 3]);
-        // Until the player opens one there.
-        app.apply_ops(vec![Op::Detach(1, true)]);
-        assert!(app.main_wanted(none), "it was there");
-        assert_eq!(app.open_windows(), [false, true, false]);
-        // Started by hand: the main window closes the app, but not while the game runs.
-        app.presence = Presence::default();
-        assert!(app.main_wanted(none) && app.open_windows() == [true, false, true]);
-        assert!(!app.hides_instead(none));
-        let status = SystemStatus {
-            game_running: true,
-            ..Default::default()
-        };
-        let status = serde_json::json!({"data": status, "meta": scmon_model::Meta::default()});
-        app.live.connected = true;
-        app.live.values.insert("system/status".into(), status);
-        assert!(app.hides_instead(none) && app.presence.with_game);
-        assert!(!app.main_wanted(none));
-        assert_eq!(app.open_windows(), [false, true, false]);
-        // It ends: without the main window.
-        app.presence.called = true;
-        app.presence.ends = Some(Instant::now());
-        assert!(!app.main_wanted(none));
+        let c = Canvas::new([800.0, 600.0]);
+        let tab = body("Tab", std::slice::from_ref(&c));
+        let mut window = body("Window", &[c]);
+        window.show_on(ScreenSource::Window, None);
+        with_boards(&mut app, &[tab, window]);
+        app
     }
 
     #[test]
     fn the_main_window_is_there_when_it_is_needed() {
-        let ctx = egui::Context::default();
-        let cc = eframe::CreationContext::_new_kittest(ctx);
-        let mut app = CoPilot::new(&cc, Default::default());
+        let mut app = app();
         let none = Duration::ZERO;
+        now_open(&mut app, &["Tab"]);
         assert!(app.main_wanted(none));
         app.settings.without_main = true;
         assert!(app.main_wanted(none), "nothing else would be shown");
-        app.settings.layout.apply(Op::Detach(0, true));
+        now_open(&mut app, &["Tab", "Window"]);
         assert!(!app.main_wanted(none));
         assert!(app.main_wanted(WAIT * 2), "ScMon does not answer");
-        // Its last tick taken away: that window never opens.
-        app.settings.layout.screens[0].places = crate::layout::Places::nowhere();
-        assert!(app.main_wanted(none));
-        app.settings.layout.screens[0].places = Default::default();
         app.presence.called = true;
         assert!(app.main_wanted(none));
         app.presence.called = false;
@@ -335,5 +266,60 @@ mod tests {
             app.presence.quit = true;
             assert!(!app.hides_instead(none));
         }
+    }
+
+    #[test]
+    fn started_by_scmon_the_windows_are_enough() {
+        let mut app = app();
+        let none = Duration::ZERO;
+        app.start_with_game();
+        // Nothing is known yet: no window that goes away again.
+        let have = app.boards.have.take();
+        assert!(!app.main_wanted(none));
+        app.boards.have = have;
+        // The window comes as soon as the game sends something.
+        now_open(&mut app, &["Tab"]);
+        assert!(!app.main_wanted(none));
+        // Only tabs: the main window has them.
+        let b = app.boards.find("Window").unwrap();
+        app.boards.list[b].body.show_on(ScreenSource::Tab, None);
+        assert!(app.main_wanted(none));
+    }
+
+    #[test]
+    fn it_goes_when_nothing_is_left() {
+        let mut app = app();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let game = |app: &mut CoPilot, game_running: bool| {
+            let status = SystemStatus {
+                game_running,
+                ..Default::default()
+            };
+            let status = serde_json::json!({"data": status, "meta": scmon_model::Meta::default()});
+            app.live.connected = true;
+            app.live.values.insert("system/status".into(), status);
+        };
+        // The main window was closed while a screen was open: it goes with the last one.
+        app.presence.hidden = true;
+        game(&mut app, true);
+        now_open(&mut app, &["Window"]);
+        assert!(!app.nothing_left(at(0)));
+        now_open(&mut app, &[]);
+        assert!(!app.nothing_left(at(20)), "the game may open one");
+        game(&mut app, false);
+        assert!(!app.nothing_left(at(21)) && app.nothing_left(at(27)));
+        // With the main window it stays.
+        app.presence.hidden = false;
+        assert!(!app.nothing_left(at(40)) && !app.nothing_left(at(60)));
+        // Come with the game it goes with it, but not before a screen that stays open.
+        app.start_with_game();
+        game(&mut app, true);
+        assert!(!app.nothing_left(at(70)));
+        game(&mut app, false);
+        now_open(&mut app, &["Window"]);
+        assert!(!app.nothing_left(at(71)));
+        now_open(&mut app, &[]);
+        assert!(app.nothing_left(at(72)));
     }
 }

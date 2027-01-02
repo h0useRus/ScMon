@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use scmon_model::{
-    ApiError, CommandResult, Dashboard, DashboardHello, DashboardLayout, Envelope, GameAction,
-    GameEvent, ResourceUpdate,
+    ApiError, CommandResult, Dashboard, DashboardHello, Envelope, GameAction, GameEvent,
+    GameStateGroup, ResourceUpdate, ScreenEntry, ScreenProfile,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -52,6 +52,20 @@ impl std::fmt::Display for Error {
             Error::Unproven => write!(f, "not the SC Monitor that gave access"),
         }
     }
+}
+
+/// A name as a part of an address.
+fn segment(name: &str) -> String {
+    let mut out = String::new();
+    for b in name.bytes() {
+        match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// Blocking requests; cheap to clone.
@@ -118,6 +132,14 @@ impl Client {
             return Err(Error::Api { status, error });
         }
         serde_json::from_str(&text).map_err(|e| Error::Invalid(e.to_string()))
+    }
+
+    /// An answer without a body.
+    fn done(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<(), Error> {
+        match r {
+            Ok(r) if r.status().as_u16() < 400 => Ok(()),
+            r => Self::finish::<Value>(r).map(|_| ()),
+        }
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
@@ -200,28 +222,53 @@ impl Client {
         serde_json::from_value(v).map_err(|e| Error::Invalid(e.to_string()))
     }
 
-    /// Gives a dashboard this layout, or with `None` its own back.
-    pub fn send_layout(
+    /// The player's screens.
+    pub fn screens(&self) -> Result<Vec<ScreenEntry>, Error> {
+        self.get("screens")
+    }
+
+    /// The states a layout of a screen can be for.
+    pub fn game_states(&self) -> Result<Vec<GameStateGroup>, Error> {
+        self.get("game-states")
+    }
+
+    /// The screen of this phone or tablet.
+    pub fn device_screen(&self, id: &str) -> Result<ScreenEntry, Error> {
+        self.get(&format!("dashboards/{}/screen", segment(id)))
+    }
+
+    /// Saves a screen. `revision`: the one the change was made from, `new` for one that must not
+    /// be there yet.
+    pub fn put_screen(
         &self,
-        id: &str,
-        layout: Option<&DashboardLayout>,
-    ) -> Result<Dashboard, Error> {
-        let path = format!("dashboards/{id}/layout");
-        let v = match layout {
-            Some(l) => {
-                let body = serde_json::to_value(l).map_err(|e| Error::Invalid(e.to_string()))?;
-                self.send("PUT", &path, &body)?
-            }
-            None => {
-                let (url, auth) = self.request(&path)?;
-                let mut req = self.agent.delete(url);
-                if let Some(a) = auth {
-                    req = req.header("Authorization", a);
-                }
-                Self::finish(req.call())?
-            }
-        };
+        file: &str,
+        revision: &str,
+        screen: &ScreenProfile,
+    ) -> Result<ScreenEntry, Error> {
+        let path = format!("screens/{}?revision={}", segment(file), segment(revision));
+        let body = serde_json::to_value(screen).map_err(|e| Error::Invalid(e.to_string()))?;
+        let v = self.send("PUT", &path, &body)?;
         serde_json::from_value(v).map_err(|e| Error::Invalid(e.to_string()))
+    }
+
+    pub fn delete_screen(&self, file: &str) -> Result<(), Error> {
+        let (url, auth) = self.request(&format!("screens/{}", segment(file)))?;
+        let mut req = self.agent.delete(url);
+        if let Some(a) = auth {
+            req = req.header("Authorization", a);
+        }
+        Self::done(req.call())
+    }
+
+    /// Opens or closes a screen by hand.
+    pub fn open_screen(&self, file: &str, open: bool) -> Result<(), Error> {
+        let what = if open { "open" } else { "close" };
+        let (url, auth) = self.request(&format!("screens/{}/{what}", segment(file)))?;
+        let mut req = self.agent.post(url);
+        if let Some(a) = auth {
+            req = req.header("Authorization", a);
+        }
+        Self::done(req.send_empty())
     }
 
     /// Partial settings change (`PUT /system/config` merges it).
@@ -575,6 +622,12 @@ mod tests {
         live.inbox.push(Msg::Disconnected("lost".into()));
         live.drain();
         assert_eq!((live.denied, live.connected), (None, false));
+    }
+
+    #[test]
+    fn a_name_fits_into_an_address() {
+        assert_eq!(segment("On Foot + Ship"), "On%20Foot%20%2B%20Ship");
+        assert_eq!(segment("Щит/1?"), "%D0%A9%D0%B8%D1%82%2F1%3F");
     }
 
     fn update(resource: &str, n: i64) -> Msg {

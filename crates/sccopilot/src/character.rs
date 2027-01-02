@@ -62,19 +62,6 @@ impl JournalType {
 }
 
 impl CoPilot {
-    /// The text of a place or a group of them; one that this version does not know is named as sent.
-    pub(crate) fn place_name(&self, name: &str) -> String {
-        let key = format!("place-{}", name.replace('_', "-"));
-        let text = self.tr(&key);
-        if text != key {
-            return text;
-        }
-        let text = name.replace('_', " ");
-        let mut rest = text.chars();
-        let first = rest.next().map(|c| c.to_uppercase().to_string());
-        first.unwrap_or_default() + rest.as_str()
-    }
-
     pub(crate) fn part_name(&self, part: BodyPart) -> String {
         self.tr(&format!("part-{}", part.key().replace('_', "-")))
     }

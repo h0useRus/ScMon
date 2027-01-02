@@ -128,19 +128,23 @@ impl Shots {
         if since + SETTLE < shot.at {
             return;
         }
-        let screens = &app.settings.layout.screens;
-        if let Some(i) = screens.iter().position(|s| s.id == shot.screen) {
-            app.screen = i;
+        let name = app.tr(&format!("page-{}", shot.screen));
+        if let Some(b) = app.boards.list.iter().find(|b| b.body.name == name) {
+            app.settings.page = b.key.clone();
         }
-        if !matches!(shot.screen.as_str(), "click" | "menu") {
-            app.editing = shot.screen == "edit";
+        let edit = shot.screen == "edit";
+        if !matches!(shot.screen.as_str(), "click" | "menu") && app.editing != edit {
+            match edit {
+                true => app.start_editing(),
+                false => app.left_editor(crate::editor::Leave::Done),
+            }
         }
         if shot.screen != "settings" {
             app.show_settings = false;
         } else if !app.show_settings {
             app.open_settings();
         }
-        for (mfd, page) in crate::actions::MFDS.iter().zip(&shot.pages) {
+        for (mfd, page) in app.shown_mfds().into_iter().zip(&shot.pages) {
             app.mfd_pages.insert(mfd, *page);
         }
         if let Some(img) = self.asked.as_ref().and_then(|rx| rx.try_recv().ok()) {

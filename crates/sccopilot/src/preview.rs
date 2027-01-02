@@ -89,7 +89,7 @@ impl Preview {
             app.live.values = values.clone();
         }
         let shot = self.at % SHOTS.len();
-        for (mfd, page) in crate::actions::MFDS.iter().zip(SHOTS[shot]) {
+        for (mfd, page) in app.shown_mfds().into_iter().zip(SHOTS[shot]) {
             app.mfd_pages.insert(mfd, page);
         }
         if let Some(v) = app

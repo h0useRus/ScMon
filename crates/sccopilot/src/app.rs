@@ -1,6 +1,7 @@
-//! The dashboard window: top bar (screen tabs, client channel, link status, clock, full screen,
-//! layout editor, own window, settings) and the screen, all fed by one SSE stream from ScMon.
-//! The user lays out the screens (layout.rs, screens.rs).
+//! The dashboard window: top bar (the screens that are tabs, client channel, link status, clock,
+//! full screen, editor, all screens, settings) and the chosen tab, all fed by one SSE stream from
+//! ScMon. What is on a screen is in boards.rs, its own window in screens.rs, the editor in
+//! editor.rs.
 
 use std::collections::HashSet;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -13,7 +14,6 @@ use scmon_client::{Client, Live};
 use scmon_model::*;
 use serde_json::Value;
 
-use crate::layout::Op;
 use crate::settings::{self, Settings};
 
 /// How often ScCoPilot tries again to take its own token while ScMon cannot give one yet.
@@ -22,8 +22,6 @@ const OWN_RETRY: Duration = Duration::from_secs(30);
 const OWN_AGAIN: Duration = Duration::from_secs(5);
 /// Its own token is renewed this long before it expires (seconds).
 const RENEW_BEFORE: i64 = 7 * 86_400;
-/// ScMon says for so long that no game runs: the player has left it.
-const NO_GAME: Duration = Duration::from_secs(5);
 
 /// The game's own frame rate (20 Hz): the flight display eases between frames.
 const STREAM_HZ: f32 = 20.0;
@@ -32,6 +30,7 @@ const STREAM_HZ: f32 = 20.0;
 const RESOURCES: &[&str] = &[
     "system/status",
     "system/client",
+    "system/screens",
     "session",
     "session/performance",
     "session/network",
@@ -168,8 +167,6 @@ impl Commander {
 pub struct CoPilot {
     pub settings: Settings,
     pub presence: crate::presence::Presence,
-    /// The names in the profile menu (and whether it is for a phone or tablet), when they were read, and the name being typed.
-    pub profiles: (Vec<(String, bool)>, Option<Instant>, String),
     pub devices: crate::devices::Devices,
     pub i18n: I18n,
     pub client: Client,
@@ -179,25 +176,29 @@ pub struct CoPilot {
     pub messages: crate::messages::Messages,
     /// Told that this ScMon sends no messages.
     old_told: bool,
-    /// The screen shown in the main window (index in the layout).
-    pub screen: usize,
-    /// The layout editor is on.
+    /// The player's screens, as ScMon keeps them.
+    pub boards: crate::boards::Boards,
+    /// The editor is open.
     pub editing: bool,
-    /// The editor is open; the main window's screen of before.
-    edited: Option<Option<String>>,
-    /// The screens edited last or whose tabs were clicked, until the game says where the player
-    /// is: their displays show them, one each.
-    left: Vec<String>,
-    /// ScMon says since then that no game runs.
-    pub(crate) no_game: Option<Instant>,
+    /// What it works on, or did last: the screen's key and the layer.
+    pub edit_at: (String, usize),
+    pub dialog: Option<crate::editor::Dialog>,
+    /// Going once everything is saved.
+    pub leave: Option<crate::editor::Leave>,
+    /// A panel with what is on it, to be put on another layer.
+    pub clip: Option<Vec<crate::canvas::Element>>,
+    /// When the screens of before were last offered to ScMon in vain.
+    pub(crate) import_at: Option<Instant>,
+    /// On a phone: the layer ScMon's states were for, and the one chosen instead.
+    pub(crate) picked: Option<(usize, usize)>,
+    /// On a phone or tablet: since when there is no screen, though ScMon is there.
+    pub(crate) no_screen: Option<Instant>,
     /// The windows of the screens.
     pub(crate) windows: crate::screens::Windows,
-    /// The screen whose window is held by hand (dragged or resized), and where it was then.
+    /// The screen (its key) whose window is held by hand (dragged or resized), and where it was then.
     pub by_hand: Option<(String, Option<[f32; 4]>)>,
     /// The canvas editor ([crate::canvasview]).
     pub editor: crate::canvasview::Editor,
-    /// Drawing a block alone in its own window (the MFDs then fill it, without a card).
-    pub bare: bool,
     /// Own windows by title: whether they are drawn borderless now (pinned ones are).
     pub borderless: std::collections::HashMap<String, bool>,
     /// Own windows by title: whether they leave the keyboard to the game, and when they were
@@ -205,20 +206,12 @@ pub struct CoPilot {
     pub passive: std::collections::HashMap<String, (bool, Instant)>,
     /// The own windows drawn this frame (a closed one forgets its border state).
     pub windows_shown: std::collections::HashSet<String>,
-    /// A screen being renamed and the text so far.
-    rename: Option<(String, String)>,
-    /// The page each MFD block shows (absent: its default, see [crate::actions::default_page]).
+    /// The page each MFD shows, by its name ([crate::canvasview]).
     pub mfd_pages: std::collections::HashMap<&'static str, MfdPage>,
     /// On foot or in EVA ([CoPilot::follow_seat]).
     pub left_seat: bool,
-    /// How the player gets about, the last ScMon said; `None`: nothing yet, or an older ScMon.
-    pub travel: Option<Travel>,
     pub fade: crate::fade::Fade,
-    /// The screen last chosen in each.
-    pub tabs: std::collections::HashMap<Travel, String>,
-    /// The tab whose menu is open: it stays while the ticks in it are set.
-    menu_tab: Option<String>,
-    /// The screens whose own windows are full screen, also when they open again.
+    /// The screens (keys) whose own windows are full screen, also when they open again.
     pub full_windows: std::collections::HashSet<String>,
     /// What Windows was last told of keeping the screens on.
     screen_kept: Option<(bool, Instant)>,
@@ -341,31 +334,25 @@ impl CoPilot {
         let cmd = Commander::new(client.clone(), cc.egui_ctx.clone());
         let messages =
             crate::messages::Messages::start(&client, &settings.url, cc.egui_ctx.clone());
-        settings.layout.normalize();
-        let screen = settings
-            .layout
-            .screens
-            .iter()
-            .position(|s| s.id == settings.page)
-            .unwrap_or(0);
         Self {
-            screen,
-            editing: cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_EDIT").is_some(),
-            edited: None,
-            left: Vec::new(),
-            no_game: None,
+            boards: Default::default(),
+            editing: false,
+            edit_at: Default::default(),
+            dialog: None,
+            leave: None,
+            clip: None,
+            import_at: None,
+            picked: None,
+            no_screen: None,
             windows: Default::default(),
             by_hand: None,
             editor: Default::default(),
-            bare: false,
             borderless: Default::default(),
             passive: Default::default(),
             windows_shown: Default::default(),
-            rename: None,
             draft: settings.clone(),
             settings,
             presence: Default::default(),
-            profiles: Default::default(),
             devices: Default::default(),
             i18n,
             client,
@@ -374,10 +361,7 @@ impl CoPilot {
             messages,
             mfd_pages: Default::default(),
             left_seat: false,
-            travel: None,
             fade: Default::default(),
-            tabs: Default::default(),
-            menu_tab: None,
             full_windows: Default::default(),
             screen_kept: None,
             foot_pages: Default::default(),
@@ -458,7 +442,9 @@ impl CoPilot {
     /// said of the player.
     fn drop_requests(&mut self) {
         self.left_seat = false;
-        self.travel = None;
+        self.boards = Default::default();
+        self.changes = Default::default();
+        (self.editing, self.dialog, self.leave) = (false, None, None);
         self.foot_pages.clear();
         self.auth_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -515,10 +501,9 @@ impl CoPilot {
 
     /// An emergency action is on one of the screens.
     fn has_emergency(&self) -> bool {
-        let screens = self.settings.layout.screens.iter();
-        screens
-            .map(|s| &s.canvas)
-            .flat_map(|c| &c.elements)
+        let layers = self.boards.list.iter().flat_map(|b| &b.body.layers);
+        layers
+            .flat_map(|l| &l.canvas.elements)
             .any(|e| crate::canvas::is_emergency(&e.kind))
     }
 
@@ -756,17 +741,7 @@ impl CoPilot {
                 {
                     self.open_settings();
                 }
-                self.profile_menu(ui);
-                // A phone or tablet has no windows.
-                if self.settings.layout.device.is_none()
-                    && self
-                        .square(ui, icon::ARROW_SQUARE_OUT, &self.tr("screen-detach"))
-                        .clicked()
-                    && let Some(si) = self.shown_screen()
-                {
-                    let detached = self.settings.layout.screens[si].detached;
-                    self.apply_ops(vec![Op::Detach(si, !detached)]);
-                }
+                self.screens_menu(ui);
                 let edit_glyph = if self.editing {
                     icon::CHECK
                 } else {
@@ -776,7 +751,7 @@ impl CoPilot {
                     .square(ui, edit_glyph, &self.tr("edit-layout"))
                     .clicked()
                 {
-                    self.editing = !self.editing;
+                    self.toggle_editing();
                 }
                 let fs_glyph = if self.fullscreen {
                     icon::CORNERS_IN
@@ -803,222 +778,74 @@ impl CoPilot {
         });
     }
 
-    /// Which screens are to be seen: those for where the player is, all of them in the editor and
-    /// without the game.
-    pub fn screens_seen(&self) -> Vec<bool> {
-        let travel = self.travel.as_ref().filter(|_| !self.editing);
-        self.settings.layout.seen(travel)
+    /// The tab the main window shows: the one last chosen, else the first; a phone's one screen.
+    pub fn shown_tab(&self) -> Option<usize> {
+        let tabs = self.tabs();
+        let page = &self.settings.page;
+        let chosen = tabs.iter().copied().find(|b| {
+            let b = &self.boards.list[*b];
+            b.key == *page || b.file == *page
+        });
+        chosen.or(tabs.first().copied())
     }
 
-    /// The screen the main window shows: the chosen one, or the first not in its own window; in
-    /// the editor the one that is edited, also one in a window of its own.
-    pub fn shown_screen(&self) -> Option<usize> {
-        let screens = &self.settings.layout.screens;
-        let seen = self.screens_seen();
-        let here = |si: usize| seen[si] && (self.editing || !screens[si].detached);
-        if self.screen < screens.len() && here(self.screen) {
-            return Some(self.screen);
-        }
-        (0..screens.len()).find(|si| here(*si))
-    }
-
-    /// The editor opens with the screen last edited or chosen, else with the canvas that is to
-    /// be seen now; closed, the main window has its screen of before again.
-    pub(crate) fn follow_editing(&mut self) {
-        if crate::MOBILE || self.editing == self.edited.is_some() {
-            return;
-        }
-        let screens = &self.settings.layout.screens;
-        let find = |id: &String| screens.iter().position(|s| s.id == *id);
-        if !self.editing {
-            let before = self.edited.take().flatten();
-            self.editor.canvas = screens.get(self.screen).map(|s| s.id.clone());
-            let known = self.travel_now().is_some();
-            let back = before.as_ref().and_then(find);
-            let last = self.editor.canvas.clone().filter(|_| !known);
-            if let Some(si) = back {
-                self.turn(si);
-            }
-            if let Some(id) = last {
-                self.show_instead(&id);
-            }
-            return;
-        }
-        let docked = |si: &usize| !screens[*si].detached;
-        let now = Some(self.screen).filter(|si| *si < screens.len() && docked(si));
-        let now = now.or_else(|| (0..screens.len()).find(docked));
-        let open = self.settings.layout.windows(self.travel.as_ref(), None);
-        // `SCCOPILOT_EDIT=screen-2`: opened with that one.
-        #[cfg(debug_assertions)]
-        if self.editor.canvas.is_none() {
-            self.editor.canvas = std::env::var("SCCOPILOT_EDIT").ok();
-        }
-        let last = self.editor.canvas.as_ref().and_then(find);
-        let to = last
-            .or(now)
-            .or_else(|| (0..screens.len()).find(|si| open[*si]));
-        self.edited = Some(now.map(|si| screens[si].id.clone()));
-        if let Some(si) = to {
-            self.screen = si;
-        }
-    }
-
-    /// Which screens in windows of their own are open now.
-    pub(crate) fn open_windows(&self) -> Vec<bool> {
-        let layout = &self.settings.layout;
-        let edited = self.shown_screen().filter(|_| self.editing);
-        let first: Vec<usize> = match self.editing {
-            true => edited.into_iter().collect(),
-            false => (0..layout.screens.len())
-                .filter(|si| self.left.contains(&layout.screens[*si].id))
-                .collect(),
+    /// The screens that are tabs of the main window now.
+    fn tabs(&self) -> Vec<usize> {
+        let all = 0..self.boards.list.len();
+        let tab = |b: &usize| {
+            let own = self.boards.list[*b].body.source == ScreenSource::Tab;
+            (own || crate::MOBILE) && self.boards.open(*b)
         };
-        let edited = edited.map(|si| &layout.screens[si].id);
-        layout.windows_of(self.travel.as_ref(), &first, |s| {
-            self.screen_comes(s) || edited == Some(&s.id)
-        })
+        all.filter(tab).collect()
     }
 
-    fn turn(&mut self, si: usize) {
-        let Some(s) = self.settings.layout.screens.get(si) else {
-            return;
-        };
-        self.settings.page = s.id.clone();
-        self.screen = si;
+    fn select_tab(&mut self, b: usize) {
+        let page = self.boards.list[b].file.clone();
+        if self.settings.page != page {
+            self.settings.page = page;
+            settings::save(&self.settings);
+        }
     }
 
-    /// Where the game says the player is; `None` without it.
-    fn travel_now(&self) -> Option<Travel> {
-        let player = self.live.get::<Player>("player");
-        player.data.filter(|_| !player.meta.stale)?.travel
-    }
-
-    /// The player has left the game: where they were counts no more, and the next time a screen is
-    /// turned to anew. Not at once, as a ScMon that starts looks for the game first, and not
-    /// while the app goes with the game.
-    fn forget_travel(&mut self, now: Instant) {
-        let status = self.live.data::<SystemStatus>("system/status");
-        if status.is_none_or(|s| s.game_running) {
-            self.no_game = None;
+    /// The button with all the screens: each opened and closed by its switch.
+    fn screens_menu(&mut self, ui: &mut egui::Ui) {
+        // Elsewhere than on ScMon's computer there are only the tabs.
+        if !self.boards.here {
             return;
         }
-        let since = *self.no_game.get_or_insert(now);
-        let goes = self.presence.with_game && !self.editing;
-        if !goes && now.duration_since(since) >= NO_GAME {
-            self.travel = None;
-        }
-    }
-
-    /// Got in or out: the main window turns to a screen for it.
-    pub(crate) fn follow_travel(&mut self) {
-        let Some(travel) = self.travel_now() else {
-            self.forget_travel(Instant::now());
-            return;
-        };
-        self.no_game = None;
-        self.left.clear();
-        if self.travel.as_ref() == Some(&travel) {
-            return;
-        }
-        // Back there later: the screen that is shown now, chosen by a click or not.
-        if let Some(before) = self.travel.clone().filter(|_| !self.editing)
-            && let Some(si) = self.shown_screen()
-        {
-            let id = self.settings.layout.screens[si].id.clone();
-            self.tabs.insert(before, id);
-        }
-        let first = self.travel.replace(travel.clone()).is_none();
-        if self.editing {
-            return;
-        }
-        // At the start the screen of the last time counts as chosen.
-        let last = if first {
-            Some(self.settings.page.clone())
-        } else {
-            self.tabs.get(&travel).cloned()
-        };
-        let layout = &self.settings.layout;
-        if let Some(si) = layout.turn_to(&travel, last.as_deref(), self.screen) {
-            self.turn(si);
-        }
-    }
-
-    /// Changes to another profile; the present one is saved. One for a phone or tablet opens in
-    /// the editor.
-    pub fn use_profile(&mut self, name: &str) {
-        self.apply_name();
-        settings::save(&self.settings);
-        let read = crate::profiles::folder().and_then(|d| crate::profiles::read(&d, name));
-        let Some(layout) = read else {
-            let args = [("name", name.to_string().into())];
-            let text = self.i18n.trf("profile-unreadable", &args);
-            self.toast = Some((text, col::bad(), Instant::now()));
-            return;
-        };
-        self.change_profile(name.into(), layout);
-    }
-
-    fn change_profile(&mut self, name: String, layout: crate::layout::Layout) {
-        let for_device = layout.device.is_some();
-        if for_device && self.settings.layout.device.is_none() {
-            self.settings.own_profile = self.settings.profile.clone();
-        }
-        self.settings.profile = name;
-        self.take_layout(layout);
-        self.editing = for_device;
-        settings::save(&self.settings);
-    }
-
-    /// A layout for a phone or tablet is here only to be edited: after that the computer's own
-    /// screens are back.
-    fn leave_device_layout(&mut self) {
-        if crate::MOBILE || self.editing || self.settings.layout.device.is_none() {
-            return;
-        }
-        settings::save(&self.settings);
-        if let Some(dir) = crate::profiles::folder() {
-            let (name, layout) = crate::profiles::own(&dir, &self.settings.own_profile, "");
-            self.change_profile(name, layout);
-        }
-    }
-
-    /// Another layout in place of the present one: nothing of that one's state stays.
-    pub(crate) fn take_layout(&mut self, layout: crate::layout::Layout) {
-        let old = std::mem::replace(&mut self.settings.layout, layout);
-        for s in &old.screens {
-            self.forget_canvas(&s.id);
-        }
-        self.editing = false;
-        self.edited = None;
-        self.left.clear();
-        self.editor.name = None;
-        self.rename = None;
-        self.menu_tab = None;
-        self.by_hand = None;
-        self.changes = Default::default();
-        self.presence.extra.clear();
-        self.full_windows.clear();
-        self.tabs.clear();
-        self.fade.renew();
-        let screens = &self.settings.layout.screens;
-        let page = screens.iter().position(|s| s.id == self.settings.page);
-        self.screen = page.unwrap_or(0);
-        // It turns to the screen for where the player is.
-        self.travel = None;
-    }
-
-    /// The button with the profiles.
-    fn profile_menu(&mut self, ui: &mut egui::Ui) {
-        let tip = self.i18n.trf(
-            "profile-button",
-            &[("name", self.settings.profile.clone().into())],
-        );
-        let resp = self.square(ui, icon::STACK, &tip);
+        let resp = self.square(ui, icon::STACK, &self.tr("screens"));
         let menu =
             egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let shown = menu.show(|ui| {
-            if let Some(dir) = crate::profiles::folder() {
-                self.profile_list(ui, &dir);
+        menu.show(|ui| {
+            ui.set_min_width(260.0);
+            ui.label(
+                RichText::new(self.tr("screens-open"))
+                    .color(col::muted())
+                    .size(11.0),
+            );
+            for b in 0..self.boards.list.len() {
+                let board = &self.boards.list[b];
+                let file = board.file.clone();
+                let source = board.body.source;
+                if file.is_empty() || source == ScreenSource::Application {
+                    continue;
+                }
+                let text = format!("{}  {}", Self::source_glyph(source), board.body.name);
+                let tip = self.place_of(source, board.body.monitor);
+                let missing = self.display_missing(b);
+                let mut on = self.boards.open(b) && !missing;
+                let r = ui.add_enabled(!missing, sc_ui::switch(&mut on, text));
+                if r.on_hover_text(tip).changed() {
+                    self.open_board(b, on);
+                    if on && source == ScreenSource::Tab {
+                        self.select_tab(b);
+                    }
+                }
+                if missing {
+                    let text = RichText::new(self.tr("screen-no-display"));
+                    ui.label(text.color(col::warn()).size(11.0));
+                }
+                self.reset_button(ui, &file);
             }
             if self.may_hide() {
                 ui.separator();
@@ -1031,109 +858,6 @@ impl CoPilot {
                 }
             }
         });
-        if shown.is_none() {
-            self.profiles.1 = None;
-        }
-    }
-
-    /// The profiles there are. A file put there or taken away meanwhile shows too.
-    pub(crate) fn read_profiles(&mut self, dir: &std::path::Path) {
-        use crate::profiles;
-        let old = self.profiles.1;
-        if old.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
-            return;
-        }
-        if old.is_none() {
-            self.profiles.2 = self.settings.profile.clone();
-        }
-        let for_device = |n: &str| profiles::read(dir, n).is_some_and(|l| l.device.is_some());
-        let names = profiles::list(dir).into_iter();
-        self.profiles.0 = names.map(|n| (n.clone(), for_device(&n))).collect();
-        self.profiles.1 = Some(Instant::now());
-    }
-
-    fn profile_list(&mut self, ui: &mut egui::Ui, dir: &std::path::Path) {
-        use crate::profiles;
-        self.read_profiles(dir);
-        ui.set_min_width(230.0);
-        ui.label(
-            RichText::new(self.tr("profiles"))
-                .color(col::muted())
-                .size(11.0),
-        );
-        let now = self.settings.profile.clone();
-        let mut chosen = None;
-        for (name, device) in &self.profiles.0 {
-            let text = match device {
-                true => format!("{}  {name}", icon::DEVICE_MOBILE),
-                false => name.clone(),
-            };
-            if ui.selectable_label(*name == now, text).clicked() && *name != now {
-                chosen = Some(name.clone());
-            }
-        }
-        if let Some(name) = chosen {
-            self.use_profile(&name);
-            self.profiles.1 = None;
-            ui.close();
-            return;
-        }
-        ui.separator();
-        ui.label(
-            RichText::new(self.tr("screen-rename"))
-                .color(col::muted())
-                .size(11.0),
-        );
-        let r = ui.add(sc_ui::text_field(&mut self.profiles.2).desired_width(210.0));
-        if r.lost_focus() && self.profiles.2 != now {
-            // The file has to be there to get another name.
-            settings::save(&self.settings);
-            if let Some(name) = profiles::rename(dir, &now, &self.profiles.2) {
-                self.settings.received_renamed(&now, Some(&name));
-                self.settings.profile = name;
-                settings::save(&self.settings);
-            } else {
-                let text = self.tr("profile-name-taken");
-                self.toast = Some((text, col::warn(), Instant::now()));
-            }
-            self.profiles.1 = None;
-        }
-        let new = format!("{}  {}", icon::COPY, self.tr("profile-copy"));
-        if ui.button(new).clicked() {
-            settings::save(&self.settings);
-            let name = profiles::free(dir, &now);
-            self.settings.received_renamed(&name, None);
-            self.settings.profile = name;
-            settings::save(&self.settings);
-            self.profiles.1 = None;
-        }
-        let others = self.profiles.0.iter().any(|(n, d)| *n != now && !d);
-        let delete = format!("{}  {}", icon::TRASH, self.tr("profile-delete"));
-        if ui.add_enabled(others, egui::Button::new(delete)).clicked() {
-            self.delete_profile(dir);
-            self.profiles.1 = None;
-        }
-        let devices = format!("{}  {}", icon::DEVICE_MOBILE, self.tr("devices"));
-        if ui.button(devices).clicked() {
-            self.devices.open = true;
-            ui.close();
-        }
-        let open = format!("{}  {}", icon::FOLDER_OPEN, self.tr("profile-folder"));
-        if ui.button(open).clicked() {
-            crate::platform::open_folder(dir);
-            ui.close();
-        }
-    }
-
-    /// Deletes the present one and changes to the first other that can be read.
-    fn delete_profile(&mut self, dir: &std::path::Path) {
-        use crate::profiles;
-        let now = self.settings.profile.clone();
-        let (name, layout) = profiles::own(dir, &self.settings.own_profile, &now);
-        if profiles::delete(dir, &now) {
-            self.settings.received_renamed(&now, None);
-            self.change_profile(name, layout);
-        }
     }
 
     /// Tells the system once a second whether the screens stay on.
@@ -1150,427 +874,44 @@ impl CoPilot {
         self.screen_kept = Some((on, Instant::now()));
     }
 
-    /// The places there are for the screens, in groups: `ship_pilot` is the pilot of the ship.
-    fn place_groups(&self) -> (Vec<Travel>, Vec<(String, Vec<Travel>)>) {
-        let known = self.devices.places();
-        let mut all = known.clone();
-        // Those of the profile that ScMon does not name (now) too.
-        for t in self
-            .settings
-            .layout
-            .screens
-            .iter()
-            .flat_map(|s| s.places.names())
-        {
-            if !all.contains(t) {
-                all.push(t.clone());
-            }
-        }
-        let mut groups: Vec<(String, Vec<Travel>)> = Vec::new();
-        for t in all {
-            let group = match t.name().split_once('_') {
-                Some((group, _)) if group != "on" => group.to_string(),
-                _ => String::new(),
-            };
-            match groups.iter_mut().find(|g| g.0 == group) {
-                Some(g) => g.1.push(t),
-                None => groups.push((group, vec![t])),
-            }
-        }
-        (known, groups)
-    }
-
-    fn group_caption(&self, group: &str) -> String {
-        let glyph = match group {
-            "ship" => icon::AIRPLANE_TILT,
-            "vehicle" => icon::JEEP,
-            _ => icon::SQUARES_FOUR,
-        };
-        format!("{glyph}  {}", self.place_name(group))
-    }
-
-    /// In its group: `ship_pilot` is just the pilot.
-    fn short_place(&self, group: &str, t: &Travel) -> String {
-        let name = t.name();
-        let name = match group {
-            "" => name,
-            _ => name.split_once('_').map_or(name, |n| n.1),
-        };
-        self.place_name(name)
-    }
-
-    /// The ticks that say where screen `si` is shown, in the menu of its tab.
-    fn place_ticks(&self, ui: &mut egui::Ui, si: usize, ops: &mut Vec<Op>) {
-        let (known, groups) = self.place_groups();
-        for (group, places) in groups {
-            let mut ticks = |ui: &mut egui::Ui| {
-                for t in &places {
-                    let mut on = self.settings.layout.shown_at(si, t);
-                    if sc_ui::tick(ui, &mut on, &self.short_place(&group, t), col::text())
-                        .on_hover_text(self.tr("place-hint"))
-                        .changed()
-                    {
-                        ops.push(Op::Show(si, t.clone(), on, known.clone()));
-                    }
-                }
-            };
-            if group.is_empty() {
-                ticks(ui);
-                continue;
-            }
-            let caption = RichText::new(self.group_caption(&group));
-            sc_ui::boxed(ui, 4, egui::Margin::symmetric(8, 3), |ui| {
-                ui.label(caption.color(col::accent()).size(12.0));
-                ui.horizontal(ticks);
-            });
-        }
-    }
-
-    /// In the editor: every screen with where it is and when it is shown. A click on one edits
-    /// it.
-    pub(crate) fn place_table(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
-        const NAME: f32 = 170.0;
-        const WHERE: f32 = 170.0;
-        const CELL: f32 = 72.0;
-        const GAME: f32 = 100.0;
-        const FIRST: f32 = 104.0;
-        const ROW: f32 = 23.0;
-        const GAP: f32 = 10.0;
-        let (known, groups) = self.place_groups();
-        let count: usize = groups.iter().map(|g| g.1.len()).sum();
-        // A phone's layout has no windows.
-        let with_game = crate::platform::HIDES_MAIN && self.settings.layout.device.is_none();
-        let places = NAME + WHERE + CELL * count as f32 + GAP * groups.len() as f32;
-        // Which one of a display is the first: with windows only.
-        let first = !crate::MOBILE && self.settings.layout.device.is_none();
-        let game_at = places + if first { FIRST } else { 0.0 };
-        let width = game_at + if with_game { GAME } else { 0.0 };
-        let names = self.screen_names();
-        let (edited, travel) = (self.shown_screen(), self.travel.clone());
-        // Where each column begins.
-        let mut columns: Vec<(f32, String, Travel)> = Vec::new();
-        let (head, _) = ui.allocate_exact_size(vec2(width, 34.0), Sense::hover());
-        let p = ui.painter().clone();
-        let text = |at: egui::Pos2, align: Align2, text: String, size: f32, color: Color32| {
-            p.text(at, align, text, FontId::proportional(size), color);
-        };
-        let left = |y: f32| pos2(head.left() + 8.0, y);
-        text(
-            left(head.bottom() - 9.0),
-            Align2::LEFT_CENTER,
-            self.tr("place-table"),
-            12.0,
-            col::muted(),
-        );
-        let mut x = head.left() + NAME + WHERE;
-        for (group, places) in &groups {
-            x += GAP;
-            let wide = CELL * places.len() as f32;
-            if !group.is_empty() {
-                let at = pos2(x + wide / 2.0, head.top() + 8.0);
-                let caption = self.group_caption(group);
-                text(at, Align2::CENTER_CENTER, caption, 12.0, col::accent());
-            }
-            for t in places {
-                let name = self.short_place(group, t);
-                let now = travel.as_ref() == Some(t);
-                let color = if now { col::glow() } else { col::muted() };
-                let at = pos2(x + CELL / 2.0, head.bottom() - 9.0);
-                text(at, Align2::CENTER_CENTER, name.clone(), 12.0, color);
-                columns.push((x, name, t.clone()));
-                x += CELL;
-            }
-        }
-        if first {
-            let at = pos2(head.left() + places + FIRST / 2.0, head.bottom() - 9.0);
-            let caption = self.tr("place-default");
-            text(at, Align2::CENTER_CENTER, caption, 12.0, col::muted());
-        }
-        if with_game {
-            let at = pos2(head.left() + game_at + GAME / 2.0, head.bottom() - 9.0);
-            let caption = self.tr("with-game");
-            text(at, Align2::CENTER_CENTER, caption, 12.0, col::muted());
-        }
-        let rows = names.len() as f32 * (ROW + 2.0);
-        let mut chosen = None;
-        egui::ScrollArea::vertical()
-            .id_salt("place-table")
-            .max_height(6.5 * (ROW + 2.0))
-            .auto_shrink([true, true])
-            .show(ui, |ui| {
-                let (all, _) = ui.allocate_exact_size(vec2(width, rows), Sense::hover());
-                let p = ui.painter().clone();
-                // Where the player is now.
-                if let Some((x, ..)) = columns.iter().find(|c| travel.as_ref() == Some(&c.2)) {
-                    let now = egui::Rect::from_min_size(pos2(*x, all.top()), vec2(CELL, rows));
-                    p.rect_filled(now, 3.0, col::glow().gamma_multiply(0.08));
-                }
-                for (si, name) in names.iter().enumerate() {
-                    let y = all.top() + si as f32 * (ROW + 2.0);
-                    let row = egui::Rect::from_min_size(pos2(all.left(), y), vec2(width, ROW));
-                    let id = &self.settings.layout.screens[si].id;
-                    let title = row.with_max_x(row.left() + NAME + WHERE);
-                    let r =
-                        ui.interact(title, ui.scope_id().with(("place-row", id)), Sense::click());
-                    let r = r.on_hover_text(self.tr("place-edit"));
-                    if r.clicked() {
-                        chosen = Some(si);
-                    }
-                    let own = edited == Some(si);
-                    if own || r.hovered() {
-                        let k = if own { 0.16 } else { 0.07 };
-                        p.rect_filled(row, 3.0, col::accent().gamma_multiply(k));
-                    }
-                    let color = if own { col::text() } else { col::muted() };
-                    let glyph = if own {
-                        icon::PENCIL_SIMPLE
-                    } else {
-                        self.screen_glyph(si)
-                    };
-                    let line = |text: &str, x: f32, w: f32, color: Color32| {
-                        let g = crate::playerview::line(&p, text, 12.5, color, w);
-                        p.galley(pos2(x, row.center().y - g.size().y / 2.0), g, color);
-                    };
-                    line(
-                        &format!("{glyph}  {name}"),
-                        row.left() + 8.0,
-                        NAME - 14.0,
-                        color,
-                    );
-                    line(
-                        &self.screen_where(si),
-                        row.left() + NAME,
-                        WHERE - 8.0,
-                        col::muted(),
-                    );
-                    for (x, place, t) in &columns {
-                        let cell = egui::Rect::from_min_size(pos2(*x, y), vec2(CELL, ROW));
-                        let mut on = self.settings.layout.shown_at(si, t);
-                        let tick = egui::Rect::from_center_size(
-                            cell.center() + vec2(3.0, 0.0),
-                            vec2(20.0, 18.0),
-                        );
-                        let mut at = ui.new_child(
-                            egui::UiBuilder::new()
-                                .id_salt(("place", id, t.name()))
-                                .max_rect(tick),
-                        );
-                        let color = if own { col::text() } else { col::muted() };
-                        if sc_ui::tick(&mut at, &mut on, "", color)
-                            .on_hover_text(format!("{name}: {place}\n\n{}", self.tr("place-hint")))
-                            .changed()
-                        {
-                            ops.push(Op::Show(si, t.clone(), on, known.clone()));
-                        }
-                    }
-                    let s = &self.settings.layout.screens[si];
-                    if first && s.detached && s.display.is_some() {
-                        let mut on = s.default;
-                        let tick = egui::Rect::from_center_size(
-                            pos2(all.left() + places + FIRST / 2.0 + 3.0, y + ROW / 2.0),
-                            vec2(20.0, 18.0),
-                        );
-                        let mut at = ui.new_child(
-                            egui::UiBuilder::new()
-                                .id_salt(("default", id))
-                                .max_rect(tick),
-                        );
-                        let color = if own { col::text() } else { col::muted() };
-                        if sc_ui::tick(&mut at, &mut on, "", color)
-                            .on_hover_text(self.tr("place-default-hint"))
-                            .changed()
-                            && on
-                        {
-                            ops.push(Op::Default(si));
-                        }
-                    }
-                    // The main window is not one of them.
-                    if with_game && s.detached {
-                        let mut on = s.with_game;
-                        let cell = egui::Rect::from_min_size(
-                            pos2(all.left() + game_at, y),
-                            vec2(GAME, ROW),
-                        );
-                        let mut at = ui.new_child(
-                            egui::UiBuilder::new().id_salt(("with-game", id)).max_rect(
-                                egui::Rect::from_center_size(
-                                    cell.center() - vec2(0.0, 3.0),
-                                    vec2(36.0, 20.0),
-                                ),
-                            ),
-                        );
-                        if at
-                            .add(sc_ui::switch(&mut on, ""))
-                            .on_hover_text(self.tr("with-game-hint"))
-                            .changed()
-                        {
-                            ops.push(Op::WithGame(si, on));
-                        }
-                    }
-                }
-            });
-        if let Some(si) = chosen {
-            self.select_screen(si);
-        }
-    }
-
-    /// Where a screen is: in the main window, in one of its own, on a display.
-    fn screen_where(&self, si: usize) -> String {
-        let s = &self.settings.layout.screens[si];
-        match (s.detached, s.display) {
-            _ if self.settings.layout.device.is_some() => String::new(),
-            (false, _) => self.tr("place-main"),
-            (true, None) => self.tr("place-window"),
-            (true, Some([_, _, w, h])) => {
-                let size = format!("{w:.0} × {h:.0}");
-                self.i18n.trf("place-display", &[("size", size.into())])
-            }
-        }
-    }
-
-    /// The display that this screen fills shows it instead of another, as long as the game does
-    /// not say where the player is: then that decides.
-    pub(crate) fn show_instead(&mut self, sid: &str) {
-        let l = &self.settings.layout;
-        let find = |id: &str| l.screens.iter().position(|s| s.id == id);
-        let Some(si) = find(sid).filter(|_| self.travel_now().is_none()) else {
-            return;
-        };
-        // The other displays keep theirs.
-        let mut left = self.left.clone();
-        left.retain(|id| find(id).is_some_and(|o| !l.same_display(si, o)));
-        left.push(sid.to_string());
-        self.left = left;
-    }
-
-    pub(crate) fn select_screen(&mut self, si: usize) {
-        if let Some(t) = self.travel.clone().filter(|_| !self.editing) {
-            self.tabs
-                .insert(t, self.settings.layout.screens[si].id.clone());
-        }
-        if self.screen != si {
-            self.screen = si;
-            self.settings.page = self.settings.layout.screens[si].id.clone();
-            self.editor.canvas = Some(self.settings.page.clone());
-            settings::save(&self.settings);
-        }
-    }
-
-    pub(crate) fn screen_glyph(&self, si: usize) -> &'static str {
-        match self.settings.layout.screens[si].id.as_str() {
-            "mfds" => icon::SQUARE_SPLIT_HORIZONTAL,
-            "telemetry" => icon::CHART_LINE,
-            "interaction" => icon::SMILEY,
-            _ => icon::SQUARES_FOUR,
-        }
-    }
-
     pub(crate) fn open_settings(&mut self) {
         self.draft = self.settings.clone();
         self.show_settings = true;
     }
 
-    /// One tab per screen. A click shows it (or brings its window forward); right click: window,
-    /// rename, delete.
+    /// A click shows the tab, in the editor it edits it.
     fn screen_tabs(&mut self, ui: &mut egui::Ui) {
-        let mut ops = Vec::new();
-        let shown = self.shown_screen();
-        let seen = self.screens_seen();
-        let names = self.screen_names();
-        for (si, seen) in seen.into_iter().enumerate() {
-            let s = &self.settings.layout.screens[si];
-            if !seen && self.menu_tab.as_ref() != Some(&s.id) {
+        let edited = self.edited_at().map(|at| at.b);
+        let now = if self.editing {
+            edited
+        } else {
+            self.shown_tab()
+        };
+        for b in self.tabs() {
+            let name = self.boards.list[b].body.name.clone();
+            let resp = self.tab(ui, now == Some(b), &name);
+            if resp.clicked() && now != Some(b) {
+                if self.editing {
+                    self.edit(self.boards.shown(b));
+                } else {
+                    self.select_tab(b);
+                }
+            }
+            if !self.boards.here {
                 continue;
             }
-            let glyph = self.screen_glyph(si);
-            let (detached, sid) = (s.detached, s.id.clone());
-            let mut caption = names[si].clone();
-            if detached {
-                caption = format!("{caption}  {}", icon::ARROW_SQUARE_OUT);
-            }
-            let resp = self.tab(ui, shown == Some(si), glyph, &caption);
-            if resp.clicked() {
-                if detached && !self.editing {
-                    if let Some(vid) = self.windows.of(&sid) {
-                        ui.ctx()
-                            .send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
-                    } else {
-                        self.show_instead(&sid);
-                    }
-                    // One that did not come with the game comes now.
-                    self.open_too(sid.clone());
-                } else {
-                    self.select_screen(si);
-                }
-            }
-            // A click on a tick or in the name leaves it open.
-            let menu = egui::Popup::context_menu(&resp)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-            let menu = menu.show(|ui| {
-                let (glyph, key) = if detached {
-                    (icon::ARROW_SQUARE_IN, "screen-dock")
-                } else {
-                    (icon::ARROW_SQUARE_OUT, "screen-detach")
-                };
-                if self.settings.layout.device.is_none() {
-                    if ui.button(format!("{glyph}  {}", self.tr(key))).clicked() {
-                        ops.push(Op::Detach(si, !detached));
-                        ui.close();
-                    }
-                    ui.separator();
-                }
-                ui.label(
-                    RichText::new(self.tr("screen-rename"))
-                        .color(col::muted())
-                        .size(11.0),
-                );
-                // Keyed by the screen id: indices shift when a screen goes away.
-                if self.rename.as_ref().is_none_or(|(id, _)| *id != sid) {
-                    self.rename = Some((sid.clone(), self.screen_name(si)));
-                }
-                let mut commit = None;
-                if let Some((_, text)) = &mut self.rename {
-                    let r = ui.add(sc_ui::text_field(text).desired_width(180.0));
-                    if r.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        commit = Some(text.clone());
-                    }
-                }
-                if let Some(text) = commit {
-                    ops.push(Op::Rename(si, text));
-                    // Taken again from the (new) name the next time the menu opens.
-                    self.rename = None;
-                }
-                ui.separator();
-                ui.label(
-                    RichText::new(self.tr("place-title"))
-                        .color(col::muted())
-                        .size(11.0),
-                );
-                self.place_ticks(ui, si, &mut ops);
-                if self.settings.layout.screens.len() > 1 {
-                    ui.separator();
-                    if ui
-                        .button(format!("{}  {}", icon::TRASH, self.tr("screen-delete")))
-                        .clicked()
-                    {
-                        ops.push(Op::RemoveScreen(si));
-                        ui.close();
-                    }
+            resp.context_menu(|ui| {
+                let text = format!("{}  {}", icon::X, self.tr("screen-close"));
+                if ui.button(text).clicked() {
+                    self.open_board(b, false);
+                    ui.close();
                 }
             });
-            if menu.is_some() {
-                self.menu_tab = Some(sid);
-            } else if self.menu_tab.as_ref() == Some(&sid) {
-                self.menu_tab = None;
-            }
-        }
-        if !ops.is_empty() {
-            self.apply_ops(ops);
         }
     }
 
-    fn tab(&self, ui: &mut egui::Ui, selected: bool, glyph: &str, caption: &str) -> egui::Response {
-        let text = format!("{glyph}  {}", caption.to_uppercase());
+    fn tab(&self, ui: &mut egui::Ui, selected: bool, caption: &str) -> egui::Response {
+        let text = caption.to_uppercase();
         let galley =
             ui.painter()
                 .layout_no_wrap(text.clone(), FontId::proportional(12.5), col::text());
@@ -1837,9 +1178,6 @@ impl CoPilot {
                                 );
                                 ui.end_row();
                             });
-                        if crate::MOBILE {
-                            self.own_layout_button(ui);
-                        }
                         // Android: always the whole screen.
                         if !crate::MOBILE {
                             let label = self.i18n.tr("set-on-top");
@@ -1903,9 +1241,9 @@ impl CoPilot {
             self.draft.layout = self.settings.layout.clone();
             self.draft.page = self.settings.page.clone();
             self.draft.profile = self.settings.profile.clone();
-            self.draft.own_profile = self.settings.own_profile.clone();
-            self.draft.device_layout = self.settings.device_layout;
-            self.draft.received = self.settings.received.clone();
+            self.draft.imported = self.settings.imported;
+            self.draft.windows = self.settings.windows.clone();
+            self.draft.device_id = self.settings.device_id.clone();
             self.draft.journal_hidden = self.settings.journal_hidden.clone();
             self.settings = self.draft.clone();
             settings::save(&self.settings);
@@ -1934,29 +1272,26 @@ impl CoPilot {
         }
     }
 
-    /// Shown when every screen is in its own window.
-    fn all_detached(&mut self, ui: &mut egui::Ui, ops: &mut Vec<Op>) {
+    /// Shown when no tab is open.
+    fn no_tab(&mut self, ui: &mut egui::Ui) {
+        // Not before it is known what there is.
+        if self.boards.have.is_none() || self.boards.importing {
+            return;
+        }
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.3);
             ui.label(RichText::new(icon::BROWSERS).size(56.0).color(col::muted()));
             ui.add_space(8.0);
             ui.label(
-                RichText::new(self.tr("screens-all-detached"))
+                RichText::new(self.tr("screens-no-tab"))
                     .size(20.0)
                     .color(col::text()),
             );
+            ui.label(RichText::new(self.tr("screens-no-tab-hint")).color(col::muted()));
             ui.add_space(12.0);
-            if ui
-                .button(format!(
-                    "{}  {}",
-                    icon::ARROW_SQUARE_IN,
-                    self.tr("screens-dock-all")
-                ))
-                .clicked()
-            {
-                for si in 0..self.settings.layout.screens.len() {
-                    ops.push(Op::Detach(si, false));
-                }
+            let text = format!("{}  {}", icon::PENCIL_SIMPLE, self.tr("edit-layout"));
+            if ui.button(text).clicked() {
+                self.start_editing();
             }
         });
     }
@@ -2013,6 +1348,17 @@ impl CoPilot {
         }
         if crate::MOBILE {
             self.connect_page(ui);
+            return;
+        }
+        // It answers, but does not know the screens.
+        if self.live.refused == Some(400) {
+            ui.vertical_centered(|ui| {
+                ui.add_space(ui.available_height() * 0.28);
+                ui.label(RichText::new(icon::PLUGS).size(56.0).color(col::muted()));
+                ui.add_space(8.0);
+                let text = RichText::new(self.tr("scmon-too-old"));
+                ui.label(text.size(22.0).color(col::text()));
+            });
             return;
         }
         ui.vertical_centered(|ui| {
@@ -2138,6 +1484,24 @@ impl CoPilot {
     }
 }
 
+#[cfg(debug_assertions)]
+impl CoPilot {
+    /// `SCCOPILOT_EDIT=name`: the editor opens with that screen, or with the first one.
+    fn edit_by_env(&mut self) {
+        static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        let Ok(name) = std::env::var("SCCOPILOT_EDIT") else {
+            return;
+        };
+        if self.boards.have.is_none() || self.boards.list.is_empty() || DONE.set(()).is_err() {
+            return;
+        }
+        self.start_editing();
+        if let Some(b) = self.boards.list.iter().position(|b| b.file == name) {
+            self.edit(self.boards.shown(b));
+        }
+    }
+}
+
 impl eframe::App for CoPilot {
     /// A drag for the pictures of the editor (shots.rs).
     #[cfg(debug_assertions)]
@@ -2150,6 +1514,10 @@ impl eframe::App for CoPilot {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll();
         self.poll_access(ctx);
+        self.poll_boards();
+        crate::sync::waits(self, ctx);
+        #[cfg(debug_assertions)]
+        self.edit_by_env();
         #[cfg(debug_assertions)]
         if let Some(mut s) = self.shots.take() {
             s.step(self, ctx);
@@ -2170,12 +1538,8 @@ impl eframe::App for CoPilot {
         }
         self.ships.update(ctx, self.live.connected);
         self.follow_seat();
-        self.follow_travel();
-        self.follow_editing();
-        self.settle_name();
         self.keep_screen();
         self.keep_presence(ctx);
-        self.leave_device_layout();
         self.poll_devices(ctx);
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);
@@ -2216,7 +1580,9 @@ impl eframe::App for CoPilot {
         let bar = egui::Frame::new()
             .fill(col::deep())
             .inner_margin(egui::Margin::symmetric(10, 8));
-        let offline = self.finder.open || (!self.live.connected && self.live.values.is_empty());
+        // What came last stays for a while, as long as there is something to show it on.
+        let empty = self.live.values.is_empty() || !self.editing && self.shown_tab().is_none();
+        let offline = self.finder.open || (!self.live.connected && empty);
         if crate::MOBILE {
             // No bars: their controls are beside the panels (mobile.rs).
             self.sample_history(root.ctx());
@@ -2240,23 +1606,31 @@ impl eframe::App for CoPilot {
             .show(root, |ui| self.bottom_bar(ui));
         self.sample_history(root.ctx());
         let mut ops = Vec::new();
+        let side = egui::Frame::new()
+            .fill(sc_ui::col::bg())
+            .inner_margin(egui::Margin::symmetric(10, 4));
         if self.editing {
             let tray = egui::Frame::new()
                 .fill(sc_ui::col::bg())
                 .inner_margin(egui::Margin::symmetric(10, 6));
             egui::Panel::bottom("tray")
                 .frame(tray)
-                .show(root, |ui| self.editor_bar(ui, &mut ops));
+                .show(root, |ui| self.editor_bar(ui));
         }
-        if let Some(si) = self.edited_canvas() {
-            let tools = egui::Frame::new()
-                .fill(sc_ui::col::bg())
-                .inner_margin(egui::Margin::symmetric(10, 4));
+        // The button in the bar may have closed it.
+        if self.editing {
+            egui::Panel::left("boards")
+                .resizable(false)
+                .exact_size(270.0)
+                .frame(side)
+                .show(root, |ui| self.board_list(ui, &mut ops));
+        }
+        if let Some(at) = self.edited_at() {
             egui::Panel::right("canvas-tools")
                 .resizable(false)
                 .exact_size(300.0)
-                .frame(tools)
-                .show(root, |ui| self.canvas_tools(ui, si, &mut ops));
+                .frame(side)
+                .show(root, |ui| self.canvas_tools(ui, at, &mut ops));
         }
         let page = egui::Frame::new().fill(sc_ui::col::bg()).inner_margin(10);
         egui::CentralPanel::default().frame(page).show(root, |ui| {
@@ -2264,11 +1638,15 @@ impl eframe::App for CoPilot {
                 self.no_scmon(ui);
                 return;
             }
-            let (shown, veil) = self.faded_screen();
-            match shown {
-                Some(si) => self.canvas_ui(ui, si, &mut ops),
-                None => self.all_detached(ui, &mut ops),
-            }
+            let edited = self.edited_at();
+            let tab = self.shown_tab().map(|b| self.boards.shown(b));
+            let Some(want) = edited.or(tab) else {
+                self.fade.renew();
+                self.no_tab(ui);
+                return;
+            };
+            let (at, veil) = self.fade.follow(&self.boards, want, edited.is_some());
+            self.canvas_ui(ui, at, false, &mut ops);
             crate::fade::draw(ui, veil);
         });
         self.apply_ops(ops);
@@ -2276,20 +1654,19 @@ impl eframe::App for CoPilot {
         let busy = ctx.memory(|m| m.focused().is_some()) || ctx.input(|i| i.pointer.any_down());
         if self.editing
             && !busy
+            && self.dialog.is_none()
             && let Some(back) = ctx.input(crate::undo::key)
         {
             self.undo(back);
         }
-        // Opened or closed just now: the windows are drawn as they will stay.
-        self.follow_editing();
         if !offline {
-            self.detached_windows(&ctx);
+            self.screen_windows(&ctx);
             let shown = std::mem::take(&mut self.windows_shown);
             self.borderless.retain(|t, _| shown.contains(t));
             self.passive.retain(|t, _| shown.contains(t));
         }
         self.settings_window(&ctx);
-        self.devices_window(&ctx);
+        self.editor_dialog(&ctx);
     }
 }
 

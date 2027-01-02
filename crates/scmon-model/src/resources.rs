@@ -6,6 +6,7 @@ pub const RESOURCES: &[&str] = &[
     "system/status",
     "system/client",
     "system/forwarding",
+    "system/screens",
     "session",
     "session/performance",
     "session/network",

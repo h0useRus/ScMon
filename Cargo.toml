@@ -37,6 +37,8 @@ winit = { version = "0.30", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
+# The screens' files (scmon).
+roxmltree = "0.21"
 log = "0.4"
 # Blocking HTTP for ScCoPilot (threads, like the Gobloon apps).
 # (native-tls on the desktop only: ScMon speaks plain HTTP, and Android has no OpenSSL.)

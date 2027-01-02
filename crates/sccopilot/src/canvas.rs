@@ -324,7 +324,8 @@ pub enum Edit {
     Copy(u32),
     Front(u32),
     Remove(u32),
-    Size([f32; 2]),
+    /// A panel with what lies on it ([Canvas::clip]).
+    Paste(Vec<Element>),
 }
 
 /// An MFD page as it is saved.
@@ -640,16 +641,9 @@ impl Canvas {
             return;
         };
         let e = &self.elements[i];
-        let with = self.carried(id);
         let area = |e: &Element| e.rect[2] * e.rect[3];
-        let under = |p: &&Element| {
-            let larger = e.kind != PANEL || p.id == e.on || area(p) > area(e) + 1.0;
-            p.kind == PANEL
-                && p.id != id
-                && larger
-                && !with.contains(&p.id)
-                && within(e.rect, p.rect)
-        };
+        // There are no panels on panels.
+        let under = |p: &&Element| e.kind != PANEL && p.kind == PANEL && within(e.rect, p.rect);
         // From the front: the first of several as small.
         let on = self.elements.iter().rev().filter(under).min_by(|a, b| {
             let by = area(a).total_cmp(&area(b));
@@ -659,18 +653,17 @@ impl Canvas {
     }
 
     /// Panel `id`, new, sized or put somewhere: it takes what lies on it and is on no other
-    /// panel (but the one it is on itself), and leaves what does not.
+    /// panel, and leaves what does not.
     fn claim(&mut self, id: u32) {
         let Some(p) = self.get(id).filter(|p| p.kind == PANEL).cloned() else {
             return;
         };
         let mut left = Vec::new();
-        for e in self.elements.iter_mut().filter(|e| e.id != id) {
-            let smaller = e.kind != PANEL || e.rect[2] * e.rect[3] + 1.0 < p.rect[2] * p.rect[3];
+        for e in self.elements.iter_mut().filter(|e| e.kind != PANEL) {
             let inside = within(e.rect, p.rect);
             if e.on == id && !inside {
                 left.push(e.id);
-            } else if e.on == p.on && smaller && inside {
+            } else if e.on == 0 && inside {
                 e.on = id;
             }
         }
@@ -705,6 +698,12 @@ impl Canvas {
             .map(|v| v.clamp(SIDES.0, SIDES.1));
         self.size = size;
         self.elements.retain(|e| sizes(&e.kind).is_some());
+        self.repair();
+    }
+
+    /// Numbers and places are made good.
+    fn repair(&mut self) {
+        let size = self.size;
         // 0 stands for none.
         let mut seen = std::collections::HashSet::from([0]);
         let mut next = self.elements.iter().map(|e| e.id).max().unwrap_or(0);
@@ -740,32 +739,52 @@ impl Canvas {
         self.arrange();
     }
 
-    /// How far to the right and down there are elements.
-    fn ends(&self) -> [f32; 2] {
-        [0, 1].map(|i| {
-            let ends = self.elements.iter().map(|e| e.rect[i] + e.rect[i + 2]);
-            ends.fold(0.0, f32::max)
-        })
-    }
-
-    /// The size typed by hand, each side for itself: not under what its elements need.
-    pub fn size_by_hand(&self, to: [f32; 2]) -> [f32; 2] {
-        let ends = self.ends();
-        [0, 1].map(|i| to[i].max((ends[i] - 0.01).ceil()))
-    }
-
-    /// The size it takes when it is to be like a display of `to`: that, or as much larger in the
-    /// same shape as it takes for all that is on it to stay as it is (it is drawn to scale).
-    pub fn size_for(&self, to: [f32; 2]) -> [f32; 2] {
-        let to = to.map(|v| v.clamp(SIDES.0, SIDES.1));
-        let ends = self.ends();
-        let k = (ends[0] / to[0]).max(ends[1] / to[1]).max(1.0);
-        // A hair over does not count.
-        if k < 1.0001 {
-            return to;
+    /// Another size, and all that is on it with it; an MFD stays square in the middle of its
+    /// place.
+    pub fn scale_to(&mut self, to: [f32; 2]) {
+        let k = [0, 1].map(|i| to[i] / self.size[i]);
+        self.size = to;
+        for e in &mut self.elements {
+            let [x, y, w, h] = e.rect;
+            e.rect = [x * k[0], y * k[1], w * k[0], h * k[1]];
+            if e.kind == MFD {
+                let [x, y, w, h] = e.rect;
+                let wide = w.min(h / (1.0 + MFD_BAR));
+                let high = wide * (1.0 + MFD_BAR);
+                e.rect = [x + (w - wide) / 2.0, y + (h - high) / 2.0, wide, high];
+            }
         }
-        let k = k.min(SIDES.1 / to[0].max(to[1]));
-        to.map(|v| (v * k).ceil())
+    }
+
+    /// Panel `id` and what lies on it, to be put on another canvas.
+    pub fn clip(&self, id: u32) -> Option<Vec<Element>> {
+        let p = self.get(id).filter(|p| p.kind == PANEL)?;
+        let on = self.carried(id);
+        let rest = self.elements.iter().filter(|e| on.contains(&e.id));
+        Some(std::iter::once(p).chain(rest).cloned().collect())
+    }
+
+    /// Puts a panel of another canvas here, smaller when there is no room for it; its number.
+    fn paste(&mut self, clip: &[Element]) -> Option<u32> {
+        let p = clip.first()?;
+        let [x, y, w, h] = p.rect;
+        let k = (self.size[0] / w).min(self.size[1] / h).min(1.0);
+        let at = [
+            x.min(self.size[0] - w * k).max(0.0),
+            y.min(self.size[1] - h * k).max(0.0),
+        ];
+        let mut panel = 0;
+        for e in clip {
+            let mut e = e.clone();
+            let [ex, ey, ew, eh] = e.rect;
+            e.rect = [at[0] + (ex - x) * k, at[1] + (ey - y) * k, ew * k, eh * k];
+            e.on = panel;
+            let id = self.insert(e);
+            if panel == 0 {
+                panel = id;
+            }
+        }
+        Some(panel)
     }
 
     /// Where a new element of this kind goes with its middle at `at`, snapped.
@@ -965,9 +984,8 @@ impl Canvas {
                     self.settle(e);
                 }
             }
-            Edit::Size(to) => {
-                self.size = self.size_for(to);
-                self.normalize();
+            Edit::Paste(clip) => {
+                self.paste(&clip);
             }
         }
         self.arrange();
@@ -1148,26 +1166,15 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_on_a_panel_stays_over_it() {
+    fn a_panel_lies_on_no_panel() {
         let mut c = Canvas::new([1000.0, 700.0]);
         c.apply(Edit::Add(PANEL.into(), None));
         c.apply(Edit::Place(1, [50.0, 50.0, 200.0, 150.0]));
         c.apply(Edit::Add("ship.gear".into(), None));
         c.apply(Edit::Drop(2, [60.0, 90.0, 160.0, 80.0]));
-        // A large one put under it.
         c.apply(Edit::Add(PANEL.into(), None));
         c.apply(Edit::Drop(3, [10.0, 10.0, 600.0, 500.0]));
-        let ids = |c: &Canvas| c.elements.iter().map(|e| e.id).collect::<Vec<_>>();
-        assert_eq!((ids(&c), c.carried(3)), (vec![3, 1, 2], vec![1, 2]));
-        assert_eq!(c.carried(1), [2]);
-        c.apply(Edit::Front(3));
-        assert_eq!(ids(&c), [3, 1, 2]);
-        c.apply(Edit::Copy(3));
-        assert_eq!(ids(&c), [3, 1, 4, 5, 2, 6]);
-        assert_eq!((c.carried(4), c.carried(5)), (vec![5, 6], vec![6]));
-        let mut same = c.clone();
-        same.normalize();
-        assert_eq!(same, c);
+        assert_eq!((c.carried(1), c.carried(3)), (vec![2], vec![]));
         // Without the small one the button is on the large one.
         c.apply(Edit::Remove(1));
         assert_eq!(c.carried(3), [2]);
@@ -1181,40 +1188,37 @@ mod tests {
     }
 
     #[test]
-    fn a_built_in_screen_on_a_smaller_display() {
-        for id in BUILT_IN {
-            let first = Canvas::built_in(id).unwrap();
-            for size in [[2560.0, 720.0], [1024.0, 600.0], [800.0, 480.0]] {
-                let mut c = first.clone();
-                c.apply(Edit::Size(size));
-                inside(&c);
-                let [w, h] = c.size;
-                assert!(
-                    (w / h / (size[0] / size[1]) - 1.0).abs() < 0.01,
-                    "its shape"
-                );
-                assert_eq!(c.size_for(size), c.size);
-                // All as it was, and back.
-                assert_eq!(c.elements, first.elements);
-                c.apply(Edit::Size(first.size));
-                assert_eq!(c, first);
-            }
-        }
-        // Wide into high.
-        let mut c = Canvas::wide([5120.0, 1440.0]);
+    fn a_panel_goes_to_another_canvas() {
+        let mut c = Canvas::new([1000.0, 700.0]);
+        c.push(PANEL, "", [100.0, 100.0, 800.0, 400.0]);
+        c.push("ship.gear", "", [200.0, 200.0, 160.0, 80.0]);
+        let clip = c.clip(1).unwrap();
+        assert!(c.clip(2).is_none());
+        // It fits: as it was.
+        let mut to = Canvas::new([2000.0, 900.0]);
+        to.push("ship.power", "", [0.0, 0.0, 160.0, 80.0]);
+        to.apply(Edit::Paste(clip.clone()));
+        assert_eq!(to.get(2).unwrap().rect, [100.0, 100.0, 800.0, 400.0]);
+        assert_eq!(to.carried(2), [3]);
+        // Too large: to scale, what is on it too.
+        let mut to = Canvas::new([400.0, 400.0]);
+        to.apply(Edit::Paste(clip));
+        assert_eq!(to.get(1).unwrap().rect, [0.0, 100.0, 400.0, 200.0]);
+        assert_eq!(to.get(2).unwrap().rect, [50.0, 150.0, 80.0, 40.0]);
+    }
+
+    #[test]
+    fn the_elements_change_with_the_size() {
+        let mut c = Canvas::built_in("mfds").unwrap();
         let first = c.clone();
-        c.apply(Edit::Size([1080.0, 1920.0]));
-        assert_eq!(c.elements, first.elements);
-        c.apply(Edit::Size(first.size));
-        assert_eq!(c, first);
-        // By hand one side leaves the other alone.
-        let c = Canvas::built_in("mfds").unwrap();
-        let [w, h] = c.size_by_hand([800.0, 2000.0]);
-        assert!((1180.0..=1200.0).contains(&w) && h == 2000.0, "{w}");
-        assert_eq!(c.size_for([w, h]), [w, h]);
-        let mut c = Canvas::new([1200.0, 900.0]);
-        c.apply(Edit::Size([800.0, 480.0]));
-        assert_eq!(c.size, [800.0, 480.0]);
+        c.scale_to([2400.0, 900.0]);
+        inside(&c);
+        let gear = |c: &Canvas| {
+            let e = c.elements.iter().find(|e| e.kind == "ship.gear");
+            e.unwrap().rect
+        };
+        let ([x, y, w, h], r) = (gear(&first), gear(&c));
+        assert_eq!(r, [x * 2.0, y, w * 2.0, h]);
     }
 
     #[test]
@@ -1392,14 +1396,6 @@ mod tests {
             let r = fit(MFD, [0.0, 0.0, 5000.0, 5000.0], size);
             assert!(r[1] == 0.0 && r[3] <= size[1] + 0.01, "{h}: {r:?}");
         }
-    }
-
-    #[test]
-    fn a_smaller_canvas_keeps_its_elements() {
-        let mut c = Canvas::wide([2608.0, 720.0]);
-        c.apply(Edit::Size([1000.0, 500.0]));
-        assert_eq!(c.elements.len(), 5);
-        inside(&c);
     }
 
     #[test]
