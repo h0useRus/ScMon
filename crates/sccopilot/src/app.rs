@@ -1563,8 +1563,10 @@ impl eframe::App for CoPilot {
         let seat = crate::skin::seat(&self.live);
         self.skin.update(ctx, &self.settings.skin, seat);
         // Animations (ECG, scan line, flashing lamps, the flight display easing between frames)
-        // at the screen's rate, about 60 per second; nothing is drawn while minimized.
-        ctx.request_repaint_after(Duration::from_millis(16));
+        // at the screen's rate, about 60 per second; nothing is drawn while minimized. Without the
+        // game's telemetry nothing of that moves.
+        let each = if self.telemetry() { 16 } else { 100 };
+        ctx.request_repaint_after(Duration::from_millis(each));
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
             self.fullscreen = !self.fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));

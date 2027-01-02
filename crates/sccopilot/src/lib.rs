@@ -130,20 +130,53 @@ pub fn run() -> eframe::Result {
     if cfg!(debug_assertions) && std::env::var_os("SCCOPILOT_SHOTS").is_some() {
         viewport = viewport.with_active(false);
     }
-    eframe::run_native(
-        APP_NAME,
-        eframe::NativeOptions {
-            viewport,
-            ..Default::default()
-        },
-        Box::new(move |cc| {
+    let run = |mut options: eframe::NativeOptions| {
+        options.viewport = viewport.clone();
+        let settings = settings.clone();
+        let start: eframe::AppCreator<'_> = Box::new(move |cc| {
             let mut app = app::CoPilot::new(cc, settings);
             if by_scmon {
                 app.start_by_scmon(screens);
             }
             Ok(Box::new(app))
-        }),
-    )
+        });
+        eframe::run_native(APP_NAME, options, start)
+    };
+    #[cfg(windows)]
+    match run(directx()) {
+        // No window came up: this computer has no DirectX 12 that will do.
+        Err(eframe::Error::Wgpu(_)) => {}
+        done => return done,
+    }
+    run(eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    })
+}
+
+/// Draws with DirectX 12: NVIDIA's OpenGL driver (621.24) loses about half a kilobyte with each
+/// picture it puts on the screen, several hundred megabytes an hour with a few screens open.
+#[cfg(windows)]
+fn directx() -> eframe::NativeOptions {
+    use eframe::{egui_wgpu, wgpu};
+    let mut options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    if let egui_wgpu::WgpuSetup::CreateNew(new) = &mut options.wgpu_options.wgpu_setup {
+        new.instance_descriptor.backends = wgpu::Backends::DX12;
+        // No debug layer, which takes a few hundred megabytes itself.
+        new.instance_descriptor.flags = wgpu::InstanceFlags::empty();
+        // The graphics card of the main display.
+        new.power_preference = wgpu::PowerPreference::None;
+        let usual = new.device_descriptor.clone();
+        new.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor {
+            // Else it sets much more aside than a few windows ever need.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..usual(adapter)
+        });
+    }
+    options
 }
 
 #[cfg(test)]

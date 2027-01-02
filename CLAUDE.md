@@ -108,6 +108,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   oauth.rs `authorize` asks ScMon for a token (ScCoPilot does it by itself when refused).
 - crates/sccopilot     the dashboard: three 4:3 (iPad landscape) panels MFD, INTERACTION, TELEMETRY; only blocks with
   real telemetry (the classic CHARACTER/FLIGHT/SHIP/SESSION screens are retired: `layout::RETIRED`, dropped on load).
+  Drawn with DirectX 12 on Windows (lib.rs `directx`; OpenGL only where that fails): NVIDIA's OpenGL driver loses memory with
+  every frame shown. ScMon stays with OpenGL (`renderer` in main.rs; both built together share eframe's features).
   app.rs shell, widgets.rs painter widgets. boards.rs the screens as shown and edited here (`Board`, its layers are
   canvases, `Op` every change; kept here until saved), sync.rs fetches and saves them, editor.rs the editor's list,
   settings and questions, screens.rs their own windows (egui immediate viewports). A screen is laid out at once for the real size of its

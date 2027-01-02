@@ -210,6 +210,8 @@ fn main() -> eframe::Result {
             // This window's own panels cover all of it.
             .with_transparent(true)
             .with_icon(icon),
+        // Built together with ScCoPilot, eframe has both renderers.
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
     eframe::run_native(

@@ -45,7 +45,10 @@ libc.workspace = true
 libc.workspace = true
 winit = { workspace = true, features = ["wayland-csd-adwaita", "wayland-dlopen"] }
 
+# DirectX 12 (lib.rs `directx`).
 [target.'cfg(windows)'.dependencies]
+eframe = { workspace = true, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -69,6 +72,7 @@ scmon-model = { workspace = true, features = ["xml"] }
 image.workspace = true
 winresource = "0.1"
 
-# Only for its Linux features (window decorations, Wayland loaded at run time).
+# Only for their features: winit's on Linux (window decorations, Wayland loaded at run time), and
+# wgpu's DirectX 12.
 [package.metadata.cargo-machete]
-ignored = ["winit"]
+ignored = ["wgpu", "winit"]

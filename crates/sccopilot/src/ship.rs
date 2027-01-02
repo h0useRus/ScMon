@@ -805,7 +805,7 @@ impl CoPilot {
     }
 
     /// ScMon answers and has the game's telemetry.
-    fn telemetry(&self) -> bool {
+    pub(crate) fn telemetry(&self) -> bool {
         self.live.connected
             && self
                 .live
