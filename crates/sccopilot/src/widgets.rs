@@ -702,11 +702,11 @@ pub struct System {
     pub lamp: Lamp,
 }
 
-/// The color of its picture and text: white while it is on, or that of its `fault`, darker while
-/// it is off.
-fn system_color(on: Option<bool>, fault: Option<Color32>, clickable: bool) -> Color32 {
-    match (on, fault) {
-        (Some(false), Some(c)) => col::panel_2().lerp_to_gamma(c, 0.55),
+/// The color of its picture and text: white while it is on, or that of its `fault`; amber is
+/// darker while it is off, red never: a system that broke down is off too.
+fn system_color(on: Option<bool>, fault: Lamp, clickable: bool) -> Color32 {
+    match (on, fault.color()) {
+        (Some(false), Some(c)) if fault != Lamp::Warning => col::panel_2().lerp_to_gamma(c, 0.55),
         (_, Some(c)) => c,
         (Some(true), None) => Color32::WHITE,
         _ if clickable => col::muted(),
@@ -744,7 +744,7 @@ pub fn system_button(
         lamp(p, strip, s.lamp_text, text, s.lamp, false, 0.0);
         room.min.y = strip.bottom();
     }
-    let fault = s.lamp.color().filter(|_| !own_lamp);
+    let fault = if own_lamp { Lamp::Off } else { s.lamp };
     let color = system_color(s.on, fault, clickable);
     let font = FontId::proportional(12.5 * caption_scale(p, size, s.text));
     let text = p.layout_no_wrap(s.text.to_owned(), font, color);
@@ -784,16 +784,17 @@ mod tests {
 
     #[test]
     fn a_system_is_white_while_on_and_has_the_color_of_its_fault() {
-        let (warn, bad) = (Lamp::Caution.color(), Lamp::Warning.color());
-        assert_eq!(system_color(Some(true), None, true), Color32::WHITE);
-        assert_eq!(system_color(Some(false), None, true), col::muted());
+        let (none, warn, bad) = (Lamp::Off, Lamp::Caution, Lamp::Warning);
+        assert_eq!(system_color(Some(true), none, true), Color32::WHITE);
+        assert_eq!(system_color(Some(false), none, true), col::muted());
         assert_eq!(system_color(Some(true), warn, true), col::warn());
         assert_eq!(system_color(Some(true), bad, false), col::bad());
-        // Off with a fault is neither of them.
+        assert_eq!(system_color(Some(false), bad, true), col::bad());
+        // Off with a caution is neither of them.
         let off = system_color(Some(false), warn, true);
         assert!(off != col::warn() && off != col::muted());
         // Nothing known, nothing to press: faint.
-        assert_ne!(system_color(None, None, false), col::muted());
+        assert_ne!(system_color(None, none, false), col::muted());
     }
 
     #[test]
