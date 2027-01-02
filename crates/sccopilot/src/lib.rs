@@ -20,6 +20,7 @@ mod fade;
 #[cfg(debug_assertions)]
 mod film;
 // Kept for later, in no release (Cargo.toml).
+mod glass;
 #[cfg(any(test, feature = "globe"))]
 #[cfg_attr(not(feature = "globe"), allow(dead_code))]
 mod globe;

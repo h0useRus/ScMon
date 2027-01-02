@@ -112,6 +112,7 @@ fn clips(name: &str) -> Option<[&'static [u8]; 4]> {
         "objective" => clip!("objective"),
         "health_low" => clip!(human "health_low"),
         "health_critical" => clip!(human "health_critical"),
+        "bleeding" => clip!(human "bleeding"),
         "hydration_low" => clip!(human "hydration_low"),
         "hydration_critical" => clip!(human "hydration_critical"),
         "nutrition_low" => clip!(human "nutrition_low"),

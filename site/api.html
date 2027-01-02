@@ -48,9 +48,9 @@
   <tr><td><code>/session/performance</code></td><td>FPS, frame times, VRAM (5.x debug info)</td><td></td></tr>
   <tr><td><code>/session/network</code></td><td>Ping, packet loss, bandwidth, server FPS</td><td></td></tr>
   <tr><td><code>/player</code></td><td>Name, locomotion, crew role, seat, operator mode, CrimeStat</td><td></td></tr>
-  <tr><td><code>/player/vitals</code></td><td>Health, oxygen, hunger, thirst, body temperature, heart rate, gravity (g), pressure (atmospheres)</td><td></td></tr>
+  <tr><td><code>/player/vitals</code></td><td>Health, oxygen, hunger, thirst, body temperature, heart rate, gravity (g), pressure (atmospheres), <code>injuries</code> by body part (from the game's log)</td><td></td></tr>
   <tr><td><code>/player/environment</code></td><td>Outside temperature, radiation, the air (<code>breathable</code>, <code>unbreathable</code>, <code>vacuum</code>)</td><td></td></tr>
-  <tr><td><code>/player/location</code></td><td>Location hierarchy, jurisdiction, armistice (5.x)</td><td></td></tr>
+  <tr><td><code>/player/location</code></td><td>Location hierarchy, jurisdiction, armistice (5.x), <code>monitored_space</code> (<code>monitored</code>, <code>down</code>, <code>unmonitored</code>; from the game's log)</td><td></td></tr>
   <tr><td><code>/player/flashlight/toggle</code></td><td>Flashlight</td><td><code>POST</code></td></tr>
   <tr><td><code>/wallet</code></td><td>aUEC balance</td><td></td></tr>
   <tr><td><code>/contracts/tracked</code></td><td>Tracked contract, objective and the seconds left if it has an end (5.x)</td><td></td></tr>
@@ -66,7 +66,7 @@
   <tr><td><code>/vehicle/shields</code></td><td>Level and faces</td><td></td></tr>
   <tr><td><code>/vehicle/doors</code></td><td>Open, locked</td><td><code>PUT/PATCH {open, locked}</code></td></tr>
   <tr><td><code>/vehicle/master-mode</code></td><td>nav / scm / stealth</td><td><code>PUT {mode}</code></td></tr>
-  <tr><td><code>/vehicle/quantum</code></td><td>State, spool, calibration, destination, ETA</td><td><code>POST /vehicle/quantum/engage</code></td></tr>
+  <tr><td><code>/vehicle/quantum</code></td><td>State, spool, calibration, destination, ETA; <code>target_selected</code> when a target is chosen whose name is not known</td><td><code>POST /vehicle/quantum/engage</code></td></tr>
   <tr><td><code>/vehicle/warnings</code></td><td>Annunciators (nominal, off, minor, major, flashing)</td><td></td></tr>
   <tr><td><code>/vehicle/hud</code></td><td>Advanced HUD, night vision</td><td><code>PATCH {night_vision, advanced}</code></td></tr>
   <tr><td><code>/vehicle/weapons</code></td><td>Preset, weapons, settings</td><td></td></tr>
@@ -79,7 +79,7 @@
   <tr><td><code>/vehicle/emergency/eject</code>, <code>…/exit</code></td><td>Eject, emergency exit</td><td><code>POST {confirm: true}</code></td></tr>
   <tr><td><code>/vehicle/actions</code>, <code>/player/actions</code></td><td>Ship / character actions from the game's catalog</td><td><code>POST …/{name}</code></td></tr>
   <tr><td><code>/actions</code></td><td>Every triggerable action</td><td><code>POST /actions/{name}/invocations</code></td></tr>
-  <tr><td><code>/events</code></td><td>Recent game and derived events (<code>?limit=&amp;since=</code>)</td><td></td></tr>
+  <tr><td><code>/events</code></td><td>Recent game and derived events (<code>?limit=&amp;since=</code>), <code>vehicle_destroyed</code> from the game's log among them</td><td></td></tr>
   <tr><td><code>/dashboards</code>, <code>…/events</code></td><td><a href="#dashboards">Dashboards</a> that said hello; the events they choose their screen by</td><td><code>PUT /dashboards/{id}</code></td></tr>
   <tr><td><code>/dashboards/{id}/layout</code></td><td>The layout sent to one</td><td><code>PUT {app, name, layout}</code>, <code>DELETE</code></td></tr>
   <tr><td><code>/screens</code>, <code>/screens/{file}</code></td><td>The <a href="#screens">screens</a> of SC Co-Pilot, as JSON</td><td><code>PUT</code>, <code>DELETE</code>, <code>POST …/open</code>, <code>POST …/close</code></td></tr>
@@ -110,7 +110,7 @@
     &lt;/Panel&gt;
   &lt;/Layout&gt;
 &lt;/Screen&gt;</code></pre>
-<p><code>source</code> is <code>Tab</code>, <code>Window</code>, <code>Monitor</code> or <code>Application</code> (a phone or tablet). <code>runAt</code> and <code>closeAt</code> are <code>GameStart</code> / <code>GameFinish</code>, <code>WorldEnter</code> / <code>WorldLeave</code>, <code>CoPilotStart</code> / <code>CoPilotExit</code>, <code>ScMonStart</code> / <code>ScMonExit</code> or <code>Manual</code>. Of the layouts that are for a present state the last one is shown, else the first one. Over the API send the <code>revision</code> you read (<code>PUT …?revision=</code>, or <code>new</code>): a file changed meanwhile is then not overwritten (<code>409 changed</code>). Files whose name begins with <code>@</code> come with SC Monitor and cannot be changed.</p>
+<p>A panel with <code>hideTitle="true"</code> does not show its title. <code>source</code> is <code>Tab</code>, <code>Window</code>, <code>Monitor</code> or <code>Application</code> (a phone or tablet). <code>runAt</code> and <code>closeAt</code> are <code>GameStart</code> / <code>GameFinish</code>, <code>WorldEnter</code> / <code>WorldLeave</code>, <code>CoPilotStart</code> / <code>CoPilotExit</code>, <code>ScMonStart</code> / <code>ScMonExit</code> or <code>Manual</code>. Of the layouts that are for a present state the last one is shown, else the first one. Over the API send the <code>revision</code> you read (<code>PUT …?revision=</code>, or <code>new</code>): a file changed meanwhile is then not overwritten (<code>409 changed</code>). Files whose name begins with <code>@</code> come with SC Monitor and cannot be changed.</p>
 
 <h2 id="values">Single values</h2>
 <p>For scripts that want numbers, not objects: a flat map of <code>resource/field</code> paths.</p>

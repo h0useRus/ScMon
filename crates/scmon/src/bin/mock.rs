@@ -4,7 +4,7 @@
 //! scmon-mock [--port 2942] [--rate 18] [--walk SECONDS] [--quantum-loop SECONDS]
 //!            [--vehicle ship|ground|gravlev|boat] [--passphrase WORDS] [--scenario area18|onfoot]
 //!            [--from SECONDS] [--loading SECONDS] [--space] [--hull RATIO] [--shields RATIO] [--fuel RATIO] [--fault] [--g-max G] [--role pilot|gunner|crew]
-//!            [--shards SECONDS]
+//!            [--shards SECONDS] [--log FILE]
 //! scmon-mock --sink 9000      # prints what ScMon forwards (HTTP POST / and WebSocket /ws)
 //! ```
 //! It answers the action RPCs and applies actions to its state. `--walk N` leaves the ship
@@ -19,6 +19,9 @@
 //! `--space` flies in open space: like 5.0 no altitude, a frozen heading and a climb of 0 (try it with
 //! ScMon's `game.joystick`; `SCMON_FAKE_STICK=1` moves a stick by itself in its debug builds).
 //! `--shards 30` joins another shard every 30 seconds.
+//! `--log FILE` writes a Game.log too ([`GAME_LOG`]; a debug build of ScMon reads it with
+//! `SCMON_GAME_LOG=FILE`): injuries, bleeding, zones, a quantum target without a word of it in
+//! the telemetry, a lost ship.
 //! `--hull 0.2` is a damaged ship; `--hull cycle` loses its hull in 60 s and is whole again, in a loop;
 //! `--shields` and `--fuel` the same; `--fault` lights the lamp of the cooler (minor), and
 //! every 20 s for 3 s the one of a hit and for 4 s the one of the radar (a lock). `--g-max 628.8` is the G limit the game sends for the Drake Golem OX.
@@ -132,7 +135,96 @@ const SHARDS: [(&str, &str); 3] = [
     ("pub_use1b_99999999_010", "made_up_mock"),
 ];
 
+/// What the fake Game.log says, and how many seconds after the start.
+const GAME_LOG: &[(u64, &str)] = &[
+    (
+        0,
+        "<AccountLoginCharacterStatus_Character> Character: createdAt 1 - updatedAt 2 - geid 1001 - accountId 7 - name MockPilot - state STATE_CURRENT [Team_GameServices][Login]",
+    ),
+    (
+        0,
+        "<Join PU> address[127.0.0.1] port[64000] shard[pub_apse2a_13459838_020] locationId[1]",
+    ),
+    (1, "+Entered UEE Jurisdiction: "),
+    (1, "+Entered Monitored Space: "),
+    (
+        6,
+        "<Player Selected Quantum Target - Local> [ItemNavigation][CL][1] | NOT AUTH | DRAK_Cutlass_Black_1000000001[1000000001]|CSCItemNavigation::OnPlayerSelectedQuantumTarget|Player has selected point 900000000001 as their destination, routing locally [Team_CGP4][QuantumTravel]",
+    ),
+    (
+        INJURED,
+        "+Moderate Injury Detected - Left arm - Tier 2 Treatment Required: ",
+    ),
+    (
+        INJURED,
+        "+Severe Injury Detected - Right leg - Tier 1 Treatment Required: ",
+    ),
+    (
+        INJURED,
+        "+Minor Injury Detected - Torso - Tier 3 Treatment Required: ",
+    ),
+    (
+        INJURED + 1,
+        "+Bleeding: You are bleeding and will continue to lose health over time. Use a coagulant like Hemozal to reduce the effects.",
+    ),
+    (
+        20,
+        "<Found Obstruction while Routing> [ItemNavigation][CL][1] | NOT AUTH | DRAK_Cutlass_Black_1000000001[1000000001]|CSCItemNavigation::ProcessNextNodeForRouteRecursive|Found obsruction while routing from Hurston to Everus Harbor Obstructing Entity 1 [Team_CGP4][QuantumTravel]",
+    ),
+    (30, "+Monitored Space Down: "),
+    (
+        35,
+        "<MED BED HEAL> Actor: MockPilot (Non-Authoritative CLIENT: MockPilot) | [CEntityComponentMedBed::HandleComponentEvent:1101] | -> Perform surgery event Success, med bed name: Bed, vehicle name: none, head: false torso: false leftArm: true rightArm: false leftLeg: false rightLeg: false [Team_ActorFeatures][Actor]",
+    ),
+    (
+        45,
+        "<Vehicle Destroyed> Vehicle 'DRAK_Cutlass_Black_1000000001' [1000000001] class 'DRAK_Cutlass_Black' (owner MockPilot [1001], driver [0]) destroyed: reason [Collision] level [0] -> [2] flags [0] killer 'unknown' [0] authority [0] [Team_CGP4][Vehicle]",
+    ),
+    (
+        45,
+        "<CMapDisplayStarMap::CancelQuantumRoute> We are requesting a cancellation of the quantum route [Team_CGP5][UI]",
+    ),
+    (HEALED, "+Exited Monitored Space: "),
+];
+/// The injuries of the fake Game.log lower the most health there can be from here ..
+const INJURED: u64 = 10;
+/// .. to here, when the player is well again.
+const HEALED: u64 = 60;
+
+/// Writes [`GAME_LOG`] line by line.
+fn write_log(path: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::File::create(path)?;
+    let start = Instant::now();
+    for (at, text) in GAME_LOG {
+        std::thread::sleep(Duration::from_secs(*at).saturating_sub(start.elapsed()));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let secs = now.as_secs() as i64;
+        let (y, m, d) = scmon_model::civil_from_days(secs / 86_400);
+        let s = secs % 86_400;
+        let text = match text.strip_prefix('+') {
+            Some(notice) => format!(
+                "<SHUDEvent_OnNotification> Added notification \"{notice}\" [1] to queue. New queue size: 1"
+            ),
+            None => text.to_string(),
+        };
+        writeln!(
+            file,
+            "<{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z> [Notice] {text}",
+            s / 3600,
+            s % 3600 / 60,
+            s % 60,
+            now.subsec_millis()
+        )?;
+    }
+    Ok(())
+}
+
 struct Mock {
+    /// `--log`: a Game.log is written too.
+    game_log: bool,
     /// Another shard every N seconds.
     shards: Option<u64>,
     rate: f32,
@@ -462,7 +554,13 @@ impl Mock {
 
         let actor = pb::ActorFrame {
             vitals: Some(pb::ActorVitals {
-                health: gauge(wave(60.0, 70.0, 100.0), 100.0),
+                health: if self.game_log
+                    && (INJURED..HEALED).contains(&self.started.elapsed().as_secs())
+                {
+                    gauge(wave(60.0, 50.0, 80.0), 80.0)
+                } else {
+                    gauge(wave(60.0, 70.0, 100.0), 100.0)
+                },
                 oxygen: gauge(wave(45.0, 80.0, 100.0), 100.0),
                 hunger: gauge(wave(120.0, 30.0, 90.0), 100.0),
                 thirst: gauge(wave(90.0, 20.0, 80.0), 100.0),
@@ -1509,7 +1607,9 @@ async fn main() {
         .and_then(|p| p.parse().ok())
         .unwrap_or(2942);
     let quantum_loop: Option<u64> = arg(&args, "--quantum-loop").and_then(|n| n.parse().ok());
+    let game_log = arg(&args, "--log");
     let mock = Arc::new(Mock {
+        game_log: game_log.is_some(),
         rate: arg(&args, "--rate")
             .and_then(|r| r.parse().ok())
             .unwrap_or(18.0),
@@ -1557,6 +1657,13 @@ async fn main() {
         passphrase: arg(&args, "--passphrase"),
         wrong: Mutex::new((0, None)),
     });
+    if let Some(path) = game_log {
+        std::thread::spawn(move || {
+            if let Err(e) = write_log(&path) {
+                eprintln!("{path}: {e}");
+            }
+        });
+    }
     println!(
         "mock game telemetry on 127.0.0.1:{port}{}",
         if mock.passphrase.is_some() {

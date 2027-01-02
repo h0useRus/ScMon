@@ -306,7 +306,11 @@ pub struct Quantum {
     pub state: QuantumState,
     pub spool_ratio: f32,
     pub calibration_ratio: f32,
+    /// Where the jump goes; null without a target, or without its name.
     pub destination: Option<Place>,
+    /// A target is chosen, also one whose name is not known (then only the game's log tells).
+    #[serde(default)]
+    pub target_selected: bool,
     pub eta_s: Option<f32>,
     pub distance_m: Option<f64>,
 }

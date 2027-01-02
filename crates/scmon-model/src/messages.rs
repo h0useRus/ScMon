@@ -51,6 +51,8 @@ pub enum Message {
     Objective,
     HealthLow,
     HealthCritical,
+    /// The game said so; over once the health no longer falls.
+    Bleeding,
     HydrationLow,
     HydrationCritical,
     NutritionLow,
@@ -67,7 +69,7 @@ pub const TOO_LOW_M: f32 = 25.0;
 
 impl Message {
     /// The most urgent first: said in this order.
-    pub const ALL: [Message; 33] = [
+    pub const ALL: [Message; 34] = [
         Message::PullUp,
         Message::Missile,
         Message::Terrain,
@@ -75,6 +77,7 @@ impl Message {
         Message::HullCritical,
         Message::ShieldsCritical,
         Message::HealthCritical,
+        Message::Bleeding,
         Message::Radar,
         Message::Hit,
         Message::FuelCritical,
@@ -147,6 +150,7 @@ impl Message {
             &[
                 Message::HealthLow,
                 Message::HealthCritical,
+                Message::Bleeding,
                 Message::HydrationLow,
                 Message::HydrationCritical,
                 Message::NutritionLow,
@@ -197,6 +201,7 @@ impl Message {
             Message::Objective => "objective",
             Message::HealthLow => "health_low",
             Message::HealthCritical => "health_critical",
+            Message::Bleeding => "bleeding",
             Message::HydrationLow => "hydration_low",
             Message::HydrationCritical => "hydration_critical",
             Message::NutritionLow => "nutrition_low",
@@ -236,6 +241,7 @@ impl Message {
             Message::Objective => "NEW OBJECTIVE",
             Message::HealthLow => "HEALTH LOW",
             Message::HealthCritical => "HEALTH CRITICAL",
+            Message::Bleeding => "BLEEDING",
             Message::HydrationLow => "HYDRATION LOW",
             Message::HydrationCritical => "HYDRATION CRITICAL",
             Message::NutritionLow => "NUTRITION LOW",
@@ -258,6 +264,7 @@ impl Message {
             | Message::FuelCritical
             | Message::QuantumInterrupted
             | Message::HealthCritical
+            | Message::Bleeding
             | Message::HydrationCritical
             | Message::NutritionCritical
             | Message::Proximity => MessageStyle::Warning,
@@ -357,9 +364,10 @@ impl Message {
                 Message::PullUp => Some(1.85),
                 Message::Missile => Some(5.0),
                 Message::Terrain => Some(7.0),
-                Message::HullCritical | Message::ShieldsCritical | Message::HealthCritical => {
-                    Some(15.0)
-                }
+                Message::HullCritical
+                | Message::ShieldsCritical
+                | Message::HealthCritical
+                | Message::Bleeding => Some(15.0),
                 Message::FuelCritical => Some(60.0),
                 // Hours go by like this.
                 Message::HydrationCritical | Message::NutritionCritical => Some(300.0),
@@ -535,7 +543,8 @@ impl ActiveMessage {
             flashing: false,
             worse: 0,
             ground: m.is_terrain(),
-            overlay_only: m.is_on_foot(),
+            // The displays have the vitals anyway, but nothing else says that the player bleeds.
+            overlay_only: m.is_on_foot() && m != Message::Bleeding,
             speech: Some(m.speech()),
         }
     }
@@ -619,6 +628,7 @@ mod tests {
     fn on_foot_only_on_the_overlay() {
         assert!(ActiveMessage::new(Message::HealthLow).overlay_only);
         assert!(!ActiveMessage::new(Message::HullLow).overlay_only);
+        assert!(!ActiveMessage::new(Message::Bleeding).overlay_only);
     }
 
     #[test]

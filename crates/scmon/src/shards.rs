@@ -538,7 +538,7 @@ pub fn mark(line: &str) -> Option<Mark<'_>> {
 }
 
 /// The time a line begins with: `<2026-12-29T11:50:17.946Z>`, Unix ms.
-fn line_time(line: &str) -> Option<i64> {
+pub fn line_time(line: &str) -> Option<i64> {
     let t = line.strip_prefix('<')?.get(..24)?;
     let b = t.as_bytes();
     if b[10] != b'T' || b[23] != b'Z' {

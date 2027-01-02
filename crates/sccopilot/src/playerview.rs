@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Galley, Painter, Rect, Stroke, StrokeKind, pos2, vec2};
 use sc_ui::{Skinned as _, col, icon};
+use scmon_model::{Location, MonitoredSpace};
 
 pub struct PlayerData<'a> {
     pub name: Option<&'a str>,
@@ -19,12 +20,52 @@ pub struct PlayerData<'a> {
     /// From the widest place (system) to the narrowest.
     pub places: &'a [&'a str],
     pub jurisdiction: Option<&'a str>,
-    pub armistice: bool,
+    pub zones: Zones,
     pub contract: Option<ContractData<'a>>,
     pub shard: Option<&'a str>,
     pub fps: Option<f32>,
     pub ping_ms: Option<f32>,
     pub server_fps: Option<f32>,
+}
+
+/// What counts where the player is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Zones {
+    pub armistice: bool,
+    pub monitored: Option<MonitoredSpace>,
+}
+
+impl Zones {
+    pub fn of(l: &Location) -> Self {
+        Self {
+            armistice: l.armistice_zone,
+            monitored: l
+                .monitored_space
+                .filter(|m| *m != MonitoredSpace::Unmonitored),
+        }
+    }
+
+    fn count(self) -> usize {
+        usize::from(self.armistice) + usize::from(self.monitored.is_some())
+    }
+
+    /// How wide [`Zones::marks`] are.
+    fn width(self, r: f32, gap: f32) -> f32 {
+        let n = self.count() as f32;
+        (n * (2.0 * r + gap) - gap).max(0.0)
+    }
+
+    /// Their marks of the radius `r` in a row, its left end and middle at `at`.
+    pub fn marks(self, p: &Painter, at: egui::Pos2, r: f32, gap: f32) {
+        let mut c = at + vec2(r, 0.0);
+        if self.armistice {
+            armistice_mark(p, c, r, col::glow());
+            c.x += 2.0 * r + gap;
+        }
+        if let Some(space) = self.monitored {
+            monitored_mark(p, c, r, space);
+        }
+    }
 }
 
 pub struct ContractData<'a> {
@@ -118,6 +159,28 @@ pub fn armistice_mark(p: &Painter, c: egui::Pos2, r: f32, color: Color32) {
     p.line_segment([c - s, c + s], Stroke::new(w, color));
 }
 
+/// Monitored space: an eye in a ring, amber and crossed out while the comm array is down.
+fn monitored_mark(p: &Painter, c: egui::Pos2, r: f32, space: MonitoredSpace) {
+    let down = space == MonitoredSpace::Down;
+    let color = if down { col::warn() } else { col::glow() };
+    let w = (r * 0.13).max(1.0);
+    p.circle_stroke(c, r, Stroke::new(w, color));
+    let lid = |side: f32| {
+        (0..=12).map(move |i| {
+            let u = i as f32 / 6.0 - 1.0;
+            c + vec2(u * side * r * 0.68, -side * (1.0 - u * u) * r * 0.4)
+        })
+    };
+    let eye: Vec<_> = lid(1.0).chain(lid(-1.0)).collect();
+    p.add(egui::Shape::closed_line(eye, Stroke::new(w, color)));
+    p.circle_filled(c, r * 0.2, color);
+    if down {
+        let s = vec2(-1.0, -1.0).normalized() * r * 0.95;
+        p.line_segment([c - s, c + s], Stroke::new(w * 3.2, col::deep()));
+        p.line_segment([c - s, c + s], Stroke::new(w, color));
+    }
+}
+
 /// One line, cut with an ellipsis where it does not fit `w`.
 pub(crate) fn line(p: &Painter, text: &str, size: f32, color: Color32, w: f32) -> Arc<Galley> {
     lines(p, text, size, color, w, 1)
@@ -203,30 +266,21 @@ fn put(p: &Painter, y: &mut f32, g: Arc<Galley>, x: f32, color: Color32, after: 
 }
 
 /// The CrimeStat in a shield as in the game's visor, its colour by the level, centred at `x`; the
-/// armistice zone mark beside it while in one. Returns the bottom.
+/// marks of the zones beside it. Returns the bottom.
 fn crime_row(p: &Painter, x: f32, y: f32, d: &PlayerData, fs: f32) -> f32 {
     let bh = fs * 3.0;
-    let cs = d.crime_stat;
-    let color = cs_color(cs);
-    let text = match cs {
-        Some(0) => "CLEAN".to_string(),
-        Some(_) => "CRIMESTAT".to_string(),
-        None => "CRIMESTAT —".to_string(),
-    };
-    let g = p.layout_no_wrap(text, FontId::proportional(fs * 1.1), color);
     let bw = bh * 0.85;
     let gap = fs * 0.6;
-    let mark = if d.armistice { gap * 2.0 + bh } else { 0.0 };
-    let total = bw + gap + g.size().x + mark;
-    let left = x - total / 2.0;
-    let mid = y + bh / 2.0;
-    crime_badge(p, Rect::from_min_size(pos2(left, y), vec2(bw, bh)), cs);
-    let tx = left + bw + gap;
-    p.galley(pos2(tx, mid - g.size().y / 2.0), g.clone(), color);
-    if d.armistice {
-        let c = pos2(tx + g.size().x + gap * 2.0 + bh / 2.0, mid);
-        armistice_mark(p, c, bh * 0.46, col::glow());
-    }
+    let (mr, mgap) = (bh * 0.46, gap);
+    let marks = match d.zones.count() {
+        0 => 0.0,
+        _ => gap * 2.0 + d.zones.width(mr, mgap),
+    };
+    let left = x - (bw + marks) / 2.0;
+    let badge = Rect::from_min_size(pos2(left, y), vec2(bw, bh));
+    crime_badge(p, badge, d.crime_stat);
+    let at = pos2(badge.right() + gap * 2.0, badge.center().y);
+    d.zones.marks(p, at, mr, mgap);
     y + bh
 }
 
@@ -299,15 +353,15 @@ fn location(p: &Painter, r: Rect, d: &PlayerData, fs: f32) -> f32 {
                 let g = line(p, j, fs * 1.2, col::muted(), cw);
                 put(p, &mut y, g, left.left(), col::muted(), fs * 0.15);
             }
-            if d.armistice {
-                let g = line(
-                    p,
-                    &format!("{} ARMISTICE ZONE", icon::SHIELD_CHECK),
-                    fs * 1.2,
-                    col::ok(),
-                    cw,
-                );
-                put(p, &mut y, g, left.left(), col::ok(), fs * 0.15);
+            let armistice = (icon::SHIELD_CHECK, "ARMISTICE ZONE", col::ok());
+            let monitored = d.zones.monitored.map(|m| match m {
+                MonitoredSpace::Down => (icon::EYE_SLASH, "COMM ARRAY DOWN", col::warn()),
+                _ => (icon::EYE, "MONITORED SPACE", col::muted()),
+            });
+            let armistice = d.zones.armistice.then_some(armistice);
+            for (sign, text, color) in armistice.into_iter().chain(monitored) {
+                let g = line(p, &format!("{sign} {text}"), fs * 1.2, color, cw);
+                put(p, &mut y, g, left.left(), color, fs * 0.15);
             }
         }
         None => {
@@ -421,7 +475,7 @@ pub fn part(p: &Painter, r: Rect, d: &PlayerData, i: usize) -> Option<(Rect, f32
             centred(p, g.clone(), c.x, c.y - g.size().y / 2.0);
         }
         1 => {
-            let fs = size(4.4, if d.armistice { 16.0 } else { 12.0 });
+            let fs = size(4.4, 3.4 + 4.0 * d.zones.count() as f32);
             crime_row(p, c.x, c.y - fs * 1.5, d, fs);
         }
         2 => {

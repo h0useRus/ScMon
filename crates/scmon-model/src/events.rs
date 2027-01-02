@@ -18,6 +18,8 @@ pub enum EventKind {
     Death,
     VehicleChanged,
     VehicleLeft,
+    /// The player's own vehicle, or the one they were in (from the game's log).
+    VehicleDestroyed,
     QuantumStarted,
     QuantumArrived,
     /// Dropped out of quantum travel short of the destination (interdiction, obstruction).

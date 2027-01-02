@@ -56,6 +56,7 @@ LINES = {
     "objective": ("New objective.", 1.0, "notice"),
     "health_low": ("Health low.", 1.0, None),
     "health_critical": ("Health critical.", 1.05, None),
+    "bleeding": ("You are bleeding.", 1.05, None),
     "hydration_low": ("Hydration low.", 1.0, None),
     "hydration_critical": ("Hydration critical.", 1.05, None),
     "nutrition_low": ("Nutrition low.", 1.0, None),
@@ -65,7 +66,7 @@ LINES = {
 
 # Said on foot, where no ship speaks: only in the human voice, and without tones.
 HUMAN = {
-    "health_low", "health_critical", "hydration_low", "hydration_critical", "nutrition_low",
+    "health_low", "health_critical", "bleeding", "hydration_low", "hydration_critical", "nutrition_low",
     "nutrition_critical", "radiation",
 }  # fmt: skip
 

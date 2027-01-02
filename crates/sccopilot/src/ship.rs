@@ -64,6 +64,7 @@ fn ship_status(
     .map(|(label, on, warn)| match warn.map(lamp_of) {
         Some((l @ (Lamp::Caution | Lamp::Warning), flashing)) => (label, l, flashing),
         _ if on == Some(true) => (label, Lamp::Advisory, false),
+        _ if on.is_none() => (label, Lamp::Unknown, false),
         _ => (label, Lamp::Off, false),
     })
 }
@@ -87,9 +88,15 @@ fn caution_lamps(
     hydrogen: Option<f32>,
     boost: Option<&Boost>,
 ) -> [(&'static str, &'static str, (Lamp, bool)); 12] {
-    let wl = |f: fn(&Warnings) -> WarningLevel| warn.map_or((Lamp::Off, false), |w| lamp_of(f(w)));
-    let low_fuel = hydrogen.is_some_and(|f| f < 0.15);
-    let crit = boost.is_some_and(|b| b.critical);
+    let wl =
+        |f: fn(&Warnings) -> WarningLevel| warn.map_or((Lamp::Unknown, false), |w| lamp_of(f(w)));
+    let caution = |on: Option<bool>| match on {
+        Some(true) => Lamp::Caution,
+        Some(false) => Lamp::Off,
+        None => Lamp::Unknown,
+    };
+    let low_fuel = caution(hydrogen.map(|f| f < 0.15));
+    let crit = caution(boost.map(|b| b.critical));
     [
         ("MISL", "", wl(|w| w.misl)),
         ("HIT", "", wl(|w| w.hit)),
@@ -101,16 +108,8 @@ fn caution_lamps(
         ("COOL", "", wl(|w| w.cool)),
         ("RADR", "", wl(|w| w.radr)),
         ("QDRV", "", wl(|w| w.qdrv)),
-        (
-            "FUEL",
-            "LOW H₂",
-            (if low_fuel { Lamp::Caution } else { Lamp::Off }, false),
-        ),
-        (
-            "BOOST",
-            "CRIT",
-            (if crit { Lamp::Caution } else { Lamp::Off }, true),
-        ),
+        ("FUEL", "LOW H₂", (low_fuel, false)),
+        ("BOOST", "CRIT", (crit, true)),
     ]
 }
 
@@ -267,6 +266,8 @@ fn lamp_of(l: WarningLevel) -> (Lamp, bool) {
         (Lamp::Warning, l.is_flashing())
     } else if l.is_minor() {
         (Lamp::Caution, l.is_flashing())
+    } else if l == WarningLevel::Unknown {
+        (Lamp::Unknown, false)
     } else {
         (Lamp::Off, false)
     }
@@ -420,16 +421,27 @@ impl CoPilot {
                 };
                 let fs = (13.0 * k).max(8.0);
                 crate::shipview::ship_page(ui, inner, &data, fs, t);
-                // The pilot's CrimeStat and the armistice zone, top left as on the visor.
+                // The pilot's CrimeStat and the zones, top left as on the visor.
                 let player = self.live.data::<Player>("player");
                 let loc = self.live.data::<Location>("player/location");
                 let bh = fs * 2.4;
                 let at = inner.left_top() + vec2(fs * 0.6, fs * 0.6);
                 let br = Rect::from_min_size(at, vec2(bh * 0.85, bh));
                 crate::playerview::crime_badge(&p, br, player.map(|p| p.crime_stat));
-                if loc.is_some_and(|l| l.armistice_zone) {
-                    let c = pos2(br.right() + fs * 0.6 + bh * 0.45, br.center().y);
-                    crate::playerview::armistice_mark(&p, c, bh * 0.42, sc_ui::col::glow());
+                if let Some(l) = loc {
+                    let zones = crate::playerview::Zones::of(&l);
+                    let at = pos2(br.right() + fs * 0.6, br.center().y);
+                    zones.marks(&p, at, bh * 0.42, fs * 0.4);
+                    if let Some(j) = &l.jurisdiction {
+                        let w = inner.width() * 0.3;
+                        let g =
+                            crate::playerview::line(&p, &j.name, fs * 0.9, sc_ui::col::muted(), w);
+                        p.galley(
+                            br.left_bottom() + vec2(0.0, fs * 0.3),
+                            g,
+                            sc_ui::col::muted(),
+                        );
+                    }
                 }
             }
             MfdPage::Biometrics => self.mfd_bio(ui, inner),
@@ -652,7 +664,10 @@ impl CoPilot {
                 .as_ref()
                 .and_then(|l| l.jurisdiction.as_ref())
                 .map(|j| j.name.as_str()),
-            armistice: loc.as_ref().is_some_and(|l| l.armistice_zone),
+            zones: loc
+                .as_ref()
+                .map(crate::playerview::Zones::of)
+                .unwrap_or_default(),
             contract: contract.as_ref().map(|c| crate::playerview::ContractData {
                 title: &c.title,
                 giver: &c.giver,
@@ -1353,7 +1368,7 @@ mod tests {
         assert!(
             ship_status(None, None, false)
                 .iter()
-                .all(|l| l.1 == Lamp::Off)
+                .all(|l| l.1 == Lamp::Unknown)
         );
     }
 }

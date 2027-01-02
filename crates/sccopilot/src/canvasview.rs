@@ -201,7 +201,7 @@ impl CoPilot {
                 key
             });
             if e.kind == PANEL {
-                crate::app::cell_card(&mut at, &e.title, col::accent(), |_| {});
+                crate::app::cell_card(&mut at, e.shown_title(), col::accent(), |_| {});
             } else {
                 self.element(&mut at, r, &e.kind, key, &mut shared, &mut todo);
             }
@@ -792,6 +792,11 @@ impl CoPilot {
                 .desired_width(200.0);
             if ui.add(field).changed() {
                 ops.push(Op::Canvas(on, Edit::Title(e.id, title)));
+            }
+            let mut shown = !e.hide_title;
+            let label = self.tr("panel-show-title");
+            if ui.add(sc_ui::switch(&mut shown, label)).changed() {
+                ops.push(Op::Canvas(on, Edit::HideTitle(e.id, !shown)));
             }
             let hint = RichText::new(self.tr("canvas-panel-hint"));
             ui.add(egui::Label::new(hint.color(col::muted()).size(11.0)).wrap());

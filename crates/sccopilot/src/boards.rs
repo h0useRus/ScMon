@@ -172,6 +172,7 @@ fn canvas(l: &ScreenLayout, size: [f32; 2]) -> Canvas {
                     Element {
                         kind: PANEL.into(),
                         title: p.title.clone(),
+                        hide_title: p.hide_title,
                         rect,
                         ..Default::default()
                     },
@@ -806,6 +807,7 @@ pub mod tests {
                 let a = loaded.iter().filter(near).find(|a| a.kind == e.kind);
                 let a = a.unwrap();
                 assert_eq!((&a.page, &a.title), (&e.page, &e.title));
+                assert_eq!(a.hide_title, e.hide_title);
                 let on = |c: &Canvas, id| c.get(id).map(|p| p.title.clone());
                 assert_eq!(on(&again.layers[0].canvas, a.on), on(&c, e.on));
             }

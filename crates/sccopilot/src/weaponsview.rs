@@ -11,6 +11,7 @@ use scmon_model::{
 use serde_json::json;
 
 use crate::app::CoPilot;
+use crate::glass::glass;
 use crate::ship::Do;
 
 /// A weapon setting: its label, the game's actions to switch it on and off (none: shown only).
@@ -173,14 +174,14 @@ fn weapons_list(p: &Painter, table: Rect, wp: &Weapons, fs: f32) {
             pos2(row.right() - pad - pill_w / 2.0, cy),
             vec2(pill_w, (row.height() * 0.62).min(rfs * 1.9)),
         );
-        p.skin_fill(pill, 3.0, col.gamma_multiply(0.22));
-        p.skin_frame(pill, 3.0, Stroke::new(1.0, col), StrokeKind::Inside);
+        let lit = (col != col::gray()).then_some((col, 1.0));
+        let text = glass(p, pill, 3.0, lit);
         p.text(
             pill.center(),
             Align2::CENTER_CENTER,
             st,
             FontId::proportional(rfs * 0.85),
-            col,
+            text,
         );
         let mut right = pill.left() - pad;
         if w.in_preset {
@@ -514,9 +515,9 @@ impl CoPilot {
         let text = if lit {
             col::text()
         } else if can {
-            col::muted()
+            col::text().lerp_to_gamma(col::muted(), 0.3)
         } else {
-            col::muted().gamma_multiply(0.6)
+            col::muted().gamma_multiply(0.5)
         };
         match sub {
             Some(s) => {
@@ -532,7 +533,7 @@ impl CoPilot {
                     Align2::CENTER_CENTER,
                     s,
                     FontId::proportional(size * 0.85),
-                    if lit { color } else { col::gray() },
+                    if lit { color } else { text },
                 );
             }
             None => {

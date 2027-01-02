@@ -40,6 +40,10 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
 - crates/scmon         the gateway. hub.rs shared state; game.rs gRPC link + actions; detect.rs process/channel/Game.log;
   map.rs proto -> model (the only file that knows proto field names; `travel`: where the player is by seat, crew role and
   vehicle); resources.rs `View::get(name)` = every resource;
+  gamelog.rs what only Game.log tells (detect.rs `Tail` gives it the lines, English wording only): injuries, bleeding, jurisdiction,
+  monitored space, the name of the quantum target, the vehicle destroyed; `View` merges it in where the telemetry says nothing. Injuries and
+  names of points are kept in `game-log.json` next to the settings. Debug builds read `SCMON_GAME_LOG=FILE` with the simulation
+  (`scmon-mock --log FILE` writes one);
   commands.rs PATCH/PUT -> game actions (explicit on/off, only what differs); status.rs tray states; api/ axum +
   utoipa (read.rs/write.rs macros generate documented handlers; stream.rs SSE + WebSocket; web.rs pages from web/);
   access.rs access tokens (JWT HS256, key = PBKDF2 of the game passphrase + install salt: the passphrase never
@@ -142,6 +146,8 @@ Same family and conventions as Joystick Gobloon / Keyboard Gobloon.
   the telemetry; in space the aircraft symbol moves by `Flight.controls`, the stick ScMon's sticks.rs reads (option `[game]
   joystick`, Windows) and sends only where the game has no rotation, and fades into the horizon; globe.rs, the nav ball it
   replaced, is kept for later behind the feature `globe`, in no release; ground vehicles get a drive display); only that page has the operator mode and the warnings.
+  glass.rs the lamps: glass that glows from its middle when lit, `Lamp::Unknown` faint; buttons are flat (`widgets::button_frame`), those
+  that do nothing now faint.
   messages.rs follows ScMon's `vehicle/messages` on a stream of its own (an older ScMon refuses it: 400, `too_old`, told to
   the user) for the flight display, and says them (sc-voice) only on another device than ScMon's computer, when ScMon says so
   (`speaking`; no setting of its own).

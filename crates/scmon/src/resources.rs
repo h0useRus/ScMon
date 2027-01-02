@@ -22,6 +22,7 @@ pub struct View {
     pub screens: ScreensNow,
     /// The shard by Game.log, and the friendly name of the one the player is on.
     pub shard: (Option<String>, Option<String>),
+    pub log: crate::gamelog::Now,
 }
 
 impl View {
@@ -38,6 +39,7 @@ impl View {
             snap,
             place: hub.place(),
             shard: (logged, name),
+            log: hub.gamelog.now(),
             writable: hub.writable(),
             status: hub.status.borrow().clone(),
             client: hub.client(),
@@ -145,13 +147,27 @@ impl View {
         map::travel(&player, kind)
     }
     pub fn player_vitals(&self) -> Envelope<Vitals> {
-        self.sec(&self.snap.actor, map::vitals)
+        self.sec(&self.snap.actor, |a| {
+            let mut v = map::vitals(a)?;
+            v.injuries = self.log.injuries(v.health);
+            Some(v)
+        })
     }
     pub fn player_environment(&self) -> Envelope<Environment> {
         self.sec(&self.snap.actor, map::environment)
     }
     pub fn player_location(&self) -> Envelope<Location> {
-        self.sec(&self.snap.actor, map::location)
+        self.sec(&self.snap.actor, |a| {
+            let mut l = map::location(a)?;
+            l.monitored_space = self.log.monitored;
+            if l.jurisdiction.as_ref().is_none_or(|j| j.name.is_empty()) {
+                l.jurisdiction = self.log.jurisdiction.clone().map(|name| Place {
+                    id: String::new(),
+                    name,
+                });
+            }
+            Some(l)
+        })
     }
     pub fn wallet(&self) -> Envelope<Wallet> {
         self.sec(&self.snap.actor, map::wallet)
@@ -206,7 +222,15 @@ impl View {
         self.sec(&self.snap.vehicle, map::master_mode)
     }
     pub fn quantum(&self) -> Envelope<Quantum> {
-        self.sec(&self.snap.vehicle, map::quantum)
+        self.sec(&self.snap.vehicle, |v| {
+            let mut q = map::quantum(v)?;
+            let class = map::vehicle(v).map(|v| v.class_name).unwrap_or_default();
+            if let Some(target) = self.log.target(&class).filter(|_| q.destination.is_none()) {
+                q.destination = target;
+                q.target_selected = true;
+            }
+            Some(q)
+        })
     }
     pub fn warnings(&self) -> Envelope<Warnings> {
         self.sec(&self.snap.vehicle, map::warnings)

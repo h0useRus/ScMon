@@ -133,8 +133,8 @@ pub struct Vitals {
     /// Around the player, in atmospheres (1.0 = sea level on Earth).
     pub pressure: f32,
     pub intoxication_level: i32,
-    /// Injuries by body part; null while the game does not report them (no build sends them
-    /// yet: the telemetry has only the whole-body `health`).
+    /// Injuries by body part, from the game's log (the telemetry has only the whole-body
+    /// `health`); null while it is not known whether or where the player is hurt.
     pub injuries: Option<BodyParts>,
 }
 
@@ -209,6 +209,17 @@ impl BodyParts {
         }
     }
 
+    pub fn set(&mut self, part: BodyPart, injury: Injury) {
+        *match part {
+            BodyPart::Head => &mut self.head,
+            BodyPart::Torso => &mut self.torso,
+            BodyPart::LeftArm => &mut self.left_arm,
+            BodyPart::RightArm => &mut self.right_arm,
+            BodyPart::LeftLeg => &mut self.left_leg,
+            BodyPart::RightLeg => &mut self.right_leg,
+        } = injury;
+    }
+
     /// The worst injury of all parts.
     pub fn worst(&self) -> Injury {
         BodyPart::ALL
@@ -249,6 +260,20 @@ pub struct Location {
     pub hierarchy: Vec<Place>,
     pub jurisdiction: Option<Place>,
     pub armistice_zone: bool,
+    /// Whether crimes are seen here, from the game's log; null while it did not say.
+    #[serde(default)]
+    pub monitored_space: Option<MonitoredSpace>,
+}
+
+/// Monitored space: where a comm array reports crimes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MonitoredSpace {
+    Monitored,
+    /// It would be, but its comm array is off.
+    Down,
+    Unmonitored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

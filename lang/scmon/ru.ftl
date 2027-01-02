@@ -371,6 +371,7 @@ message-objective = У отслеживаемого контракта нова�
 message-group-on-foot = Вы
 message-health-low = Здоровья осталось меньше этого
 message-health-critical = Здоровья осталось меньше этого
+message-bleeding = Игра сообщила о кровотечении; пока здоровье не перестанет падать
 message-hydration-low = Уровень воды ниже этого
 message-hydration-critical = Уровень воды ниже этого
 message-nutrition-low = Сытость ниже этого
