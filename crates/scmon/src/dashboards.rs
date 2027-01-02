@@ -162,18 +162,9 @@ impl State {
 
     /// SC Co-Pilot's main window is open on this computer.
     pub fn window(&self, now: i64) -> bool {
-        self.copilot(now, |d| d.hello.window)
-    }
-
-    /// SC Co-Pilot runs on this computer.
-    pub fn copilot_here(&self, now: i64) -> bool {
-        self.copilot(now, |_| true)
-    }
-
-    fn copilot(&self, now: i64, is: impl Fn(&Device) -> bool) -> bool {
         let open = |d: &Device| {
             d.local
-                && is(d)
+                && d.hello.window
                 && d.hello.app == COPILOT
                 && d.hello.kind == DashboardKind::Computer
                 && d.shown(now).online

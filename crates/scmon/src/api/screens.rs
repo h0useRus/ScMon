@@ -65,9 +65,8 @@ pub async fn states() -> Json<Vec<GameStateGroup>> {
 
 fn by_hand(c: &Ctx, file: &str, open: bool) -> Result<StatusCode, Fail> {
     let source = c.hub.stage.by_hand(file, open).ok_or(Refused::Unknown)?;
-    // Somebody has to show a window.
-    let window = open && source != ScreenSource::Tab;
-    if window && !cfg!(test) && !c.hub.dashboards.copilot_here(crate::now_ms()) {
+    // Somebody has to show a window; where SC Co-Pilot runs already another one goes at once.
+    if open && source != ScreenSource::Tab && !cfg!(test) {
         crate::tray::start_copilot(&["--screens"]);
     }
     Ok(StatusCode::NO_CONTENT)
