@@ -178,7 +178,10 @@ impl CoPilot {
                 Some((_, id, _, now)) if *id == e.id => *now,
                 _ => {
                     let to = with.iter().find(|(id, _)| *id == e.id);
-                    rect(to.map_or(e.rect, |(_, r)| *r))
+                    rect(to.map_or(e.rect, |(_, r)| match e.kind == MFD {
+                        true => canvas::squared(*r),
+                        false => *r,
+                    }))
                 }
             };
             let mut at = child.new_child(

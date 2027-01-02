@@ -301,6 +301,20 @@ pub struct Element {
     pub on: u32,
     /// x, y, width, height.
     pub rect: [f32; 4],
+    #[serde(skip)]
+    pub(crate) slot: Slot,
+}
+
+/// The place an MFD has in a group that was pulled out of its shape: the MFD is square in the
+/// middle of it, and as large as before once the panel has its old shape again. Kept only while
+/// the editor runs, and no difference between two elements.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Slot(Option<[f32; 4]>);
+
+impl PartialEq for Slot {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -352,6 +366,17 @@ pub fn page_id(p: MfdPage) -> &'static str {
 }
 
 impl Element {
+    /// The place it has in its group.
+    fn slot(&self) -> [f32; 4] {
+        self.slot.0.unwrap_or(self.rect)
+    }
+
+    /// At `r` by itself.
+    fn put(&mut self, r: [f32; 4]) {
+        self.rect = r;
+        self.slot = Slot::default();
+    }
+
     /// A panel's name as far as it is shown.
     pub fn shown_title(&self) -> &str {
         if self.hide_title { "" } else { &self.title }
@@ -400,7 +425,7 @@ fn within(r: [f32; 4], on: [f32; 4]) -> bool {
 }
 
 /// Where an MFD goes in this place: square with its bar, in the middle.
-fn squared([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+pub fn squared([x, y, w, h]: [f32; 4]) -> [f32; 4] {
     let wide = w.min(h / (1.0 + MFD_BAR));
     let high = wide * (1.0 + MFD_BAR);
     [x + (w - wide) / 2.0, y + (h - high) / 2.0, wide, high]
@@ -658,7 +683,7 @@ impl Canvas {
 
     /// The height of the name of panel `p`, which is not scaled; 0 if something lies over it.
     fn head(&self, p: &Element) -> f32 {
-        let under = |e: &Element| e.on != p.id || e.rect[1] >= p.rect[1] + PANEL_HEAD - 0.5;
+        let under = |e: &Element| e.on != p.id || e.slot()[1] >= p.rect[1] + PANEL_HEAD - 0.5;
         if !p.shown_title().is_empty() && self.elements.iter().all(under) {
             PANEL_HEAD
         } else {
@@ -680,7 +705,7 @@ impl Canvas {
             for e in self.elements.iter().filter(|e| on.contains(&e.id)) {
                 let own = of(&e.kind);
                 for i in 0..2 {
-                    let k = (own[i] / e.rect[i + 2]).min(1.0);
+                    let k = (own[i] / e.slot()[i + 2]).min(1.0);
                     least[i] = least[i].max(head[i] + (p.rect[i + 2] - head[i]) * k);
                 }
             }
@@ -697,7 +722,7 @@ impl Canvas {
     }
 
     /// Where what lies on panel `id` goes when the panel is put at `to`: along with it when it is
-    /// moved, scaled with it when it is sized and they are a group.
+    /// moved, scaled with it when it is sized and they are a group. An MFD is [squared] in there.
     pub fn along(&self, id: u32, to: [f32; 4]) -> Vec<(u32, [f32; 4])> {
         let Some(p) = self.get(id) else {
             return Vec::new();
@@ -718,13 +743,12 @@ impl Canvas {
         let on = self.carried(id);
         let on = self.elements.iter().filter(|e| on.contains(&e.id));
         on.map(|e| {
-            let mut r = e.rect;
+            let mut r = e.slot();
             for i in 0..2 {
-                r[i] += to[i] - old[i] + (e.rect[i] - old[i] - head[i]) * (k[i] - 1.0);
+                r[i] += to[i] - old[i] + (r[i] - old[i] - head[i]) * (k[i] - 1.0);
                 r[i + 2] *= k[i];
             }
-            let square = sized && e.kind == MFD;
-            (e.id, if square { squared(r) } else { r })
+            (e.id, r)
         })
         .collect()
     }
@@ -846,6 +870,7 @@ impl Canvas {
             if e.kind == MFD {
                 e.rect = squared(e.rect);
             }
+            e.slot = Slot::default();
         }
     }
 
@@ -868,7 +893,9 @@ impl Canvas {
         for e in clip {
             let mut e = e.clone();
             let [ex, ey, ew, eh] = e.rect;
-            e.rect = [at[0] + (ex - x) * k, at[1] + (ey - y) * k, ew * k, eh * k];
+            let r = [at[0] + (ex - x) * k, at[1] + (ey - y) * k, ew * k, eh * k];
+            // As it will be when the file is read again.
+            e.put(fit(&e.kind, r, self.size));
             e.on = panel;
             let id = self.insert(e);
             if panel == 0 {
@@ -1016,8 +1043,14 @@ impl Canvas {
                 }
             }
             Edit::Drop(id, r) => {
+                let old = self.get(id).cloned();
                 self.apply(Edit::Place(id, r));
-                self.claim(id);
+                let sized = old.zip(self.get(id)).is_some_and(|(old, new)| {
+                    (2..4).any(|k| (old.rect[k] - new.rect[k]).abs() >= 0.01)
+                });
+                if !(sized && self.get(id).is_some_and(|e| e.group)) {
+                    self.claim(id);
+                }
             }
             Edit::Place(id, r) => {
                 let Some(i) = self.elements.iter().position(|e| e.id == id) else {
@@ -1028,12 +1061,17 @@ impl Canvas {
                 let moved = (2..4).all(|k| (old[k] - new[k]).abs() < 0.01);
                 for (id, r) in self.along(id, new) {
                     if let Some(e) = self.elements.iter_mut().find(|e| e.id == id) {
-                        e.rect = r;
+                        e.put(r);
+                        if e.kind == MFD {
+                            e.rect = squared(r);
+                            e.slot = Slot(Some(r));
+                        }
                     }
                 }
-                self.elements[i].rect = new;
+                self.elements[i].put(new);
                 self.settle(id);
-                if !moved {
+                // A group would scale what it was only pulled over.
+                if !moved && !self.elements[i].group {
                     self.claim(id);
                 }
             }
@@ -1069,15 +1107,15 @@ impl Canvas {
                 };
                 let [x, y, w, h] = e.rect;
                 let d = 2.0 * GAP;
-                e.rect = fit(&e.kind, [x + d, y + d, w, h], size);
+                e.put(fit(&e.kind, [x + d, y + d, w, h], size));
                 let (dx, dy) = (e.rect[0] - x, e.rect[1] - y);
                 let copy = self.insert(e);
                 // Each on the copy of its own panel: panels come first.
                 let mut copies = std::collections::HashMap::from([(id, copy)]);
                 for id in with {
                     if let Some(mut e) = self.get(id).cloned() {
-                        e.rect[0] += dx;
-                        e.rect[1] += dy;
+                        let [x, y, w, h] = e.rect;
+                        e.put([x + dx, y + dy, w, h]);
                         e.on = copies.get(&e.on).copied().unwrap_or(copy);
                         copies.insert(id, self.insert(e));
                     }
@@ -1391,6 +1429,56 @@ mod tests {
         let gear = c.get(2).unwrap().rect;
         c.apply(Edit::Drop(1, [150.0, 100.0, r[2], r[3]]));
         assert!((c.get(2).unwrap().rect[0] - gear[0] - 50.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn an_mfd_in_a_group_gets_its_size_back() {
+        let mut c = Canvas::new([2000.0, 1500.0]);
+        c.push(PANEL, "", [100.0, 100.0, 800.0, 632.0]);
+        c.push(MFD, "", [120.0, 150.0, 400.0, 0.0]);
+        c.apply(Edit::Group(1, true));
+        let first = c.clone();
+        for _ in 0..5 {
+            // By one side, then larger in its own shape, with the name as high as ever.
+            for [w, h] in [[1600.0, 632.0], [1000.0, 790.0], [800.0, 632.0]] {
+                c.apply(Edit::Drop(1, [100.0, 100.0, w, h]));
+                inside(&c);
+            }
+        }
+        let [a, b] = [&c, &first].map(|c| c.get(2).unwrap().rect);
+        assert!((0..4).all(|i| (a[i] - b[i]).abs() < 0.1), "{a:?} {b:?}");
+        // Put somewhere by itself, that is its place.
+        c.apply(Edit::Drop(1, [100.0, 100.0, 1600.0, 632.0]));
+        c.apply(Edit::Drop(2, [200.0, 150.0, 300.0, 0.0]));
+        assert_eq!(c.get(2).unwrap().slot(), c.get(2).unwrap().rect);
+    }
+
+    #[test]
+    fn a_group_leaves_alone_what_it_is_pulled_over() {
+        let mut c = Canvas::new([2000.0, 1000.0]);
+        c.push(PANEL, "", [100.0, 100.0, 400.0, 300.0]);
+        c.push("ship.gear", "", [520.0, 200.0, 160.0, 80.0]);
+        c.apply(Edit::Group(1, true));
+        for w in [700.0, 400.0] {
+            c.apply(Edit::Drop(1, [100.0, 100.0, w, 300.0]));
+            let e = c.get(2).unwrap();
+            assert_eq!((e.rect, e.on), ([520.0, 200.0, 160.0, 80.0], 0));
+        }
+        // Put over it, it takes it.
+        c.apply(Edit::Drop(1, [400.0, 100.0, 400.0, 300.0]));
+        assert_eq!(c.carried(1), [2]);
+    }
+
+    #[test]
+    fn what_is_pasted_keeps_its_least_size() {
+        let mut from = Canvas::new([2000.0, 700.0]);
+        from.push("chart.fps", "", [0.0, 0.0, 1200.0, 60.0]);
+        let mut c = Canvas::new([400.0, 400.0]);
+        c.apply(Edit::Paste(from.clip(1).unwrap()));
+        let mut read = c.clone();
+        read.normalize();
+        assert_eq!(read, c);
+        assert_eq!(c.get(1).unwrap().rect, [0.0, 0.0, 400.0, 60.0]);
     }
 
     #[test]
