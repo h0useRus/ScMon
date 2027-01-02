@@ -82,6 +82,10 @@
   <tr><td><code>/events</code></td><td>Recent game and derived events (<code>?limit=&amp;since=</code>)</td><td></td></tr>
   <tr><td><code>/dashboards</code>, <code>…/events</code></td><td><a href="#dashboards">Dashboards</a> that said hello; the events they choose their screen by</td><td><code>PUT /dashboards/{id}</code></td></tr>
   <tr><td><code>/dashboards/{id}/layout</code></td><td>The layout sent to one</td><td><code>PUT {app, name, layout}</code>, <code>DELETE</code></td></tr>
+  <tr><td><code>/screens</code>, <code>/screens/{file}</code></td><td>The <a href="#screens">screens</a> of SC Co-Pilot, as JSON</td><td><code>PUT</code>, <code>DELETE</code>, <code>POST …/open</code>, <code>POST …/close</code></td></tr>
+  <tr><td><code>/system/screens</code></td><td>Which of them are open, which layout each shows, the states of the game that hold now</td><td></td></tr>
+  <tr><td><code>/game-states</code></td><td>Every state a layout can be for</td><td></td></tr>
+  <tr><td><code>/dashboards/{id}/screen</code></td><td>The screen for a phone or tablet</td><td></td></tr>
   <tr><td><code>/telemetry/raw</code></td><td>The game's sections as received (<code>?path=</code>)</td><td></td></tr>
 </table>
 
@@ -92,6 +96,21 @@
 → {"id": "my-panel-1", "online": true, "layout": "Mining", "revision": 1798683801061, …}</code></pre>
 <p>When <code>revision</code> is another one than that of the layout it shows, it gets the new one from <code>GET /dashboards/my-panel-1/layout</code>; 0 means its own. A layout is any JSON object up to 256 KB in the form of its <code>app</code>; one of another app is refused (<code>409 other_app</code>). <code>kind</code> is <code>phone</code>, <code>tablet</code>, <code>computer</code> or <code>other</code>.</p>
 <p>SC Monitor sends every dashboard an event with each change of what the player does: <code>on_foot</code>, <code>ship_pilot</code>, <code>ship_gunner</code>, <code>ship_crew</code>, <code>vehicle_driver</code>, <code>vehicle_gunner</code>, <code>vehicle_crew</code>. The present one is <code>travel</code> in <code>/player</code>. Compare the names only: later versions may send others.</p>
+
+<h2 id="screens">Screens</h2>
+<p>Each screen of SC Co-Pilot is a file <code>screens/&lt;file&gt;.xml</code> next to SC Monitor's settings; one changed by hand is read again within seconds. Places and sizes are fractions of the screen, or of the panel an element lies on.</p>
+<pre><code>&lt;Screen name="Left" source="Window" width="1280" height="960" mode="Borderless" runAt="GameStart" closeAt="GameFinish"&gt;
+  &lt;Layout name="Ship"&gt;
+    &lt;Element kind="mfd" page="navigation" x="0" y="0" w="0.5" h="0.6667"/&gt;
+  &lt;/Layout&gt;
+  &lt;Layout name="On foot"&gt;
+    &lt;Activate on="on_foot"/&gt;
+    &lt;Panel title="Me" x="0" y="0" w="0.5" h="0.5"&gt;
+      &lt;Element kind="tap.mobiglas" x="0.1" y="0.2" w="0.3" h="0.6"/&gt;
+    &lt;/Panel&gt;
+  &lt;/Layout&gt;
+&lt;/Screen&gt;</code></pre>
+<p><code>source</code> is <code>Tab</code>, <code>Window</code>, <code>Monitor</code> or <code>Application</code> (a phone or tablet). <code>runAt</code> and <code>closeAt</code> are <code>GameStart</code> / <code>GameFinish</code>, <code>WorldEnter</code> / <code>WorldLeave</code>, <code>CoPilotStart</code> / <code>CoPilotExit</code>, <code>ScMonStart</code> / <code>ScMonExit</code> or <code>Manual</code>. Of the layouts that are for a present state the last one is shown, else the first one. Over the API send the <code>revision</code> you read (<code>PUT …?revision=</code>, or <code>new</code>): a file changed meanwhile is then not overwritten (<code>409 changed</code>). Files whose name begins with <code>@</code> come with SC Monitor and cannot be changed.</p>
 
 <h2 id="values">Single values</h2>
 <p>For scripts that want numbers, not objects: a flat map of <code>resource/field</code> paths.</p>
@@ -168,9 +187,9 @@ PATCH /api/v1/vehicle/power             {"powerplants": false, "confirm": true}
   <tr><td><code>session.read</code></td><td><code>session/*</code></td></tr>
   <tr><td><code>events.read</code></td><td><code>events</code>, event streams</td></tr>
   <tr><td><code>navigation.read / .write</code></td><td><code>navigation/heading-marker</code></td></tr>
-  <tr><td><code>system.read</code></td><td><code>system/status</code>, <code>system/client</code>, <code>system/forwarding</code>, the action lists, <code>dashboards</code></td></tr>
+  <tr><td><code>system.read</code></td><td><code>system/status</code>, <code>system/client</code>, <code>system/forwarding</code>, the action lists, <code>dashboards</code>, <code>screens</code></td></tr>
   <tr><td><code>telemetry.raw.read</code></td><td><code>telemetry/raw</code></td></tr>
-  <tr><td><code>system.config.write</code></td><td><code>system/config</code> (only from this computer), sending a layout</td></tr>
+  <tr><td><code>system.config.write</code></td><td><code>system/config</code> (only from this computer), sending a layout, saving, deleting, opening and closing a screen</td></tr>
 </table>
 <h3>Asking for a token (OAuth 2.0)</h3>
 <p>Programs ask with the authorization code flow and PKCE (S256); SC Monitor shows the request in its window, where the player approves it (and may turn scopes off) or denies it. Redirects go back to this computer only (<code>http://127.0.0.1:&lt;port&gt;/…</code>). Metadata: <code>/.well-known/oauth-authorization-server</code>.</p>

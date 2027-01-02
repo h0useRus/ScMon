@@ -82,13 +82,13 @@ lights, landing gear, power, IFCS assists, quantum drive.
   Change these screens or make your own, for a display of any shape, and open any of them in its own window. You place
   single elements freely and group them on panels you name: MFDs, ship buttons, warning lamps, weapon settings, charts,
   the clock, the session, the biometrics and the player's data one by one, with guide lines that help to align them.
-  Tick for each screen when it is shown: on foot, as pilot, gunner or crew of a ship, as driver, gunner or crew of a ground
-  vehicle. On Windows it can keep the screen saver off.
+  A screen can have several layers that take turns by what you do: on foot, as pilot, gunner or crew, in quantum travel,
+  in NAV or SCM and more. It fills a tab, a window or a whole display of any size. On Windows it can keep the screen
+  saver off.
 
-  Keep several layouts as **profiles**, each in a file of its own, and send them to your phone, tablet or another computer,
-  designed on the PC in the size of that screen. SC Monitor tells every screen when to change. SC Co-Pilot can open by
-  itself with the game, without its main window or with only the screens you chose for that, and close when
-  you leave the game. Its screens go on and off with the game like an old television.
+  Each screen is **a file of SC Monitor's**, easy to copy and share. A phone and a tablet have their own, and you can design
+  others for them on the PC. You choose when a screen opens and closes: with the game, with the world, with the app or by
+  hand. SC Monitor opens SC Co-Pilot for it, and its windows go on and off with the game like an old television.
 
 <p align="center">
   <img src="site/img/copilot-onfoot.png" width="860" alt="SC Co-Pilot on foot: biometrics and the player page with CrimeStat, wallet, location, contract and journal">
